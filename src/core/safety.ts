@@ -1,0 +1,204 @@
+import { CHAIN_TO_HP, MIN_AGE_HOURS } from './chains';
+import { ageText, fmtUsd } from './format';
+import type {
+  CheckItem, CheckStatus, DexPair, HoneypotResult, PoolContext, RugReport, RugResult,
+} from './types';
+
+/** Limits the user must see next to the checklist (SPEC §4). */
+export const SAFETY_LIMITATIONS = [
+  'เช็ค mint / freeze / LP กันได้แค่ราว 1 ใน 4 ของ rug บน Solana — อีก ~76% เป็น pump-and-dump ที่ผ่านเช็คพวกนี้ได้',
+  'เกณฑ์ holder ดูทีละกระเป๋า — ถ้าแตกเหรียญไว้หลายกระเป๋าในเครือเดียวกันจะหลบได้',
+  'pool แบบ concentrated (Orca / DLMM / CLMM / DAMM) ไม่มี LP token — เจ้าของ position ถอน liquidity ได้',
+];
+
+// ---------- RugCheck helpers ----------
+
+function collectStrings(o: unknown, set: Set<string>, depth: number): void {
+  if (!o || typeof o !== 'object' || depth < 0) return;
+  for (const v of Object.values(o as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.length >= 32) set.add(v);
+    else if (v && typeof v === 'object') collectStrings(v, set, depth - 1);
+  }
+}
+
+/** LP lock % and market type for this pool, when RugCheck knows it. */
+export function lpLocked(d: RugReport | null | undefined, pairAddr: string): { pct: number | null; marketType: string } | null {
+  if (!d) return null;
+  const ms = Array.isArray(d.markets) ? d.markets : [];
+  const mine = ms.find((m) => m && m.pubkey === pairAddr);
+  if (mine) {
+    const pct = mine.lp?.lpLockedPct;
+    return { pct: typeof pct === 'number' ? pct : null, marketType: mine.marketType || '' };
+  }
+  if (typeof d.lpLockedPct === 'number') return { pct: d.lpLockedPct, marketType: '' };
+  return null;
+}
+
+/** Concentrated-liquidity pools have no LP token, so "LP locked" is meaningless there. */
+export function isConcentrated(pair: Pick<DexPair, 'labels' | 'dexId'>, marketType?: string | null): boolean {
+  const lbl = (pair.labels || []).join(' ');
+  return (
+    /\bwp\b|dlmm|clmm|damm|whirl/i.test(lbl) ||
+    /orca|dlmm|clmm|whirl|damm/i.test(marketType || '') ||
+    pair.dexId === 'orca'
+  );
+}
+
+const POOL_ACCOUNT = /amm|pool|lp|curve|pump|raydium|meteora|orca/i;
+
+/** Holder concentration excluding pool / AMM / bonding-curve accounts. pct in percent. */
+export function holderStats(d: RugReport | null | undefined): { max: number; top10: number; insiders: number } | null {
+  const hs = d?.topHolders;
+  if (!Array.isArray(hs) || !hs.length) return null;
+  const skip = new Set<string>();
+  for (const m of d!.markets || []) collectStrings(m, skip, 2);
+  const ka = d!.knownAccounts || {};
+  const isPool = (x: string) => {
+    const k = ka[x];
+    return !!k && POOL_ACCOUNT.test(`${k.type || ''} ${k.name || ''}`);
+  };
+  const list = hs.filter((h) => {
+    const ids = [h.address, h.owner].filter((x): x is string => !!x);
+    return !ids.some((x) => skip.has(x) || isPool(x));
+  });
+  let pcts = list.map((h) => Number(h.pct) || 0);
+  const totalAll = hs.reduce((a, h) => a + (Number(h.pct) || 0), 0);
+  if (totalAll > 0 && totalAll <= 1.5) pcts = pcts.map((x) => x * 100); // fraction → percent
+  pcts.sort((a, b) => b - a);
+  return {
+    max: pcts[0] || 0,
+    top10: pcts.slice(0, 10).reduce((a, b) => a + b, 0),
+    insiders: list.filter((h) => h.insider).length,
+  };
+}
+
+// ---------- checklist ----------
+
+const OLD_TOKEN_HOURS = 30 * 24;
+
+export function safetyChecks(
+  ctx: PoolContext,
+  rug: RugResult | null,
+  hp: HoneypotResult | null,
+  positionUsd: number,
+  ageH: number,
+): CheckItem[] {
+  const { pair } = ctx;
+  const it: CheckItem[] = [];
+  const add = (label: string, status: CheckStatus, detail: string) => it.push({ label, status, detail });
+  const liq = pair.liquidity?.usd || 0;
+  const mc = pair.marketCap || pair.fdv || 0;
+
+  if (Number.isFinite(ageH)) {
+    add('อายุ pool', ageH < MIN_AGE_HOURS ? 'warn' : 'pass',
+      ageH < MIN_AGE_HOURS ? `${ageText(ageH)} — ต่ำกว่า 2 ชม. ช่วงที่ rug บ่อยที่สุด` : ageText(ageH));
+  }
+
+  if (!liq) add('สภาพคล่อง', 'fail', 'ไม่มีข้อมูล liquidity (อาจยังอยู่ใน bonding curve หรือ pool มีปัญหา)');
+  else if (liq < 5000) add('สภาพคล่อง', 'fail', `${fmtUsd(liq)} — ต่ำมาก ขายออกยาก`);
+  else add('สภาพคล่อง', 'pass', fmtUsd(liq));
+
+  const totLiq = ctx.totalLiq || liq;
+  if (totLiq && mc) {
+    const r = totLiq / mc;
+    let s: CheckStatus = r < 0.05 ? 'fail' : r < 0.1 ? 'warn' : 'pass';
+    let note = `${(r * 100).toFixed(1)}% (ควร ≥ 10%)`;
+    if (s !== 'pass' && mc > 50e6) {
+      s = 'warn';
+      note += ' — เหรียญ MC ใหญ่ ratio ต่ำเป็นเรื่องปกติ';
+    }
+    add('Liquidity / Market Cap', s, note + (ctx.poolCount > 1 ? ` · รวม ${ctx.poolCount} pool` : ''));
+  }
+
+  if (positionUsd > 0 && liq) {
+    const x = liq / positionUsd;
+    add('Liquidity เทียบขนาดไม้', x < 2 ? 'fail' : x < 10 ? 'warn' : 'pass',
+      `${x >= 1000 ? '1000+' : x.toFixed(1)} เท่าของไม้ ${fmtUsd(positionUsd)}`);
+  }
+
+  const b24 = pair.txns?.h24?.buys || 0;
+  const s24 = pair.txns?.h24?.sells || 0;
+  if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot');
+  else if (b24 > 30 && s24 < b24 * 0.05) add('ขายได้จริงไหม', 'warn', `ขายน้อยผิดปกติ (${s24} ขาย / ${b24} ซื้อ)`);
+  else add('ขายได้จริงไหม', 'pass', `24h: ${b24} ซื้อ / ${s24} ขาย`);
+
+  const soc = (pair.info?.socials?.length || 0) + (pair.info?.websites?.length || 0);
+  add('โซเชียล / เว็บไซต์', soc ? 'pass' : 'warn',
+    soc ? `มี ${soc} ลิงก์ (เข้าไปดูเองว่าคนจริงหรือบอท)` : 'ไม่มีลิงก์โซเชียลบน Dexscreener');
+
+  if (pair.chainId === 'solana') solanaChecks(add, pair, rug, ageH);
+  else if (CHAIN_TO_HP[pair.chainId]) evmChecks(add, hp);
+  else add('ตรวจสัญญา', 'unknown', 'ยังตรวจสัญญาบนเชนนี้ไม่ได้ — เช็คเอง');
+  return it;
+}
+
+type Add = (label: string, status: CheckStatus, detail: string) => void;
+
+function solanaChecks(add: Add, pair: DexPair, rug: RugResult | null, ageH: number): void {
+  if (!rug || 'error' in rug) {
+    add('RugCheck', 'unknown', 'ดึงข้อมูลไม่ได้ — กดลิงก์ RugCheck เพื่อเช็คเอง');
+    return;
+  }
+  const d = rug.data || {};
+  if (d.rugged) add('สถานะ Rug', 'fail', 'RugCheck ระบุว่าเหรียญนี้ RUGGED แล้ว');
+  if (rug.full) {
+    add('Mint authority', d.mintAuthority ? 'fail' : 'pass', d.mintAuthority ? 'ยังเปิด — dev ผลิตเหรียญเพิ่มได้' : 'ปิดแล้ว');
+    add('Freeze authority', d.freezeAuthority ? 'fail' : 'pass', d.freezeAuthority ? 'ยังเปิด — dev แช่แข็งกระเป๋าได้' : 'ปิดแล้ว');
+  }
+  const lp = lpLocked(d, pair.pairAddress);
+  if (isConcentrated(pair, lp?.marketType)) {
+    add('LP ล็อก / เผา', 'unknown', 'pool แบบ concentrated (Orca/DLMM/CLMM/DAMM) ไม่มี LP token ให้ล็อก — ดู Liquidity และ Holder แทน');
+  } else if (lp && lp.pct != null) {
+    add('LP ล็อก / เผา', lp.pct < 50 ? 'fail' : lp.pct < 90 ? 'warn' : 'pass', `${lp.pct.toFixed(0)}%`);
+  } else {
+    add('LP ล็อก / เผา', 'unknown', 'ไม่มีข้อมูล — เช็คใน RugCheck');
+  }
+  if (rug.full) {
+    const h = holderStats(d);
+    if (h) {
+      const old = ageH > OLD_TOKEN_HOURS; // big wallets on old tokens are usually exchanges
+      const oldNote = old ? ' — เหรียญเก่า มักเป็นกระเป๋า exchange ให้เช็คใน Solscan/GMGN' : '';
+      add('กระเป๋าใหญ่สุด (ไม่นับ pool)', h.max > 5 ? (old ? 'warn' : 'fail') : 'pass',
+        `${h.max.toFixed(1)}% (ควร ≤ 5%)` + (h.max > 5 ? oldNote : ''));
+      let s: CheckStatus = h.top10 > 30 ? 'fail' : h.top10 > 20 ? 'warn' : 'pass';
+      if (s === 'fail' && old) s = 'warn';
+      add('Top 10 ถือรวม', s, `${h.top10.toFixed(1)}% (ควร ≤ 20–30%)` + (h.top10 > 30 ? oldNote : ''));
+      if (h.insiders > 0) add('Insider wallets', 'warn', `พบ ${h.insiders} กระเป๋าที่ RugCheck จัดเป็น insider`);
+    } else {
+      add('การกระจายของ Holder', 'unknown', 'ไม่มีข้อมูล — ดูใน GMGN / Bubblemaps');
+    }
+  }
+  const risks = Array.isArray(d.risks) ? d.risks : [];
+  const dangers = risks.filter((r) => r.level === 'danger');
+  const warns = risks.filter((r) => r.level === 'warn');
+  if (dangers.length) add('RugCheck: ความเสี่ยงระดับอันตราย', 'fail', dangers.map((r) => r.name).join(', '));
+  else if (warns.length) add('RugCheck: ข้อควรระวัง', 'warn', warns.map((r) => r.name).join(', '));
+  else add('RugCheck: ความเสี่ยง', 'pass', 'ไม่พบรายการอันตราย');
+}
+
+function evmChecks(add: Add, hp: HoneypotResult | null): void {
+  if (!hp || 'error' in hp) {
+    add('Honeypot check', 'unknown', 'ดึงข้อมูลไม่ได้ — เช็คเองที่ honeypot.is');
+  } else {
+    const d = hp.data || {};
+    const isHP = d.honeypotResult?.isHoneypot;
+    add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้');
+    const bt = d.simulationResult?.buyTax;
+    const st = d.simulationResult?.sellTax;
+    if (st != null) {
+      add('ภาษีซื้อ / ขาย', st > 10 ? 'fail' : st > 5 ? 'warn' : 'pass',
+        `ซื้อ ${(Number(bt) || 0).toFixed(1)}% / ขาย ${Number(st).toFixed(1)}%`);
+    }
+    if (d.contractCode && d.contractCode.openSource === false) add('Source code', 'warn', 'สัญญาไม่เปิดเผย source code');
+  }
+  add('LP ล็อก / เผา', 'unknown', 'ตรวจ LP บนเชนนี้ไม่ได้ — ดูใน Token Sniffer / De.Fi');
+}
+
+export type SafetyLevel = 'pass' | 'warn' | 'fail';
+export function safetySummary(items: CheckItem[]): { safe: SafetyLevel; safeNote: string } {
+  const fails = items.filter((x) => x.status === 'fail');
+  const warns = items.filter((x) => x.status === 'warn' || x.status === 'unknown');
+  if (fails.length) return { safe: 'fail', safeNote: fails.map((f) => f.label).join(', ') };
+  if (warns.length) return { safe: 'warn', safeNote: warns.map((w) => w.label).join(', ') };
+  return { safe: 'pass', safeNote: 'ผ่านทุกข้อ' };
+}

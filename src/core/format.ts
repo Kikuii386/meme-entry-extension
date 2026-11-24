@@ -1,0 +1,47 @@
+export function fmtPrice(p: unknown): string {
+  const n = Number(p);
+  if (!Number.isFinite(n) || n <= 0) return '–';
+  const dec = n >= 1 ? 4 : Math.min(14, Math.ceil(-Math.log10(n)) + 3);
+  return '$' + n.toFixed(dec);
+}
+
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+export function fmtUsd(n: unknown): string {
+  if (n == null || n === '') return '–';
+  const x = Number(n);
+  if (!Number.isFinite(x)) return '–';
+  return (x < 0 ? '-$' : '$') + compact.format(Math.abs(x));
+}
+
+/** pct is already in percent units (e.g. 12.3 → "+12.3%") */
+export function fmtPct(pct: number | null | undefined, digits = 1): string {
+  if (pct == null || !Number.isFinite(pct)) return '–';
+  return `${pct >= 0 ? '+' : ''}${pct.toFixed(digits)}%`;
+}
+
+export function ageText(h: number): string {
+  if (!Number.isFinite(h)) return '–';
+  if (h < 1) return Math.round(h * 60) + ' นาที';
+  if (h < 48) return h.toFixed(1) + ' ชม.';
+  return Math.floor(h / 24) + ' วัน';
+}
+
+/** HTML-escape. The UI builds DOM with textContent, but anything that must go
+ *  through innerHTML (or a notification body rendered as HTML) uses this. */
+export function esc(s: unknown): string {
+  return String(s ?? '').replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!,
+  );
+}
+
+/** Only allow http(s) URLs coming from APIs into href/src. */
+export function safeUrl(u: unknown): string | null {
+  if (typeof u !== 'string') return null;
+  try {
+    const url = new URL(u);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}

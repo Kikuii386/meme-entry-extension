@@ -1,0 +1,291 @@
+{
+ "mint": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+ "mintAuthority": null,
+ "freezeAuthority": null,
+ "rugged": false,
+ "risks": [],
+ "topHolders": [
+  {
+   "address": "58wMRxQsqXFpvDNw7sFru43U8StJD4P5jHh8d18AR7Ww",
+   "amount": 39036213773967,
+   "decimals": 6,
+   "pct": 4.007412874572449,
+   "uiAmount": 39036213.773967,
+   "uiAmountString": "39036213.773967",
+   "owner": "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8",
+   "insider": false
+  },
+  {
+   "address": "3wsX8xVfii8jSduCpGsvjcEb6WZ1PShKneSycV2VcUt2",
+   "amount": 10159706835745,
+   "decimals": 6,
+   "pct": 1.0429838357581243,
+   "uiAmount": 10159706.835745,
+   "uiAmountString": "10159706.835745",
+   "owner": "BjRpXg6AFH2MKF6GH8iT7aTSC21UNuaJhEtCc96FeHuo",
+   "insider": false
+  },
+  {
+   "address": "Ba2szSheniZyfAJkB7xPFi4pB6kYpv8BXFDeJfaQFyQK",
+   "amount": 9860955800611,
+   "decimals": 6,
+   "pct": 1.0123143975943683,
+   "uiAmount": 9860955.800611,
+   "uiAmountString": "9860955.800611",
+   "owner": "52xusPktoLA1HpgDYqoGfX2cA74f7MMbgZTL72i8GG37",
+   "insider": false
+  },
+  {
+   "address": "8nEvMBtc7qJZuB1LjwehRgrwuJd6qpZJhzJuoaRCbvC4",
+   "amount": 8140733035067,
+   "decimals": 6,
+   "pct": 0.8357183040877032,
+   "uiAmount": 8140733.035067,
+   "uiAmountString": "8140733.035067",
+   "owner": "7hsrgfQ3ZjK17PraRJdpEyM5Ws9u91prabMuLMqKdFpJ",
+   "insider": false
+  },
+  {
+   "address": "CtxtaPfb2FBV27GWtJuWoqXs6mWViWuC7G1MNuxKpeBu",
+   "amount": 7771543813257,
+   "decimals": 6,
+   "pct": 0.797817762575108,
+   "uiAmount": 7771543.813257,
+   "uiAmountString": "7771543.813257",
+   "owner": "GZz672TJTMDdX6VYwJb9i6TgjKVq6piBSGB7uZfxdEg2",
+   "insider": false
+  },
+  {
+   "address": "3x4r9bXgBw8UPGG1FARWbQ3GM2fEtLYi5SFNxYSJfJR3",
+   "amount": 6941500928347,
+   "decimals": 6,
+   "pct": 0.7126065132798729,
+   "uiAmount": 6941500.928347,
+   "uiAmountString": "6941500.928347",
+   "owner": "899miruqLERd16pwSj6ycWFnyHn1VUWWcb27JoMQcY56",
+   "insider": false
+  },
+  {
+   "address": "GiwFjDPcvY27CLZc4Gm9REjcAzJwL4CfCYVnQNuQeGkD",
+   "amount": 5500040108739,
+   "decimals": 6,
+   "pct": 0.5646278009965319,
+   "uiAmount": 5500040.108739,
+   "uiAmountString": "5500040.108739",
+   "owner": "47HQydJQ7LN3UQCTvnbDFmGaW7X8bbTnmnf2weNgrq7N",
+   "insider": false
+  },
+  {
+   "address": "DYWrMpMrZxze1BrN5zJqdcsaqWUnkKZhUNt8B1mLpyqD",
+   "amount": 5392649126736,
+   "decimals": 6,
+   "pct": 0.5536031661181666,
+   "uiAmount": 5392649.126736,
+   "uiAmountString": "5392649.126736",
+   "owner": "EVqxB3F6iUBeWsTpBFQqWwxpqUS8s4NrzgxBvQ2VRbTq",
+   "insider": false
+  },
+  {
+   "address": "FCUT3t2Xpn9T4j8VvHZ6dJhVmk83dFVo2dEDr5yPLJCo",
+   "amount": 5300920890538,
+   "decimals": 6,
+   "pct": 0.5441864507361325,
+   "uiAmount": 5300920.890538,
+   "uiAmountString": "5300920.890538",
+   "owner": "8MmY8wMdmbEnfNLqvcw1ARNYzayk87GABDXKsVxHVRji",
+   "insider": false
+  },
+  {
+   "address": "BffAYo9jKEMwgfy7bdyTTXS9rrjczFuZ5hgsdyrrY4ZW",
+   "amount": 5199840747465,
+   "decimals": 6,
+   "pct": 0.5338096793345858,
+   "uiAmount": 5199840.747465,
+   "uiAmountString": "5199840.747465",
+   "owner": "C8mrEtEUyWDarJLqL1KqSYxdWHaHanj5k5bwURAzLa6q",
+   "insider": false
+  },
+  {
+   "address": "EpqteYThkKgKaY5vU7cJmkj2nzCr2PjwmUaFLue2DgSS",
+   "amount": 5193592408765,
+   "decimals": 6,
+   "pct": 0.5331682320596001,
+   "uiAmount": 0,
+   "uiAmountString": "5193592.408765",
+   "owner": "AG9CwHjY3X3qwLQWTBsRU2869D9XKgpzkUi74jGXYz9C",
+   "insider": false
+  },
+  {
+   "address": "CbkmRrKSNJ2uaV3ZTGATy7itmkHjRCawsbFirvPTgPpy",
+   "amount": 5102293883125,
+   "decimals": 6,
+   "pct": 0.5237956302699456,
+   "uiAmount": 5102293.883125,
+   "uiAmountString": "5102293.883125",
+   "owner": "481TtQGmm2JuAXhNG3N7HC8zEAZCnJ6oV3bLNSHd5pkJ",
+   "insider": false
+  },
+  {
+   "address": "6NtPJEP3Wp92mUmHrdCbAFD9TFSDdWr2d4oM9qAAz9HN",
+   "amount": 4681417007683,
+   "decimals": 6,
+   "pct": 0.4805888935966032,
+   "uiAmount": 4681417.007683,
+   "uiAmountString": "4681417.007683",
+   "owner": "6iSzyTPdvbq319N8zUzSM58iooqmGoY4Ww8568Eb44y5",
+   "insider": false
+  },
+  {
+   "address": "ESZw5i4AtpbbA2FAHxpTYvFBRNbugEA7T3WdMUheNkF5",
+   "amount": 4677181694003,
+   "decimals": 6,
+   "pct": 0.48015410115829543,
+   "uiAmount": 4677181.694003,
+   "uiAmountString": "4677181.694003",
+   "owner": "pVkYSvUnZZB5nvhAqVaiWSEqopdJGb9RKgBaYG1PqEf",
+   "insider": false
+  },
+  {
+   "address": "4V9pg6o4usfz5fXqiAxxDzwqUxy4ns8biV3oV1juWvK5",
+   "amount": 4447991266857,
+   "decimals": 6,
+   "pct": 0.4566256751231313,
+   "uiAmount": 4447991.266857,
+   "uiAmountString": "4447991.266857",
+   "owner": "6W6UVRCU3FUsMY5Kd5jC6eEAyAVeUMLdXjhPB9WnSwPp",
+   "insider": false
+  },
+  {
+   "address": "GH3hVWRBqPYU5ouUXQCX5w8UriSSFDuac5idRccfPDpV",
+   "amount": 4437264661825,
+   "decimals": 6,
+   "pct": 0.4555244941696045,
+   "uiAmount": 4437264.661825,
+   "uiAmountString": "4437264.661825",
+   "owner": "6jN1Be8eRr2KFecbxEUoTeVjzwAGsuBJ2agMu27XvSaK",
+   "insider": false
+  },
+  {
+   "address": "EvXZXJbqpJykjyWkBwW6GtwH9D4h5QqQWYQdfcHj2V5E",
+   "amount": 4381382449079,
+   "decimals": 6,
+   "pct": 0.44978769038749017,
+   "uiAmount": 4381382.449079,
+   "uiAmountString": "4381382.449079",
+   "owner": "5XmgcHokVgvJoC2emcMoCfsRs5n4aoVQ9AQecGJc6CtM",
+   "insider": false
+  },
+  {
+   "address": "6AHkhHy964arty4qASMuLcbaD6dqow5YbkCDZWoZ48bC",
+   "amount": 4260657766430,
+   "decimals": 6,
+   "pct": 0.4373942331140055,
+   "uiAmount": 4260657.76643,
+   "uiAmountString": "4260657.76643",
+   "owner": "7MDnegPBoQCKkiEVtFfcJxiXoQ4w2GYdJNptLFNhEjrs",
+   "insider": false
+  },
+  {
+   "address": "ALTx7Dx47hFDpYW2yb4X38UbQjP9R4MFPTJFfiNGrUNz",
+   "amount": 4161493301508,
+   "decimals": 6,
+   "pct": 0.42721412303136397,
+   "uiAmount": 2261169.292213,
+   "uiAmountString": "4161493.301508",
+   "owner": "kM8tH3tcJDW3KVQUCayEmyFx1D7RTKKgTQXpz8zzjrV",
+   "insider": false
+  },
+  {
+   "address": "DPsbo7YFxbd8JDFBY2tLVxQjP6F1VUZVZeJXqzFTLUKy",
+   "amount": 4157711816654,
+   "decimals": 6,
+   "pct": 0.42682592013912996,
+   "uiAmount": 1299959.287126,
+   "uiAmountString": "4157711.816654",
+   "owner": "obz6fihEEDodEbvNQucui1tfnWVZCaTVK5EF8hpUnxV",
+   "insider": false
+  }
+ ],
+ "graphInsidersDetected": 385,
+ "markets": [
+  {
+   "pubkey": "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8",
+   "marketType": "pump_fun_amm",
+   "mintA": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+   "mintB": "So11111111111111111111111111111111111111112",
+   "mintLP": "5dgT8286qy4nRPqKid6DFZuoD8zWbbwJUdnhxWWNend5",
+   "liquidityA": "58wMRxQsqXFpvDNw7sFru43U8StJD4P5jHh8d18AR7Ww",
+   "liquidityB": "DdMN1AS238XbjwWwX32AymdVtPwMRR9ELCtkRbj5N39D",
+   "mintAAccount": {
+    "mintAuthority": null,
+    "supply": 974100123839418,
+    "decimals": 6,
+    "isInitialized": true,
+    "freezeAuthority": null
+   },
+   "mintBAccount": {
+    "mintAuthority": null,
+    "supply": 0,
+    "decimals": 9,
+    "isInitialized": true,
+    "freezeAuthority": null
+   },
+   "mintLPAccount": {
+    "mintAuthority": "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8",
+    "supply": 0,
+    "decimals": 9,
+    "isInitialized": true,
+    "freezeAuthority": null
+   },
+   "liquidityAAccount": {
+    "mint": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+    "owner": "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8",
+    "amount": 39036213773967,
+    "delegate": null,
+    "state": 1,
+    "delegatedAmount": 0,
+    "closeAuthority": null
+   },
+   "liquidityBAccount": {
+    "mint": "So11111111111111111111111111111111111111112",
+    "owner": "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8",
+    "amount": 992927805504,
+    "delegate": null,
+    "state": 1,
+    "delegatedAmount": 0,
+    "closeAuthority": null
+   },
+   "lp": {
+    "baseMint": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "lpMint": "5dgT8286qy4nRPqKid6DFZuoD8zWbbwJUdnhxWWNend5",
+    "quotePrice": 71.02979940043363,
+    "basePrice": 0.0017939116548041677,
+    "base": 39036213.773967,
+    "quote": 992.927805504,
+    "reserveSupply": 4193388283049,
+    "currentSupply": 0,
+    "quoteUSD": 70527.4628440619,
+    "baseUSD": 70027.51884854639,
+    "pctReserve": 0,
+    "pctSupply": 0,
+    "holders": null,
+    "totalTokensUnlocked": 0,
+    "tokenSupply": 0,
+    "lpLocked": 4193388283049,
+    "lpUnlocked": 0,
+    "lpLockedPct": 100,
+    "lpLockedUSD": 140554.98169260827,
+    "lpMaxSupply": 0,
+    "lpCurrentSupply": 0,
+    "lpTotalSupply": 4193388283049
+   }
+  }
+ ],
+ "knownAccounts": {
+  "HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8": {
+   "name": "Pump Fun AMM",
+   "type": "AMM"
+  }
+ }
+}
