@@ -3,7 +3,8 @@ import type { PairRef, Request, Response } from '../shared/messages';
 import { runFull, runSafety } from './analyze';
 import { queues } from './api';
 import { errMsg } from './http';
-import { loadSettings } from './storage';
+import { KEYS, loadSettings } from './storage';
+import { addRef, ALARM, bulkAdd, clearList, onNotificationClick, removeItem, scan, syncAlarm, updateItem } from './watchlist';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
 
@@ -31,6 +32,19 @@ async function handle(req: Request): Promise<unknown> {
       const { candles: _c, ...res } = await runFull(toInput(req.ref), await loadSettings(), 'high', req.tf);
       return res;
     }
+    case 'wl:add':
+      return addRef(req.ref);
+    case 'wl:bulkAdd':
+      return bulkAdd(req.text);
+    case 'wl:update':
+      return updateItem(req.id, req.patch as Parameters<typeof updateItem>[1]);
+    case 'wl:remove':
+      return removeItem(req.id);
+    case 'wl:clear':
+      return clearList();
+    case 'wl:scanNow':
+      void scan();
+      return { started: true };
     default:
       throw new Error(`unknown message ${(req as { type: string }).type}`);
   }
@@ -44,4 +58,22 @@ chrome.runtime.onMessage.addListener((req: Request, _sender, sendResponse: (r: R
   return true; // async response
 });
 
-chrome.runtime.onInstalled.addListener(() => console.log('[meme-entry] installed'));
+// ---- watchlist scheduling ----
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM) void scan();
+});
+chrome.notifications.onClicked.addListener(onNotificationClick);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[KEYS.settings]) void syncAlarm();
+});
+async function boot(): Promise<void> {
+  // a worker killed mid-scan leaves the flag set
+  const r = await chrome.storage.local.get(KEYS.wlMeta);
+  const meta = r[KEYS.wlMeta] as { scanning?: boolean; bulk?: { running?: boolean } } | undefined;
+  if (meta?.scanning || meta?.bulk?.running) {
+    await chrome.storage.local.set({ [KEYS.wlMeta]: { ...meta, scanning: false, scanStatus: '', bulk: meta.bulk ? { ...meta.bulk, running: false } : null } });
+  }
+  await syncAlarm();
+}
+chrome.runtime.onInstalled.addListener(() => void boot());
+chrome.runtime.onStartup.addListener(() => void boot());

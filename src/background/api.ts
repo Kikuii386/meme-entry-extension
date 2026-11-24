@@ -3,6 +3,7 @@ import { CHAIN_TO_GT, TFS } from '../core/chains';
 import type { ParsedInput } from '../core/parse';
 import { pickPool } from '../core/pool';
 import type { Candle, DexPair, HoneypotReport, HoneypotResult, PoolContext, RugReport, RugResult, TfKey } from '../core/types';
+import { GT_GAP_SEC } from '../shared/watch';
 import { TtlCache } from './cache';
 import { errMsg, getJSON } from './http';
 import { RateQueue, type Priority } from './queue';
@@ -10,11 +11,10 @@ import { RateQueue, type Priority } from './queue';
 // One queue per host — the only place API calls are spaced (SPEC §3).
 export const queues = {
   dex: new RateQueue('dexscreener', 210), // 300/min
-  gt: new RateQueue('geckoterminal', 6500, 60_000), // ~10/min keyless; 429 → pause 60s
+  gt: new RateQueue('geckoterminal', GT_GAP_SEC * 1000, 60_000), // ~10/min keyless; 429 → pause 60s
   rug: new RateQueue('rugcheck', 1000),
   hp: new RateQueue('honeypot', 1000),
 };
-export const GT_GAP_SEC = 6.5;
 
 const cache = new TtlCache();
 const DEX = 'https://api.dexscreener.com';
