@@ -4,6 +4,7 @@ import { runFull, runSafety } from './analyze';
 import { queues } from './api';
 import { errMsg } from './http';
 import { KEYS, loadSettings } from './storage';
+import { backtestPair } from './backtest';
 import { addRef, ALARM, bulkAdd, clearList, onNotificationClick, removeItem, scan, syncAlarm, updateItem } from './watchlist';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
@@ -42,6 +43,8 @@ async function handle(req: Request): Promise<unknown> {
       return removeItem(req.id);
     case 'wl:clear':
       return clearList();
+    case 'backtest:run':
+      return backtestPair(req.ref, req.tf);
     case 'wl:scanNow':
       void scan();
       return { started: true };

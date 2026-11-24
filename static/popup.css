@@ -56,3 +56,9 @@ a.sym { color: var(--text); font-weight: 600; }
 .warnbox ul { margin: 4px 0 0; padding-left: 18px; }
 .good { color: var(--green); font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
 details summary { cursor: pointer; color: var(--muted); }
+.sec h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.sec h3 .pill { margin-left: auto; }
+.pill { display: inline-block; padding: 0 7px; border-radius: 99px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); font-weight: 400; }
+.meta { color: var(--muted); }
+.sec table td, .sec table th { white-space: nowrap; }
+ul.legend { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; }

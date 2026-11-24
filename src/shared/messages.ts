@@ -1,4 +1,5 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
+import type { SavedBacktest } from './backtestView';
 import type { TfKey, TfSetting } from '../core/types';
 
 export interface PairRef {
@@ -25,6 +26,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'analyze:full' ? FullResult :
   R extends 'wl:add' ? { message: string } :
   R extends 'wl:bulkAdd' ? { queued: number } :
+  R extends 'backtest:run' ? SavedBacktest :
   unknown;
 
 export async function send<R extends Request>(req: R): Promise<ResultOf<R['type']>> {

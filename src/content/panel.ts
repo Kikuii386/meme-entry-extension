@@ -83,6 +83,7 @@ export class Panel {
       ),
       s.collapsed ? null : tfSel,
       s.collapsed ? null : h('button', { title: 'เพิ่มเข้า Watchlist', on: { click: () => this.cb.onWatch() }, disabled: !pair }, '⭐'),
+      s.collapsed ? null : h('button', { title: 'Backtest เหรียญนี้', on: { click: () => this.cb.onBacktest() }, disabled: !pair }, '🧪'),
       s.collapsed ? null : h('button', { title: 'โหลดใหม่', on: { click: () => this.cb.onRefresh() }, disabled: !!s.loading }, '⟳'),
       h('button', { title: s.collapsed ? 'ขยาย' : 'ย่อ', on: { click: () => this.cb.onToggle(!s.collapsed) } }, s.collapsed ? '▢' : '—'),
     );

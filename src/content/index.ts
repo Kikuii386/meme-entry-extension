@@ -1,5 +1,7 @@
 import { parsePairPath } from '../core/parse';
 import type { TfKey, TfSetting } from '../core/types';
+import { renderBacktest } from '../shared/backtestView';
+import { h } from '../shared/dom';
 import { send, type PairRef } from '../shared/messages';
 import { Panel } from './panel';
 
@@ -30,7 +32,7 @@ const panel = new Panel({
     void saveUi();
   },
   onWatch: () => void watch(),
-  onBacktest: () => {},
+  onBacktest: () => void backtest(),
 });
 
 async function saveUi(): Promise<void> {
@@ -56,6 +58,19 @@ async function load(ref: PairRef): Promise<void> {
     panel.set({ full, loading: null });
   } catch (e) {
     if (my === seq) panel.set({ error: errText(e), loading: null });
+  }
+}
+
+async function backtest(): Promise<void> {
+  if (!current) return;
+  const ref = current;
+  const tf = panel.state.tf === 'auto' ? undefined : (panel.state.tf as TfKey);
+  panel.set({ extra: h('div', { class: 'sec' }, h('span', { class: 'spin' }), ' กำลัง backtest (ดึง 300 แท่งจาก GeckoTerminal)…') });
+  try {
+    const saved = await send({ type: 'backtest:run', ref, tf });
+    if (sameRef(ref, current)) panel.set({ extra: renderBacktest(saved) });
+  } catch (e) {
+    if (sameRef(ref, current)) panel.set({ extra: h('div', { class: 'sec err' }, `Backtest ไม่สำเร็จ: ${errText(e)}`) });
   }
 }
 

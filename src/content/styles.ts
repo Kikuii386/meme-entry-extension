@@ -61,8 +61,12 @@ details ul { margin:6px 0 0; padding-left:18px; color:var(--muted); font-size:12
 .err { color: var(--red); }
 .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--green); border-radius:50%; animation:sp 1s linear infinite; vertical-align:middle; }
 @keyframes sp { to { transform: rotate(360deg); } }
-table { width:100%; border-collapse:collapse; font-size:12px; }
-th, td { text-align:right; padding:3px 4px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.warnbox { border:1px solid rgba(234,179,8,.45); background: rgba(234,179,8,.07); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+.warnbox ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.good { color: var(--green); font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
+table { width:100%; border-collapse:collapse; font-size:11.5px; }
+ul.legend { margin:6px 0 0; padding-left:16px; color:var(--muted); font-size:11.5px; }
+th, td { text-align:right; padding:3px 3px; border-bottom:1px solid var(--line); white-space:nowrap; }
 th:first-child, td:first-child { text-align:left; }
 th { color:var(--muted); font-weight:500; }
 `;
