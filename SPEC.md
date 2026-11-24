@@ -1,0 +1,196 @@
+# Meme Entry Extension — SPEC
+
+Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscreener: เช็คความปลอดภัยของเหรียญ, หาจุดเข้าแบบ **Pullback Ladder**, วางแผน SL/TP, ดู watchlist และแจ้งเตือน พร้อม backtest เพื่อพิสูจน์ว่ากลยุทธ์ทำเงินได้จริงหลังหักต้นทุน
+
+> เอกสารนี้สรุปจากบทสนทนาใน Claude (20–24 พ.ย. 2026) — Claude ใน IDE: อ่านไฟล์นี้ทั้งหมดก่อนเริ่ม แล้วทำตาม "ลำดับงาน" ด้านล่าง
+
+---
+
+## 0. ไฟล์อ้างอิงใน repo
+
+| ไฟล์ | คืออะไร |
+|---|---|
+| `reference/meme-entry-scanner.html` | เว็บแอปต้นแบบที่ **ทดสอบแล้ว** กับ API จริง — logic ใน `<script id="logic">` (pure functions: `emaArr`, `rsiArr`, `vwapArr`, `pivotLows`, `safetyChecks`, `analyzeChart`, `decide`, `holderStats`, `lpLocked`, `isConcentrated`, `marketFlags`) และ `<script id="ui">` (`loadPair`, `loadRug`, `loadHP`, `gtFetch` rate limiter, watchlist) ให้ port มาเป็น TypeScript ได้เลย |
+| `docs/research-report.md` | รายงานวิจัยเทียบ 11 เงื่อนไขเข้าเทรด + ตัวกรองความปลอดภัย (ภาษาไทย) — เหตุผลเบื้องหลังกฎในเอกสารนี้ |
+
+**ห้าม** copy โค้ดจาก extension ของน้อง (`EA Volume Breakout for DEX Screener`, `~/Documents/ea-signals-extension-v0.1.5`) จนกว่าเจ้าของจะอนุญาต — ใช้เป็นไอเดียได้ (ladder exits, วาด marker บนกราฟ, backtest engine)
+
+---
+
+## 1. ขอบเขต
+
+**ทำ (v0.1)**
+- แผงบนหน้า pair ของ Dexscreener (`https://dexscreener.com/<chain>/<pairAddress>`) แสดงผลตัดสิน ❌ / ⏳ / 🟡 / ✅ + เหตุผล + แผน SL/TP
+- Checklist ความปลอดภัย (ข้อ 4) — ถ้าไม่ผ่าน ขึ้น ❌ ทับทุกสัญญาณ
+- กลยุทธ์ Pullback Ladder (ข้อ 5)
+- Watchlist สูงสุด 50 เหรียญ สแกนเบื้องหลัง + Chrome notifications (ข้อ 6)
+- Backtest บนเหรียญที่เปิดดู + เทียบกับ baseline (ข้อ 7)
+- UI ภาษาไทย
+
+**ไม่ทำ**
+- ไม่ต่อ wallet, ไม่ส่งคำสั่งซื้อขาย, ไม่อ่านหน้าเว็บอื่นนอกจาก dexscreener.com
+- ไม่โหลดโค้ดจากภายนอก (no remote code, no eval)
+
+---
+
+## 2. สถาปัตยกรรม
+
+- **TypeScript + esbuild** (bundle เป็น `dist/`), เทสด้วย **vitest**
+- `manifest.json` (MV3)
+  - `permissions`: `storage`, `notifications`, `alarms`
+  - `host_permissions` (เท่านี้เท่านั้น):
+    - `https://dexscreener.com/*`
+    - `https://api.dexscreener.com/*`
+    - `https://api.geckoterminal.com/*`
+    - `https://api.rugcheck.xyz/*`
+    - `https://api.honeypot.is/*`
+- **background service worker**: เรียก API ทั้งหมด (คิว rate limit กลางที่เดียว), cache, watchlist scan ด้วย `chrome.alarms` (ขั้นต่ำ 1 นาที), notifications
+- **content script** (dexscreener.com): อ่าน chain/pair จาก URL (หน้าเป็น SPA — ต้องดักการเปลี่ยน URL), ฉีดแผงลอย (Shadow DOM เพื่อกัน CSS ชน), ส่ง message ไป background
+- **popup**: watchlist (เพิ่มหลาย CA ทีเดียว), ตั้งค่า (ขนาดไม้, ค่าต้นทุน, TF, ช่วงสแกน), ผล backtest
+- เก็บ state ใน `chrome.storage.local`
+
+---
+
+## 3. แหล่งข้อมูล (ทดสอบ CORS แล้ว — เรียกได้ทั้งจาก origin ปกติและ `null`)
+
+| API | Endpoint | Rate limit | หมายเหตุ |
+|---|---|---|---|
+| Dexscreener | `GET /latest/dex/tokens/{tokenAddress}` | 300/นาที | คืน `pairs[]` หลาย pool |
+| Dexscreener | `GET /latest/dex/pairs/{chain}/{pair1,pair2,…}` | 300/นาที | ≤ 30 คู่ต่อครั้ง ใช้ batch ราคา watchlist |
+| GeckoTerminal | `GET /api/v2/networks/{net}/pools/{pool}/ohlcv/{minute\|hour}?aggregate=N&limit=300&currency=usd` | **~10/นาที แบบไม่มี key** (เอกสารเก่าบอก 30) | `ohlcv_list` = `[ts, o, h, l, c, v]` **ใหม่สุดก่อน** — ต้อง sort; ไม่มีแท่งช่วงที่ไม่มีเทรด |
+| RugCheck | `GET /v1/tokens/{mint}/report` (fallback `/report/summary`) | ไม่ทราบ — เว้น ≥ 1 วิ | Solana เท่านั้น |
+| Honeypot.is | `GET /v2/IsHoneypot?address=…&chainID=1\|56\|8453` | ไม่ทราบ | ETH / BSC / Base |
+
+**คิว GeckoTerminal**: เว้นห่าง 6.5 วินาทีต่อครั้ง, ถ้าได้ HTTP 429 พัก 60 วินาที (ดู `gtFetch` ในไฟล์ reference)
+
+**chain → GeckoTerminal network**: `solana→solana, ethereum→eth, bsc→bsc, base→base, arbitrum→arbitrum, polygon→polygon_pos, avalanche→avax, ton→ton, sui→sui-network`
+
+**ฟิลด์ที่ใช้ (ยืนยันกับข้อมูลจริงแล้ว)**
+- Dexscreener pair: `chainId, dexId, labels[], pairAddress, baseToken{address,symbol,name}, priceUsd, txns.{m5,h1,h6,h24}.{buys,sells}, volume.*, priceChange.*, liquidity.usd, fdv, marketCap, pairCreatedAt (ms), info.{socials,websites,imageUrl}`
+- RugCheck report: `mintAuthority, freezeAuthority` (null = ปิดแล้ว), `rugged`, `risks[{name,level:'danger'|'warn'}]`, `topHolders[{address,owner,pct (เป็น %), insider}]`, `markets[{pubkey, marketType, lp.lpLockedPct}]`, `knownAccounts{addr:{name,type:'AMM'…}}`
+- Honeypot.is: `honeypotResult.isHoneypot`, `simulationResult.{buyTax,sellTax}`, `contractCode.openSource`
+
+---
+
+## 4. Checklist ความปลอดภัย
+
+### เลือก pool
+- ใช้ pool ที่ **มีการเทรด 24h มากที่สุด** (buys+sells) ในกลุ่มที่ `liquidity.usd ≥ 1000` — **ห้ามเลือกตาม liquidity สูงสุด** (เจอ pool ปลอม liquidity $15M ที่ไม่มีเทรด)
+- ถ้าผู้ใช้อยู่บนหน้า pair ใด ให้ใช้ pair นั้น
+- Liquidity รวม (ใช้คำนวณ Liq/MC) = รวมเฉพาะ pool ของเหรียญเดียวกันที่ txns 24h ≥ max(20, 1% ของ pool หลัก)
+
+### เกณฑ์ (❌ = ไม่ผ่าน → verdict ❌ ทันที, ⚠️ = เตือน → ลดเป็น 🟡)
+
+| ข้อ | ❌ | ⚠️ | หมายเหตุ |
+|---|---|---|---|
+| Liquidity pool | < $5K | — | |
+| Liquidity รวม / MC | < 5% | < 10% | MC > $50M → ลดเป็น ⚠️ (เหรียญใหญ่ ratio ต่ำเป็นปกติ) |
+| Liquidity / ขนาดไม้ | < 2× | < 10× | |
+| ขายได้จริง | 24h buys > 30 และ sells = 0 | sells < 5% ของ buys | |
+| โซเชียล | — | ไม่มีลิงก์ | |
+| Mint authority (SOL) | ยังเปิด | | |
+| Freeze authority (SOL) | ยังเปิด | | |
+| LP lock/burn (SOL) | < 50% | < 90% | **ข้ามข้อนี้** (แสดง ❔) ถ้า pool เป็น concentrated: `labels` มี wp/DLMM/CLMM/DAMM หรือ `marketType` มี orca/dlmm/clmm/whirl/damm หรือ `dexId==='orca'` — pool แบบนี้ไม่มี LP token |
+| กระเป๋าใหญ่สุด (ไม่นับ pool) | > 5% | | ตัดกระเป๋าที่ address/owner ตรงกับ string ใดๆ ใน `markets[]` หรือ `knownAccounts` type/name ตรง amm/pool/lp/curve/pump/raydium/meteora/orca; เหรียญอายุ > 30 วัน → ลดเป็น ⚠️ (มักเป็นกระเป๋า exchange) |
+| Top 10 รวม | > 30% | > 20% | กฎเดียวกับข้อบน |
+| Insider (RugCheck) | | มี | |
+| RugCheck risks | level = danger | level = warn | |
+| Rugged | true | | |
+| Honeypot (EVM) | isHoneypot | | |
+| Sell tax (EVM) | > 10% | > 5% | |
+| LP (EVM) | | แสดง ❔ — ตรวจไม่ได้ | |
+| **อายุ pool** | — | **< 2 ชม. → verdict ⏳ เสมอ** | rug ส่วนใหญ่เกิดใน ~93 นาทีแรก |
+
+### ข้อจำกัดที่ต้องแสดงให้ผู้ใช้รู้
+- เช็ค mint/freeze/LP กันได้แค่ ~1/4 ของ rug บน Solana; ~76% เป็น pump-and-dump ที่ผ่านเช็คพวกนี้
+- จำกัด holder ต่อกระเป๋า → แตกเหรียญไว้หลายกระเป๋าในเครือเดียวกันหลบได้ (v0.2: รวมกลุ่มกระเป๋าที่เชื่อมกัน)
+- Concentrated pool ถอน liquidity ได้ (กรณี LIBRA) — v0.2: เช็คว่าใครถือ position
+
+---
+
+## 5. กลยุทธ์ Pullback Ladder
+
+ตัดสินจาก **แท่งที่ปิดแล้วล่าสุด** (`i = n-2`) — แท่งสุดท้ายยังไม่ปิด
+
+### Timeframe อัตโนมัติ (ตามอายุ pool)
+`< 2h → ไม่เทรด` · `2–24h → 5m` · `1–7 วัน → 15m` · `> 7 วัน → 1h` (ผู้ใช้เลือกเองได้)
+
+### Indicator
+EMA 9, EMA 20 (seed ด้วย SMA), RSI 14 (Wilder), ATR 14, VWAP (สะสมตั้งแต่แท่งแรกที่โหลด), volume เฉลี่ย 20 แท่ง — ต้องมี ≥ 30 แท่ง และแท่งล่าสุดต้องไม่เก่ากว่า max(4×TF, 30 นาที) ไม่อย่างนั้น ⏳ "ไม่มีการเทรดช่วงหลัง"
+
+### เงื่อนไขเข้า (ต้องครบ)
+1. `EMA9 > EMA20` และ `close > EMA20`
+2. low ต่ำสุดของ 3 แท่งล่าสุด ≤ `max(EMA20, VWAP) × 1.015` และ `close ≥ min(EMA20, VWAP)`
+3. volume เฉลี่ย 3 แท่งก่อนหน้า < volume เฉลี่ย 20 แท่ง (ย่อด้วย volume ต่ำ)
+4. แท่งปิดเขียว (`close > open`)
+
+### เงื่อนไขให้รอ (มีข้อใดข้อหนึ่ง → ⏳)
+RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close > EMA20 เกิน 15% · ราคาขึ้นแต่ volume 3 แท่งล่าสุด < 60% ของช่วงก่อน · ไส้บนยาว ≥ 2 ใน 3 แท่ง (ไส้ > 2× body และ > 3% ของราคา) · ต่ำกว่าทั้ง EMA20 และ VWAP · +500% ใน 24h · Buy/Sell 1h < 0.8 (เมื่อ txns ≥ 20)
+
+### ทางออก (hybrid ladder)
+| ขั้น | กฎ |
+|---|---|
+| SL แรก | `min(low ของจุดย่อ × 0.99, entry − 1.5 × ATR)` — ถ้า SL ห่าง > 30% ให้ลดขนาดไม้ (ไม่ขยับ SL) |
+| ขั้น 1 | ขาย 1/3 ที่ **1.5R หลังหักต้นทุนไปกลับ** แล้วย้าย SL ไปที่ `entry × (1 + ต้นทุนไปกลับ)` |
+| ขั้น 2 | ขาย 1/3 ที่ +30% (ข้ามถ้า 1.5R ไกลกว่า +30%) |
+| ส่วนที่เหลือ | trailing `highestClose − 3 × ATR` **ไม่มีเพดาน** |
+| Time stop | ถ้ายังไม่ถึงขั้น 1 ภายใน ~1 วัน (นับเป็นจำนวนแท่งตาม TF) → ออก |
+
+ค่าทั้งหมดเป็น **ค่าเริ่มต้นเพื่อทดสอบ** — ทำให้ปรับได้ใน settings
+
+---
+
+## 6. Watchlist & แจ้งเตือน
+
+- เพิ่มได้จากปุ่ม ⭐ บนแผง หรือวางหลาย CA/ลิงก์ใน popup (คั่นด้วยบรรทัด/เว้นวรรค/จุลภาค, ตัดซ้ำ) — สูงสุด 50
+- ตอนเพิ่ม: รัน checklist ความปลอดภัย, เก็บผลสรุป; ตัวที่ ❌ ไม่สแกนกราฟ
+- ทุกรอบ (1/2/5 นาที): ราคาทุกตัวผ่าน Dexscreener batch; สัญญาณกราฟวนทีละตัวผ่านคิว GeckoTerminal (รอบละ `floor(interval/6.5s) − 1` ตัว) แสดงให้ผู้ใช้เห็นว่าแต่ละตัวถูกเช็คทุกกี่นาที
+- แจ้งเตือน: ราคาถึงเป้า (ครั้งเดียวแล้วล้าง), เกิด setup ใหม่ (กันซ้ำด้วย `setupName@candleTime`)
+- ปุ่ม "คัดลอกรายชื่อ CA" สำรองรายชื่อ
+
+---
+
+## 7. Backtest
+
+เป้าหมาย: ตอบว่า Pullback Ladder **กำไรเฉลี่ยต่อไม้หลังหักต้นทุนเป็นบวกไหม** — ไม่ใช่อัตราชนะ
+
+- Fill ที่ **open ของแท่งถัดไป** (+ ตัวเลือก latency); stop/target fill ที่ราคาจริงของแท่งที่แตะ — ถ้าเปิด gap ทะลุ stop ให้ fill ที่ open (ไม่ใช่ราคา stop)
+- ต้นทุน **ต่อขา** ปรับได้, ค่าเริ่มต้น **1.5%** (Pump.fun fee 1.25%/ขา + slippage) และ slippage เพิ่มตามขนาดไม้ / liquidity
+- ผลลัพธ์: จำนวนไม้, กำไรเฉลี่ยต่อไม้ (% และ R), win rate, profit factor, max drawdown, median vs mean
+- เทียบกับ baseline บนข้อมูลชุดเดียวกัน:
+  1. Pullback + TP ตายตัว 1.5R/3R (แบบเดิมของแอป)
+  2. Breakout (close > high 20 แท่ง + volume ≥ 2.5× avg)
+  3. **Random entry** ภายใต้ตัวกรองเดียวกัน — ถ้าไม่ชนะ random = ไม่มี edge
+- **ข้อจำกัดที่ต้องแสดงใน UI**: เทสได้เฉพาะเหรียญที่เปิดดู (ส่วนใหญ่ยังไม่ตาย) → ผลดีเกินจริง (survivorship bias); ข้อมูล 300 แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุป
+- v0.2: backtest แยกนอก extension (script) บน universe ที่รวมเหรียญที่ตายแล้ว + walk-forward + Deflated Sharpe / PBO
+
+---
+
+## 8. UI
+
+- แผงลอยมุมขวาบน ย่อ/ขยายได้, ธีมมืด, ภาษาไทย
+- ส่วนต่างๆ: verdict, checklist ความปลอดภัย, ข้อมูลตลาด, setup + แผน (entry / SL / ขั้น 1 / ขั้น 2 / trailing) + เงินที่เสียถ้าโดน SL, ลิงก์ (Dexscreener, RugCheck, GMGN, explorer, ค้นใน X)
+- **escape ทุก string จาก API** (ชื่อเหรียญมี HTML ได้)
+- คำเตือน: "ไม่ใช่คำแนะนำทางการเงิน"
+
+---
+
+## 9. ลำดับงาน
+
+1. **M1** โครง repo: TS + esbuild + vitest, manifest, โหลดแบบ unpacked ได้
+2. **M2** port logic จาก `reference/` เป็น `src/core/*.ts` + unit test (ใช้ fixture จาก response จริง)
+3. **M3** background: API client + คิว rate limit + cache
+4. **M4** content script: แผงบนหน้า pair (safety + verdict + แผน)
+5. **M5** Pullback Ladder exits + แสดงแผน
+6. **M6** popup: watchlist + bulk add + alarms + notifications
+7. **M7** backtest + ตารางเทียบ baseline
+8. **M8** เก็บงาน: settings, i18n, README, ทดสอบกับเหรียญจริงหลายประเภท (pumpswap, Orca, DLMM, EVM)
+
+ทุก milestone: commit แยก, รัน `npm test` และ build ผ่านก่อน commit
+
+---
+
+## 10. คำถามที่ยังค้าง
+
+- จะใช้ข้อมูลแท่งเทียนภายในของ Dexscreener (แบบ extension ของน้อง — ได้ข้อมูลลึกกว่า แต่เป็น API ไม่เปิดเผย อาจพังเมื่อเขาเปลี่ยน) หรือ GeckoTerminal อย่างเดียว → เริ่มด้วย GeckoTerminal
+- ขอใช้โค้ด/ไอเดียจาก extension ของน้องได้แค่ไหน → ถามน้องก่อน

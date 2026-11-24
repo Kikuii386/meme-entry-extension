@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meme Entry Scanner</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#111821; --panel2:#151e29; --line:#1f2a38; --text:#e6edf5; --muted:#8a9bb0;
+    --green:#22c55e; --red:#ef4444; --yellow:#eab308; --blue:#38bdf8; --purple:#c084fc; --gray:#64748b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:'IBM Plex Sans Thai',system-ui,sans-serif;font-size:14px;line-height:1.5}
+  .wrap{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+  header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  h1{font-size:22px;margin:0;letter-spacing:.2px}
+  h1 span{color:var(--green)}
+  .sub{color:var(--muted);font-size:13px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+  label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+  textarea{width:100%;resize:vertical;font-family:'JetBrains Mono',monospace;font-size:12.5px}
+  tr.hot td{background:rgba(34,197,94,.08)}
+  tr.bad td{opacity:.6}
+  input,select,textarea{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 10px;font:inherit;outline:none}
+  input:focus,select:focus{border-color:var(--blue)}
+  input.ca{flex:1;min-width:260px;font-family:'JetBrains Mono',monospace;font-size:13px}
+  button{background:var(--green);color:#04130a;border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  button.small{padding:5px 10px;font-size:12px}
+  button:disabled{opacity:.5;cursor:wait}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+  .grid .card{margin-bottom:0}
+  .verdict{border-radius:12px;padding:18px 20px;margin-bottom:14px;border:1px solid}
+  .verdict .t{font-size:22px;font-weight:700}
+  .verdict .s{color:var(--text);opacity:.9;margin-top:4px}
+  .verdict.no{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.5)}
+  .verdict.wait{background:rgba(234,179,8,.08);border-color:rgba(234,179,8,.45)}
+  .verdict.caution{background:rgba(234,179,8,.12);border-color:rgba(234,179,8,.6)}
+  .verdict.go{background:rgba(34,197,94,.1);border-color:rgba(34,197,94,.55)}
+  .tok{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+  .tok img{width:40px;height:40px;border-radius:50%;background:var(--panel2)}
+  .tok .name{font-size:18px;font-weight:700}
+  .tok .meta{color:var(--muted);font-size:12px}
+  .checks{list-style:none;padding:0;margin:0}
+  .checks li{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:7px 0;border-bottom:1px dashed var(--line)}
+  .checks li:last-child{border-bottom:0}
+  .checks .l{font-weight:600}
+  .checks .d{color:var(--muted);font-size:12.5px}
+  .kv{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
+  .kv div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed var(--line);padding:4px 0}
+  .kv span:first-child{color:var(--muted)}
+  .mono{font-family:'JetBrains Mono',monospace}
+  .pos{color:var(--green)} .neg{color:var(--red)} .warnc{color:var(--yellow)}
+  .plan{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+  .plan div{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px}
+  .plan small{display:block;color:var(--muted);font-size:11px}
+  .plan b{font-family:'JetBrains Mono',monospace;font-size:13px}
+  #chart{height:400px;width:100%}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:8px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+  .links{display:flex;gap:8px;flex-wrap:wrap}
+  .links a{color:var(--blue);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+  .links a:hover{border-color:var(--blue)}
+  .err{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.5);border-radius:10px;padding:12px;margin-bottom:14px}
+  .hidden{display:none}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{color:var(--muted);font-weight:500;font-size:12px}
+  td input{width:110px;padding:5px 7px;font-size:12px}
+  .log{max-height:180px;overflow:auto;font-size:12.5px;margin-top:10px}
+  .log div{padding:4px 0;border-bottom:1px dashed var(--line)}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11.5px;border:1px solid var(--line);color:var(--muted)}
+  .note{color:var(--muted);font-size:12.5px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:sp 1s linear infinite;vertical-align:middle}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  details summary{cursor:pointer;color:var(--muted)}
+  @media(max-width:640px){.plan{grid-template-columns:repeat(2,1fr)}.kv{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Meme <span>Entry</span> Scanner</h1>
+    <div class="sub">วาง CA หรือลิงก์ Dexscreener → เช็คความปลอดภัย + หาจุดเข้าอัตโนมัติ</div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <label style="flex:1;min-width:260px">Contract Address (CA) หรือลิงก์ Dexscreener
+        <input id="q" class="ca" placeholder="เช่น DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 หรือ https://dexscreener.com/solana/..." autocomplete="off">
+      </label>
+      <label>เงินต่อไม้ (USD)
+        <input id="pos" type="number" min="0" step="1" value="50" style="width:110px">
+      </label>
+      <label>Timeframe
+        <select id="tf">
+          <option value="auto">Auto (ตามอายุเหรียญ)</option>
+          <option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option>
+          <option value="1h">1h</option><option value="4h">4h</option>
+        </select>
+      </label>
+      <button id="go">วิเคราะห์</button>
+    </div>
+  </div>
+
+  <div id="err" class="err hidden"></div>
+  <div id="loading" class="card hidden"><span class="spin"></span> <span id="loadmsg">กำลังดึงข้อมูล…</span></div>
+
+  <div id="result" class="hidden">
+    <div class="tok" id="tok"></div>
+    <div id="verdict" class="verdict"></div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>🛡️ เช็คความปลอดภัย</h2>
+        <ul class="checks" id="safety"></ul>
+      </div>
+      <div class="card">
+        <h2>📊 ข้อมูลตลาด (Dexscreener)</h2>
+        <div class="kv" id="market"></div>
+      </div>
+      <div class="card">
+        <h2>🎯 Setup & แผนเทรด <span class="pill" id="tfpill"></span></h2>
+        <div id="setup"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>📈 กราฟ</h2>
+      <div class="legend">
+        <span><i style="background:#facc15"></i>EMA 9</span>
+        <span><i style="background:#38bdf8"></i>EMA 20</span>
+        <span><i style="background:#c084fc"></i>VWAP (ช่วงที่โหลด)</span>
+        <span><i style="background:#22c55e"></i>TP</span>
+        <span><i style="background:#ef4444"></i>SL</span>
+      </div>
+      <div id="chart"></div>
+      <div class="note" id="chartnote"></div>
+    </div>
+
+    <div class="card">
+      <h2>🔗 เช็คต่อ</h2>
+      <div class="links" id="links"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="addwl">⭐ เพิ่มเข้า Watchlist</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>⭐ Watchlist & แจ้งเตือน</h2>
+    <div class="row" style="margin-bottom:10px">
+      <label>สแกนทุก
+        <select id="interval">
+          <option value="60">1 นาที</option><option value="120" selected>2 นาที</option><option value="300">5 นาที</option>
+        </select>
+      </label>
+      <button class="ghost" id="notifbtn">🔔 เปิดแจ้งเตือน</button>
+      <button class="ghost" id="scanbtn">สแกนตอนนี้</button>
+      <span class="note" id="scanstatus">ยังไม่ได้สแกน</span>
+    </div>
+    <label style="margin-bottom:8px">เพิ่มหลายเหรียญพร้อมกัน — วาง CA หรือลิงก์ Dexscreener (บรรทัดละตัว หรือคั่นด้วยเว้นวรรค / จุลภาค)
+      <textarea id="bulk" rows="4" placeholder="CA ตัวที่ 1&#10;CA ตัวที่ 2&#10;https://dexscreener.com/solana/..."></textarea>
+    </label>
+    <div class="row" style="margin-bottom:12px">
+      <button id="bulkbtn">➕ เพิ่มทั้งหมด + เช็คความปลอดภัย</button>
+      <button class="ghost" id="copybtn">📋 คัดลอกรายชื่อ CA</button>
+      <button class="ghost" id="clearbtn">ล้าง Watchlist</button>
+      <span class="note" id="bulkstatus"></span>
+    </div>
+    <div class="note" id="capnote" style="margin-bottom:8px"></div>
+    <div id="wlempty" class="note">ยังไม่มีเหรียญ — วาง CA ด้านบน หรือวิเคราะห์เหรียญแล้วกด “เพิ่มเข้า Watchlist”</div>
+    <div style="overflow-x:auto">
+    <table id="wltable" class="hidden">
+      <thead><tr><th>เหรียญ</th><th>ราคา</th><th>24h</th><th>ความปลอดภัย</th><th>สัญญาณกราฟ</th><th>แจ้งเมื่อ ≥</th><th>แจ้งเมื่อ ≤</th><th title="แจ้งเตือนเมื่อเกิด setup">Setup 🔔</th><th></th></tr></thead>
+      <tbody id="wlbody"></tbody>
+    </table>
+    </div>
+    <div class="log" id="log"></div>
+    <p class="note">แจ้งเตือนทำงานเฉพาะตอนที่เปิดหน้านี้ค้างไว้ (เปิดแท็บทิ้งไว้ได้) · แจ้งเตือนราคาจะเด้งครั้งเดียวแล้วล้างค่า ต้องตั้งใหม่ · ราคาอัปเดตทุกรอบทุกเหรียญ ส่วนสัญญาณกราฟเช็ควนทีละเหรียญเพราะ API กราฟฟรีจำกัดจำนวนครั้งต่อนาที</p>
+  </div>
+
+  <details class="card">
+    <summary>วิธีที่แอปตัดสิน (กฎทั้งหมด)</summary>
+    <div class="note" style="margin-top:10px">
+      <p><b>ไม่ควรเข้าทันที ถ้า:</b> Liquidity &lt; $5K · Liquidity/MC &lt; 5% · Liquidity &lt; 2 เท่าของไม้ · มีแต่ซื้อไม่มีขาย · (Solana) Mint หรือ Freeze authority ยังเปิด · LP ล็อก/เผา &lt; 50% (เฉพาะ pool แบบ AMM ปกติ) · กระเป๋าเดียวถือ &gt; 5% (ไม่นับ pool) · Top 10 &gt; 30% · RugCheck พบความเสี่ยงระดับ danger · (EVM) Honeypot หรือภาษีขาย &gt; 10%</p>
+      <p><b>Timeframe อัตโนมัติ:</b> อายุ &lt; 2 ชม. → 1m (เตือนให้ข้าม) · 2–24 ชม. → 5m · 1–7 วัน → 15m · &gt; 7 วัน → 1h</p>
+      <p><b>รอก่อน ถ้า:</b> RSI &gt; 80 · แท่งเขียว ≥ 3 แท่งติดรวม &gt; 20% · ราคาห่าง EMA20 &gt; 15% · ราคาขึ้นแต่ Volume ลด · ไส้บนยาว ≥ 2 ใน 3 แท่งล่าสุด · ราคาอยู่ใต้ EMA20 และ VWAP · ขึ้น &gt; 500% ใน 24 ชม. · Buy/Sell 1h &lt; 0.8</p>
+      <p><b>Setup ที่เข้าได้ (ดูจากแท่งที่ปิดแล้วล่าสุด):</b> ① Pullback: EMA9 &gt; EMA20, ราคาย่อแตะโซน EMA20/VWAP ด้วย Volume ต่ำกว่าค่าเฉลี่ย แล้วปิดแท่งเขียว ② Breakout → Retest: เบรกไฮ 20 แท่งด้วย Volume &gt; 1.5 เท่า ภายใน 10 แท่ง แล้วย่อกลับมาทดสอบแนวเดิมและยืนได้ ③ Higher Low (15m ขึ้นไป): Swing low ใหม่สูงกว่าเดิม และยืนเหนือ EMA20/VWAP</p>
+      <p><b>แผน:</b> SL = ใต้ low ของจุดย่อ / แนว retest / Higher Low −1% (ถ้าไม่มี setup ใช้ low ต่ำสุด 10 แท่ง) · TP1 = RR 1.5 · TP2 = RR 3 · ถ้า SL ไกลเกิน 30% ให้ลดขนาดไม้แทน</p>
+      <p>แหล่งข้อมูล: Dexscreener API (ตลาด) · GeckoTerminal API (แท่งเทียน) · RugCheck API (Solana) · Honeypot.is API (ETH/BSC/Base)</p>
+    </div>
+  </details>
+
+  <p class="note">⚠️ เครื่องมือนี้ช่วยคัดกรองตามกฎ ไม่ได้รับประกันกำไร และไม่ใช่คำแนะนำทางการเงิน เหรียญมีมอาจเหลือศูนย์ได้ ใช้เงินที่เสียได้เท่านั้น</p>
+</div>
+
+<script id="logic">
+// ================= Pure logic (no DOM) =================
+const CHAIN_TO_GT = {solana:'solana', ethereum:'eth', bsc:'bsc', base:'base', arbitrum:'arbitrum', polygon:'polygon_pos', avalanche:'avax', ton:'ton', sui:'sui-network', optimism:'optimism', blast:'blast', sonic:'sonic', abstract:'abstract', unichain:'unichain', hyperevm:'hyperevm', monad:'monad'};
+const CHAIN_TO_HP = {ethereum:1, bsc:56, base:8453};
+const TFS = {'1m':{tf:'minute',agg:1,sec:60}, '5m':{tf:'minute',agg:5,sec:300}, '15m':{tf:'minute',agg:15,sec:900}, '1h':{tf:'hour',agg:1,sec:3600}, '4h':{tf:'hour',agg:4,sec:14400}};
+
+const mean = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : 0;
+
+function emaArr(src, p){
+  const out = new Array(src.length).fill(null);
+  if (src.length < p) return out;
+  let prev = mean(src.slice(0,p)); out[p-1] = prev;
+  const k = 2/(p+1);
+  for (let i=p;i<src.length;i++){ prev = src[i]*k + prev*(1-k); out[i] = prev; }
+  return out;
+}
+function rsiArr(c, p=14){
+  const out = new Array(c.length).fill(null);
+  if (c.length <= p) return out;
+  let g=0, l=0;
+  for (let i=1;i<=p;i++){ const d=c[i]-c[i-1]; if(d>0) g+=d; else l-=d; }
+  g/=p; l/=p;
+  out[p] = l===0 ? 100 : 100 - 100/(1+g/l);
+  for (let i=p+1;i<c.length;i++){
+    const d=c[i]-c[i-1];
+    g=(g*(p-1)+Math.max(d,0))/p; l=(l*(p-1)+Math.max(-d,0))/p;
+    out[i] = l===0 ? 100 : 100 - 100/(1+g/l);
+  }
+  return out;
+}
+function vwapArr(h,l,c,v){
+  let pv=0, vv=0;
+  return c.map((x,i)=>{ const tp=(h[i]+l[i]+c[i])/3; pv+=tp*v[i]; vv+=v[i]; return vv>0 ? pv/vv : tp; });
+}
+function pivotLows(l, w){
+  const idx=[];
+  for (let j=w;j<l.length-w;j++){
+    let ok=true;
+    for (let k=j-w;k<=j+w;k++){ if (k!==j && l[k] < l[j]) { ok=false; break; } }
+    if (ok) idx.push(j);
+  }
+  return idx;
+}
+function fmtPrice(p){
+  p = Number(p); if (!isFinite(p) || p<=0) return '–';
+  const dec = p>=1 ? 4 : Math.min(14, Math.ceil(-Math.log10(p))+3);
+  return '$' + p.toFixed(dec);
+}
+function fmtUsd(n){
+  if (n==null || isNaN(n)) return '–';
+  return '$' + Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(n);
+}
+function pickTF(ageH){
+  if (ageH < 2) return '1m';
+  if (ageH < 24) return '5m';
+  if (ageH < 168) return '15m';
+  return '1h';
+}
+function parseInput(s){
+  s = (s||'').trim();
+  const m = s.match(/dexscreener\.com\/([a-z0-9-]+)\/([A-Za-z0-9]+)/i);
+  if (m) return {type:'pair', chain:m[1].toLowerCase(), addr:m[2]};
+  const a = s.match(/(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/);
+  if (a) return {type:'token', addr:a[1]};
+  return null;
+}
+
+// ---- RugCheck helpers ----
+function collectStrings(o, set, depth){
+  if (!o || depth < 0) return;
+  for (const v of Object.values(o)){
+    if (typeof v === 'string' && v.length >= 32) set.add(v);
+    else if (v && typeof v === 'object') collectStrings(v, set, depth-1);
+  }
+}
+function lpLocked(d, pairAddr){
+  // returns {pct, marketType} for this pool when possible
+  if (!d) return null;
+  const ms = Array.isArray(d.markets) ? d.markets : [];
+  const mine = ms.find(m => m && m.pubkey === pairAddr);
+  if (mine) return {pct: typeof mine?.lp?.lpLockedPct === 'number' ? mine.lp.lpLockedPct : null, marketType: mine.marketType || ''};
+  if (typeof d.lpLockedPct === 'number') return {pct: d.lpLockedPct, marketType: ''};
+  return null;
+}
+function isConcentrated(pair, marketType){
+  const lbl = (pair.labels || []).join(' ');
+  return /wp|dlmm|clmm|damm|whirl/i.test(lbl) || /orca|dlmm|clmm|whirl|damm/i.test(marketType || '') || pair.dexId === 'orca';
+}
+function holderStats(d){
+  const hs = d && d.topHolders;
+  if (!Array.isArray(hs) || !hs.length) return null;
+  const skip = new Set();
+  for (const m of (d.markets||[])) collectStrings(m, skip, 2);
+  const ka = d.knownAccounts || {};
+  const isPool = x => { const k = ka[x]; return k && /amm|pool|lp|curve|pump|raydium|meteora|orca/i.test(String((k.type||'')+' '+(k.name||''))); };
+  const list = hs.filter(h => {
+    const ids = [h.address, h.owner].filter(Boolean);
+    if (ids.some(x => skip.has(x))) return false;
+    if (ids.some(isPool)) return false;
+    return true;
+  });
+  let pcts = list.map(h => +h.pct || 0);
+  const totalAll = hs.reduce((a,h)=>a+(+h.pct||0),0);
+  if (totalAll > 0 && totalAll <= 1.5) pcts = pcts.map(x => x*100); // fraction → percent
+  pcts.sort((a,b)=>b-a);
+  return { max: pcts[0]||0, top10: pcts.slice(0,10).reduce((a,b)=>a+b,0), insiders: list.filter(h=>h.insider).length };
+}
+
+// ---- Safety checklist ----
+function safetyChecks(pair, rug, hp, pos, ageH){
+  ageH = ageH == null ? 0 : ageH;
+  const it = [];
+  const add = (label, status, detail) => it.push({label, status, detail});
+  const liq = pair.liquidity?.usd || 0;
+  const mc = pair.marketCap || pair.fdv || 0;
+
+  if (!liq) add('สภาพคล่อง', 'fail', 'ไม่มีข้อมูล liquidity (อาจยังอยู่ใน bonding curve หรือ pool มีปัญหา)');
+  else if (liq < 5000) add('สภาพคล่อง', 'fail', `${fmtUsd(liq)} — ต่ำมาก ขายออกยาก`);
+  else add('สภาพคล่อง', 'pass', fmtUsd(liq));
+
+  const totLiq = pair._totalLiq || liq;
+  if (totLiq && mc){
+    const r = totLiq/mc;
+    let s = r<0.05 ? 'fail' : r<0.10 ? 'warn' : 'pass';
+    let note = `${(r*100).toFixed(1)}% (ควร ≥ 10%)`;
+    if (s !== 'pass' && mc > 50e6){ s = 'warn'; note += ' — เหรียญ MC ใหญ่ ratio ต่ำเป็นเรื่องปกติ'; }
+    add('Liquidity / Market Cap', s, note + (pair._poolCount > 1 ? ` · รวม ${pair._poolCount} pool` : ''));
+  }
+  if (pos > 0 && liq){
+    const x = liq/pos, s = x<2 ? 'fail' : x<10 ? 'warn' : 'pass';
+    add('Liquidity เทียบขนาดไม้', s, `${x>=1000 ? '1000+' : x.toFixed(1)} เท่าของไม้ ${fmtUsd(pos)}`);
+  }
+  const b24 = pair.txns?.h24?.buys || 0, s24 = pair.txns?.h24?.sells || 0;
+  if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot');
+  else if (b24 > 30 && s24 < b24*0.05) add('ขายได้จริงไหม', 'warn', `ขายน้อยผิดปกติ (${s24} ขาย / ${b24} ซื้อ)`);
+  else add('ขายได้จริงไหม', 'pass', `24h: ${b24} ซื้อ / ${s24} ขาย`);
+
+  const soc = (pair.info?.socials?.length||0) + (pair.info?.websites?.length||0);
+  add('โซเชียล / เว็บไซต์', soc ? 'pass' : 'warn', soc ? `มี ${soc} ลิงก์ (เข้าไปดูเองว่าคนจริงหรือบอท)` : 'ไม่มีลิงก์โซเชียลบน Dexscreener');
+
+  if (pair.chainId === 'solana'){
+    if (!rug || rug.error){
+      add('RugCheck', 'unknown', 'ดึงข้อมูลไม่ได้ — กดลิงก์ RugCheck ด้านล่างเพื่อเช็คเอง');
+    } else {
+      const d = rug.data || {};
+      if (d.rugged) add('สถานะ Rug', 'fail', 'RugCheck ระบุว่าเหรียญนี้ RUGGED แล้ว');
+      if (rug.full){
+        add('Mint authority', d.mintAuthority ? 'fail' : 'pass', d.mintAuthority ? 'ยังเปิด — dev ผลิตเหรียญเพิ่มได้' : 'ปิดแล้ว');
+        add('Freeze authority', d.freezeAuthority ? 'fail' : 'pass', d.freezeAuthority ? 'ยังเปิด — dev แช่แข็งกระเป๋าได้' : 'ปิดแล้ว');
+      }
+      const lp = lpLocked(d, pair.pairAddress);
+      if (isConcentrated(pair, lp && lp.marketType)) add('LP ล็อก / เผา', 'unknown', 'pool แบบ concentrated (Orca/DLMM/CLMM/DAMM) ไม่มี LP token ให้ล็อก — ดู Liquidity และ Holder แทน');
+      else if (lp && lp.pct != null){ const s = lp.pct<50 ? 'fail' : lp.pct<90 ? 'warn' : 'pass'; add('LP ล็อก / เผา', s, `${lp.pct.toFixed(0)}%`); }
+      else add('LP ล็อก / เผา', 'unknown', 'ไม่มีข้อมูล — เช็คใน RugCheck');
+      if (rug.full){
+        const h = holderStats(d);
+        if (h){
+          const old = ageH > 720; // > 30 days: big wallets are often exchanges
+          const oldNote = old ? ' — เหรียญเก่า มักเป็นกระเป๋า exchange ให้เช็คใน Solscan/GMGN' : '';
+          add('กระเป๋าใหญ่สุด (ไม่นับ pool)', h.max>5 ? (old ? 'warn' : 'fail') : 'pass', `${h.max.toFixed(1)}% (ควร ≤ 5%)` + (h.max>5 ? oldNote : ''));
+          let s = h.top10>30 ? 'fail' : h.top10>20 ? 'warn' : 'pass';
+          if (s === 'fail' && old) s = 'warn';
+          add('Top 10 ถือรวม', s, `${h.top10.toFixed(1)}% (ควร ≤ 20–30%)` + (h.top10>30 ? oldNote : ''));
+          if (h.insiders > 0) add('Insider wallets', 'warn', `พบ ${h.insiders} กระเป๋าที่ RugCheck จัดเป็น insider`);
+        } else add('การกระจายของ Holder', 'unknown', 'ไม่มีข้อมูล — ดูใน GMGN / Bubblemaps');
+      }
+      const risks = Array.isArray(d.risks) ? d.risks : [];
+      const dangers = risks.filter(r => r.level === 'danger'), warns = risks.filter(r => r.level === 'warn');
+      if (dangers.length) add('RugCheck: ความเสี่ยงระดับอันตราย', 'fail', dangers.map(r=>r.name).join(', '));
+      else if (warns.length) add('RugCheck: ข้อควรระวัง', 'warn', warns.map(r=>r.name).join(', '));
+      else add('RugCheck: ความเสี่ยง', 'pass', 'ไม่พบรายการอันตราย');
+    }
+  } else if (CHAIN_TO_HP[pair.chainId]){
+    if (!hp || hp.error) add('Honeypot check', 'unknown', 'ดึงข้อมูลไม่ได้ — เช็คเองที่ honeypot.is');
+    else {
+      const d = hp.data || {};
+      const isHP = d.honeypotResult?.isHoneypot;
+      add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้');
+      const bt = d.simulationResult?.buyTax, st = d.simulationResult?.sellTax;
+      if (st != null){ const s = st>10 ? 'fail' : st>5 ? 'warn' : 'pass'; add('ภาษีซื้อ / ขาย', s, `ซื้อ ${(+bt||0).toFixed(1)}% / ขาย ${(+st).toFixed(1)}%`); }
+      if (d.contractCode && d.contractCode.openSource === false) add('Source code', 'warn', 'สัญญาไม่เปิดเผย source code');
+    }
+    add('LP ล็อก / เผา', 'unknown', 'แอปเช็ค LP บนเชนนี้ไม่ได้ — ดูใน Token Sniffer / De.Fi');
+  } else {
+    add('ตรวจสัญญา', 'unknown', 'แอปยังตรวจสัญญาบนเชนนี้ไม่ได้ — เช็คเอง');
+  }
+  return it;
+}
+
+// ---- Chart / setup analysis ----
+function analyzeChart(cs, tfKey, nowSec){
+  const n = cs.length;
+  const res = {avoid:[], setup:null, breakout:null, info:{}, plan:null, alertAt:null};
+  if (n < 30){ res.insufficient = true; return res; }
+  nowSec = nowSec == null ? Date.now()/1000 : nowSec;
+  const tfSec = (TFS[tfKey] || {sec:300}).sec;
+  res.staleMin = Math.round((nowSec - cs[n-1].t)/60);
+  res.stale = nowSec - cs[n-1].t > Math.max(4*tfSec, 1800);
+  const o=cs.map(x=>x.o), h=cs.map(x=>x.h), l=cs.map(x=>x.l), c=cs.map(x=>x.c), v=cs.map(x=>x.v);
+  const e9=emaArr(c,9), e20=emaArr(c,20), vw=vwapArr(h,l,c,v), rs=rsiArr(c,14);
+  res.series = {e9, e20, vw, rs};
+  const i = n-2; // last CLOSED candle
+  const avgV = mean(v.slice(Math.max(0,i-20), i)) || 1;
+  const price = c[n-1];
+  const zoneTop = Math.max(e20[i], vw[i]), zoneBot = Math.min(e20[i], vw[i]);
+  res.info = {price, e9:e9[i], e20:e20[i], vwap:vw[i], rsi:rs[i], volRatio: v[i]/avgV};
+
+  const trendUp = e9[i] > e20[i] && c[i] > e20[i];
+  const aboveV = c[i] > vw[i];
+  const down = c[i] < e20[i] && c[i] < vw[i];
+  const green = c[i] > o[i];
+
+  // --- avoid flags ---
+  if (rs[i] > 80) res.avoid.push(`RSI ${rs[i].toFixed(0)} ร้อนเกินไป (> 80)`);
+  let k = 0; while (i-k >= 0 && c[i-k] > o[i-k]) k++;
+  if (k >= 3){ const run = c[i]/o[i-k+1]-1; if (run > 0.2) res.avoid.push(`แท่งเขียว ${k} แท่งติด +${(run*100).toFixed(0)}% — อย่าไล่ราคา`); }
+  const ext = (c[i]-e20[i])/e20[i];
+  if (ext > 0.15) res.avoid.push(`ราคาห่าง EMA20 +${(ext*100).toFixed(0)}% — ยืดเกิน รอย่อ`);
+  if (i >= 8){
+    const vNow = mean(v.slice(i-2,i+1)), vPrev = mean(v.slice(i-7,i-4));
+    if (c[i] > c[i-4] && vPrev > 0 && vNow < vPrev*0.6 && trendUp) res.avoid.push('ราคาขึ้นแต่ Volume ลด (divergence)');
+  }
+  const wicks = [i,i-1,i-2].filter(j => { const body=Math.abs(c[j]-o[j]); const up=h[j]-Math.max(c[j],o[j]); return up > body*2 && up/(c[j]||1) > 0.03; }).length;
+  if (wicks >= 2) res.avoid.push('ไส้บนยาวหลายแท่ง — มีแรงขายรออยู่');
+  if (down) res.avoid.push('ราคาอยู่ใต้ EMA20 และ VWAP — ขาลง');
+
+  // --- setups ---
+  let brk = null;
+  for (let j=i-1; j>=Math.max(21, i-10); j--){
+    const lvl = Math.max(...h.slice(j-20, j));
+    if (c[j] > lvl && v[j] > 1.5*mean(v.slice(j-20, j))){ brk = {j, lvl}; break; }
+  }
+  const lowRecent = Math.min(...l.slice(i-2, i+1));
+  const pbVol = mean(v.slice(i-3, i));
+  if (brk && l[i] <= brk.lvl*1.02 && c[i] > brk.lvl && green){
+    res.setup = {name:'Breakout → Retest', detail:`ย่อกลับมาทดสอบแนว ${fmtPrice(brk.lvl)} ที่เพิ่งเบรก แล้วยืนได้`, zone:Math.min(lowRecent, brk.lvl)};
+  } else if (trendUp && lowRecent <= zoneTop*1.015 && c[i] >= zoneBot && green && pbVol < avgV){
+    res.setup = {name:'Pullback ที่ EMA20/VWAP', detail:'เทรนด์ขึ้น ย่อลงมาแตะโซน EMA20/VWAP ด้วย Volume ที่ลดลง แล้วปิดแท่งเขียว', zone:lowRecent};
+  } else if (['15m','1h','4h'].includes(tfKey)){
+    const lows = pivotLows(l, 2).filter(j => j <= i-2);
+    if (lows.length >= 2){
+      const a = lows[lows.length-2], b = lows[lows.length-1];
+      if (l[b] > l[a] && c[i] > e20[i] && aboveV && i-b <= 6)
+        res.setup = {name:'Higher Low', detail:`ทำ Higher Low (${fmtPrice(l[a])} → ${fmtPrice(l[b])}) และยืนเหนือ EMA20/VWAP`, zone:l[b]};
+    }
+  }
+  const lvlNow = Math.max(...h.slice(i-20, i));
+  if (c[i] > lvlNow && v[i] > 1.5*avgV) res.breakout = {lvl:lvlNow};
+
+  // --- plan ---
+  const swingLow = Math.min(...l.slice(Math.max(0,i-9), i+1));
+  let sl = (res.setup ? res.setup.zone : swingLow) * 0.99;
+  if (!(sl < price)) sl = price*0.85;
+  const risk = price - sl;
+  res.plan = {entry:price, sl, tp1:price+1.5*risk, tp2:price+3*risk, riskPct:risk/price};
+  if (price > zoneTop*1.02) res.alertAt = zoneTop;
+  return res;
+}
+
+function marketFlags(pair){
+  const f = [];
+  const ch24 = pair.priceChange?.h24;
+  if (ch24 > 500) f.push(`ขึ้นมาแล้ว +${Math.round(ch24)}% ใน 24 ชม. — อย่าไล่ รอย่อ`);
+  const b = pair.txns?.h1?.buys||0, s = pair.txns?.h1?.sells||0;
+  if (b+s >= 20 && s > 0 && b/s < 0.8) f.push(`แรงขายมากกว่าแรงซื้อ (Buy/Sell 1h = ${(b/s).toFixed(2)})`);
+  return f;
+}
+
+function decide(safety, chart, ageH, mflags){
+  const fails = safety.filter(x => x.status === 'fail');
+  const warns = safety.filter(x => x.status === 'warn' || x.status === 'unknown');
+  if (fails.length) return {cls:'no', title:'❌ ไม่ควรเข้า', sub:'ไม่ผ่านเช็คความปลอดภัย: ' + fails.map(f=>f.label).join(', ')};
+  if (ageH < 2) return {cls:'wait', title:'⚠️ เหรียญเพิ่งเปิด (< 2 ชม.)', sub:'ช่วงนี้เสี่ยงที่สุด สัญญาณบนกราฟ 1m หลอกเยอะ แนะนำให้ข้ามหรือรอดูต่อ'};
+  if (!chart || chart.insufficient) return {cls:'wait', title:'⏳ ข้อมูลกราฟไม่พอ', sub:'ต้องมีแท่งเทียนอย่างน้อย 30 แท่ง ลองเปลี่ยนเป็น TF เล็กลง หรือรอให้เหรียญมีประวัติมากขึ้น'};
+  if (chart.stale) return {cls:'wait', title:'⏳ pool นี้ไม่มีการเทรดช่วงหลัง', sub:`แท่งเทียนล่าสุดเมื่อ ~${chart.staleMin} นาทีที่แล้ว — ข้อมูลอาจผิด ให้ดูบน Dexscreener ว่ามี pool อื่นที่คึกกว่าไหม`};
+  const avoid = [...chart.avoid, ...mflags];
+  if (avoid.length) return {cls:'wait', title:'⏳ รอก่อน', sub:avoid.join(' • ')};
+  if (chart.setup){
+    const extra = warns.length ? ' • ข้อควรระวัง: ' + warns.map(w=>w.label).join(', ') : '';
+    return {cls: warns.length ? 'caution' : 'go', title: warns.length ? '🟡 เข้าได้ — แต่ไม้เล็ก' : '✅ เข้าได้ตาม setup', sub: chart.setup.name + ': ' + chart.setup.detail + extra};
+  }
+  if (chart.breakout) return {cls:'wait', title:'👀 เพิ่งเบรกเอาท์ — รอ retest', sub:`ตั้ง alert ใกล้ ${fmtPrice(chart.breakout.lvl)} แล้วรอราคาย่อมาทดสอบและยืนได้`};
+  return {cls:'wait', title:'⏳ ยังไม่มี setup', sub: chart.alertAt ? `ตั้ง alert ที่โซน EMA20/VWAP ≈ ${fmtPrice(chart.alertAt)} แล้วรอ pullback` : 'รอให้เกิด pullback หรือ breakout ที่ชัดเจน'};
+}
+
+if (typeof module !== 'undefined') module.exports = {emaArr, rsiArr, vwapArr, pivotLows, analyzeChart, safetyChecks, decide, parseInput, pickTF, holderStats, lpLocked, isConcentrated, marketFlags, fmtPrice};
+</script>
+
+<script id="ui">
+// ================= UI =================
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v==null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function getJSON(url, ms=15000){
+  const ctl = new AbortController(); const t = setTimeout(()=>ctl.abort(), ms);
+  try {
+    const r = await fetch(url, {signal: ctl.signal});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+async function loadPair(inp){
+  let pairs = [];
+  if (inp.type === 'pair'){
+    try {
+      const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/${inp.chain}/${inp.addr}`);
+      pairs = j.pairs || (j.pair ? [j.pair] : []);
+    } catch(e) {}
+    if (!pairs.length){ const j2 = await getJSON(`https://api.dexscreener.com/latest/dex/tokens/${inp.addr}`); pairs = j2.pairs || []; }
+  } else {
+    const j = await getJSON(`https://api.dexscreener.com/latest/dex/tokens/${inp.addr}`);
+    pairs = j.pairs || [];
+  }
+  if (!pairs.length) throw new Error('ไม่พบเหรียญนี้บน Dexscreener');
+  const tx = p => (p.txns?.h24?.buys||0) + (p.txns?.h24?.sells||0);
+  let pick;
+  if (inp.type === 'pair') pick = pairs.find(p => String(p.pairAddress).toLowerCase() === inp.addr.toLowerCase());
+  if (!pick){
+    // most-traded pool with real liquidity (avoids fake/abandoned high-"liquidity" pools)
+    const ok = pairs.filter(p => (p.liquidity?.usd||0) >= 1000);
+    pick = (ok.length ? ok : pairs).slice().sort((a,b) => tx(b) - tx(a) || (b.liquidity?.usd||0) - (a.liquidity?.usd||0))[0];
+  }
+  const base = pick.baseToken.address;
+  const minTx = Math.max(20, tx(pick)*0.01);
+  const same = pairs.filter(p => p.baseToken?.address === base && (p === pick || tx(p) >= minTx));
+  pick._totalLiq = same.reduce((a,p) => a + (p.liquidity?.usd||0), 0) || (pick.liquidity?.usd||0);
+  pick._poolCount = same.length;
+  return {pair: pick, others: pairs.length - 1};
+}
+async function loadRug(mint){
+  try { return {full:true, data: await getJSON(`https://api.rugcheck.xyz/v1/tokens/${mint}/report`, 20000)}; }
+  catch(e){
+    try { return {full:false, data: await getJSON(`https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`)}; }
+    catch(e2){ return {error: e2.message}; }
+  }
+}
+async function loadHP(addr, chainId){
+  try { return {data: await getJSON(`https://api.honeypot.is/v2/IsHoneypot?address=${addr}&chainID=${chainId}`)}; }
+  catch(e){ return {error: e.message}; }
+}
+// GeckoTerminal keyless API allows only ~10–30 calls/min → space calls ~6.5s apart, pause 60s on HTTP 429
+const GT_GAP = 6500;
+let gtNext = 0, gtPauseUntil = 0;
+async function gtFetch(url){
+  const now = Date.now();
+  const start = Math.max(now, gtNext, gtPauseUntil);
+  gtNext = start + GT_GAP;
+  if (start > now) await sleep(start - now);
+  try { return await getJSON(url); }
+  catch(e){ if (/429/.test(e.message)) gtPauseUntil = Date.now() + 60000; throw e; }
+}
+async function loadCandles(chain, pool, tfKey){
+  const net = CHAIN_TO_GT[chain] || chain, tf = TFS[tfKey];
+  const j = await gtFetch(`https://api.geckoterminal.com/api/v2/networks/${net}/pools/${pool}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=300&currency=usd`);
+  const list = j?.data?.attributes?.ohlcv_list || [];
+  return list.map(r => ({t:+r[0], o:+r[1], h:+r[2], l:+r[3], c:+r[4], v:+r[5]})).sort((a,b) => a.t - b.t);
+}
+
+const ICON = {pass:'✅', warn:'⚠️', fail:'❌', unknown:'❔'};
+let current = null, chartObj = null;
+
+function showErr(msg){ const e = $('#err'); e.innerHTML = msg; e.classList.toggle('hidden', !msg); }
+function setLoading(on, msg){ $('#loading').classList.toggle('hidden', !on); if (msg) $('#loadmsg').textContent = msg; $('#go').disabled = on; }
+
+async function analyze(){
+  showErr('');
+  const inp = parseInput($('#q').value);
+  if (!inp){ showErr('ใส่ Contract Address หรือลิงก์ Dexscreener ให้ถูกต้อง'); return; }
+  const pos = +$('#pos').value || 0;
+  store.set('mes_pos', pos); store.set('mes_tf', $('#tf').value);
+  setLoading(true, 'กำลังดึงข้อมูลจาก Dexscreener…');
+  try {
+    const {pair, others} = await loadPair(inp);
+    const ageH = pair.pairCreatedAt ? (Date.now() - pair.pairCreatedAt)/3.6e6 : 9999;
+    const tfKey = $('#tf').value === 'auto' ? pickTF(ageH) : $('#tf').value;
+    const mint = pair.baseToken.address;
+    setLoading(true, 'กำลังเช็คสัญญาและดึงแท่งเทียน…');
+    const [rug, hp, candlesRes] = await Promise.all([
+      pair.chainId === 'solana' ? loadRug(mint) : Promise.resolve(null),
+      CHAIN_TO_HP[pair.chainId] ? loadHP(mint, CHAIN_TO_HP[pair.chainId]) : Promise.resolve(null),
+      loadCandles(pair.chainId, pair.pairAddress, tfKey).then(c => ({c})).catch(e => ({error: e.message}))
+    ]);
+    const safety = safetyChecks(pair, rug, hp, pos, ageH);
+    const candles = candlesRes.c || [];
+    const chart = candles.length ? analyzeChart(candles, tfKey) : null;
+    const mflags = marketFlags(pair);
+    const v = decide(safety, chart, ageH, mflags);
+    current = {pair, tfKey, ageH, safety};
+    render({pair, others, ageH, tfKey, safety, chart, candles, v, pos, candleErr: candlesRes.error});
+  } catch(e){
+    showErr(`ดึงข้อมูลไม่ได้: ${esc(e.message)}<br><span class="note">เช็คอินเทอร์เน็ต / ลองใหม่อีกครั้ง (API อาจจำกัดจำนวนครั้งต่อนาที) · ถ้าเปิดไฟล์จากเครื่องแล้วยังไม่ได้ ลองเปิดด้วย Chrome หรือ Edge</span>`);
+    $('#result').classList.add('hidden');
+  } finally { setLoading(false); }
+}
+
+function ageText(h){
+  if (h >= 9999) return '–';
+  if (h < 1) return Math.round(h*60) + ' นาที';
+  if (h < 48) return h.toFixed(1) + ' ชม.';
+  return Math.floor(h/24) + ' วัน';
+}
+const pct = x => x==null ? '–' : `<span class="${x>=0?'pos':'neg'}">${x>=0?'+':''}${(+x).toFixed(1)}%</span>`;
+
+function render(r){
+  const {pair, safety, chart, v} = r;
+  $('#result').classList.remove('hidden');
+  const img = pair.info?.imageUrl ? `<img src="${esc(pair.info.imageUrl)}" onerror="this.remove()">` : '';
+  $('#tok').innerHTML = `${img}<div><div class="name">${esc(pair.baseToken.symbol)} <span class="meta">/ ${esc(pair.quoteToken?.symbol)}</span></div>
+    <div class="meta">${esc(pair.baseToken.name)} · ${esc(pair.chainId)} · ${esc(pair.dexId)} · <span class="mono">${esc(pair.baseToken.address)}</span>${r.others>0 ? ` · ใช้ pool ที่มีการเทรดมากสุด (มีอีก ${r.others} pool)` : ''}</div></div>`;
+  const vd = $('#verdict'); vd.className = 'verdict ' + v.cls;
+  vd.innerHTML = `<div class="t">${esc(v.title)}</div><div class="s">${esc(v.sub)}</div>`;
+
+  $('#safety').innerHTML = safety.map(s => `<li><span>${ICON[s.status]}</span><div><div class="l">${esc(s.label)}</div><div class="d">${esc(s.detail)}</div></div></li>`).join('');
+
+  const t = pair.txns || {};
+  const ratio = (b,s) => s ? (b/s).toFixed(2) : (b ? '∞' : '–');
+  const rcls = (b,s) => !s ? '' : b/s >= 1.5 ? 'pos' : b/s < 0.8 ? 'neg' : 'warnc';
+  $('#market').innerHTML = [
+    ['ราคา', `<span class="mono">${fmtPrice(pair.priceUsd)}</span>`],
+    ['อายุ pool', ageText(r.ageH)],
+    ['Market Cap', fmtUsd(pair.marketCap || pair.fdv)],
+    ['Liquidity', fmtUsd(pair.liquidity?.usd)],
+    ['เปลี่ยน 5m', pct(pair.priceChange?.m5)], ['เปลี่ยน 1h', pct(pair.priceChange?.h1)],
+    ['เปลี่ยน 6h', pct(pair.priceChange?.h6)], ['เปลี่ยน 24h', pct(pair.priceChange?.h24)],
+    ['Volume 5m', fmtUsd(pair.volume?.m5)], ['Volume 1h', fmtUsd(pair.volume?.h1)],
+    ['Volume 24h', fmtUsd(pair.volume?.h24)], ['Txns 1h', `${t.h1?.buys||0} / ${t.h1?.sells||0}`],
+    ['Buy/Sell 5m', `<span class="${rcls(t.m5?.buys,t.m5?.sells)}">${ratio(t.m5?.buys||0, t.m5?.sells||0)}</span>`],
+    ['Buy/Sell 1h', `<span class="${rcls(t.h1?.buys,t.h1?.sells)}">${ratio(t.h1?.buys||0, t.h1?.sells||0)}</span>`],
+  ].map(([k,val]) => `<div><span>${k}</span><span>${val}</span></div>`).join('');
+
+  $('#tfpill').textContent = 'TF ' + r.tfKey + ($('#tf').value === 'auto' ? ' (auto)' : '');
+  let sh = '';
+  if (!chart){
+    sh = `<p class="note">ดึงแท่งเทียนไม่ได้${r.candleErr ? ' ('+esc(r.candleErr)+')' : ''} — pool นี้อาจยังไม่มีใน GeckoTerminal (เช่นยังอยู่ใน bonding curve) ให้ดูกราฟบน Dexscreener แทน</p>`;
+  } else if (chart.insufficient){
+    sh = `<p class="note">แท่งเทียนมีน้อยกว่า 30 แท่ง คำนวณอินดิเคเตอร์ไม่ได้</p>`;
+  } else {
+    const I = chart.info;
+    sh = `<div class="kv">
+      <div><span>EMA 9</span><span class="mono">${fmtPrice(I.e9)}</span></div>
+      <div><span>EMA 20</span><span class="mono">${fmtPrice(I.e20)}</span></div>
+      <div><span>VWAP</span><span class="mono">${fmtPrice(I.vwap)}</span></div>
+      <div><span>RSI 14</span><span class="${I.rsi>80?'neg':I.rsi<30?'warnc':''}">${I.rsi?.toFixed(1)}</span></div>
+      <div><span>Volume แท่งล่าสุด</span><span>${I.volRatio.toFixed(2)}× ค่าเฉลี่ย</span></div>
+      <div><span>Setup</span><span>${chart.setup ? '<b class="pos">'+esc(chart.setup.name)+'</b>' : chart.breakout ? '<span class="warnc">Breakout (รอ retest)</span>' : '–'}</span></div>
+    </div>`;
+    if (chart.avoid.length) sh += `<p class="note" style="margin:10px 0 0">สัญญาณให้รอ: ${chart.avoid.map(esc).join(' • ')}</p>`;
+    const P = chart.plan;
+    const lossUsd = r.pos * P.riskPct;
+    sh += `<div class="plan">
+      <div><small>เข้า (ราคาปัจจุบัน)</small><b>${fmtPrice(P.entry)}</b></div>
+      <div><small>Stop loss</small><b class="neg">${fmtPrice(P.sl)}</b><small>−${(P.riskPct*100).toFixed(1)}%</small></div>
+      <div><small>TP1 (RR 1.5)</small><b class="pos">${fmtPrice(P.tp1)}</b><small>+${(P.riskPct*150).toFixed(1)}%</small></div>
+      <div><small>TP2 (RR 3)</small><b class="pos">${fmtPrice(P.tp2)}</b><small>+${(P.riskPct*300).toFixed(1)}%</small></div>
+    </div>
+    <p class="note" style="margin:8px 0 0">ไม้ ${fmtUsd(r.pos)} → ถ้าโดน SL เสียประมาณ ${fmtUsd(lossUsd)} · ${P.riskPct > 0.3 ? '<span class="neg">SL ไกลเกิน 30% — ลดขนาดไม้</span>' : 'แผนนี้ใช้ได้เมื่อเกิด setup แล้วเท่านั้น'} · ขายครึ่งหนึ่งที่ TP1 แล้วเลื่อน SL ไปที่ทุน</p>`;
+  }
+  $('#setup').innerHTML = sh;
+
+  renderChart(r.candles, chart);
+  renderLinks(pair);
+}
+
+function renderChart(cs, chart){
+  const el = $('#chart');
+  if (chartObj){ try { chartObj.remove(); } catch {} chartObj = null; }
+  el.innerHTML = ''; $('#chartnote').textContent = '';
+  if (!cs || !cs.length){ el.style.height = '0px'; $('#chartnote').textContent = 'ไม่มีข้อมูลแท่งเทียน'; return; }
+  el.style.height = '400px';
+  if (!window.LightweightCharts){ el.innerHTML = '<p class="note">โหลดไลบรารีกราฟไม่ได้ (ต้องต่ออินเทอร์เน็ต)</p>'; return; }
+  const c = LightweightCharts.createChart(el, {
+    autoSize: true,
+    layout: {background:{color:'#111821'}, textColor:'#8a9bb0', fontFamily:'JetBrains Mono, monospace'},
+    grid: {vertLines:{color:'#1a2330'}, horzLines:{color:'#1a2330'}},
+    timeScale: {timeVisible:true, secondsVisible:false, borderColor:'#1f2a38'},
+    rightPriceScale: {borderColor:'#1f2a38'}, crosshair: {mode:0}
+  });
+  chartObj = c;
+  const p = cs[cs.length-1].c;
+  const dec = p >= 1 ? 4 : Math.min(14, Math.ceil(-Math.log10(p))+3);
+  const pf = {type:'price', precision:dec, minMove:Math.pow(10,-dec)};
+  const tz = -new Date().getTimezoneOffset()*60;
+  const T = x => x.t + tz;
+  const cand = c.addCandlestickSeries({upColor:'#22c55e', downColor:'#ef4444', borderVisible:false, wickUpColor:'#22c55e', wickDownColor:'#ef4444', priceFormat:pf});
+  cand.setData(cs.map(x => ({time:T(x), open:x.o, high:x.h, low:x.l, close:x.c})));
+  const vol = c.addHistogramSeries({priceFormat:{type:'volume'}, priceScaleId:'vol', lastValueVisible:false, priceLineVisible:false});
+  c.priceScale('vol').applyOptions({scaleMargins:{top:0.8, bottom:0}});
+  vol.setData(cs.map(x => ({time:T(x), value:x.v, color: x.c >= x.o ? 'rgba(34,197,94,.35)' : 'rgba(239,68,68,.35)'})));
+  if (chart && chart.series){
+    const line = (arr, color) => {
+      const s = c.addLineSeries({color, lineWidth:2, priceFormat:pf, lastValueVisible:false, priceLineVisible:false, crosshairMarkerVisible:false});
+      s.setData(cs.map((x,i) => arr[i]==null ? null : {time:T(x), value:arr[i]}).filter(Boolean));
+    };
+    line(chart.series.e9, '#facc15'); line(chart.series.e20, '#38bdf8'); line(chart.series.vw, '#c084fc');
+    if (chart.plan){
+      cand.createPriceLine({price:chart.plan.sl, color:'#ef4444', lineWidth:1, lineStyle:2, axisLabelVisible:true, title:'SL'});
+      cand.createPriceLine({price:chart.plan.tp1, color:'#22c55e', lineWidth:1, lineStyle:2, axisLabelVisible:true, title:'TP1'});
+      cand.createPriceLine({price:chart.plan.tp2, color:'#22c55e', lineWidth:1, lineStyle:2, axisLabelVisible:true, title:'TP2'});
+    }
+  }
+  c.timeScale().fitContent();
+  $('#chartnote').textContent = 'แท่งล่าสุดยังไม่ปิด — แอปตัดสิน setup จากแท่งที่ปิดแล้วล่าสุด · เวลาแสดงตามเครื่องของคุณ';
+}
+
+function renderLinks(pair){
+  const a = pair.baseToken.address, ch = pair.chainId;
+  const gm = {solana:'sol', ethereum:'eth', bsc:'bsc', base:'base'}[ch];
+  const ex = {solana:`https://solscan.io/token/${a}`, ethereum:`https://etherscan.io/token/${a}`, bsc:`https://bscscan.com/token/${a}`, base:`https://basescan.org/token/${a}`, arbitrum:`https://arbiscan.io/token/${a}`}[ch];
+  const L = [['Dexscreener', pair.url]];
+  if (ch === 'solana') L.push(['RugCheck', `https://rugcheck.xyz/tokens/${a}`]);
+  if (gm) L.push(['GMGN', `https://gmgn.ai/${gm}/token/${a}`]);
+  if (CHAIN_TO_HP[ch]) L.push(['Honeypot.is', `https://honeypot.is/?address=${a}`]);
+  if (ex) L.push(['Explorer', ex]);
+  L.push(['ค้นใน X', `https://x.com/search?q=${encodeURIComponent(a)}&f=live`]);
+  $('#links').innerHTML = L.filter(x => x[1]).map(([n,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join('');
+}
+
+// ================= Watchlist =================
+const WL_KEY = 'mes_watchlist_v1';
+const MAX_WL = 50;
+let wl = store.get(WL_KEY, []);
+let timer = null, audioCtx = null, scanning = false, bulkBusy = false, chartPtr = 0;
+
+function wlSave(){ store.set(WL_KEY, wl); }
+function log(msg){
+  const d = document.createElement('div');
+  d.innerHTML = `<span class="note">${new Date().toLocaleTimeString('th-TH')}</span> ${msg}`;
+  $('#log').prepend(d);
+  while ($('#log').children.length > 200) $('#log').lastChild.remove();
+}
+function beep(){
+  try {
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination); o.frequency.value = 880; g.gain.value = 0.15;
+    o.start(); o.stop(audioCtx.currentTime + 0.25);
+  } catch {}
+}
+function notify(title, body){
+  log(`<b>${esc(title)}</b> — ${esc(body)}`);
+  beep();
+  try { if ('Notification' in window && Notification.permission === 'granted') new Notification(title, {body}); } catch {}
+}
+
+function safetySummary(items){
+  const fails = items.filter(x => x.status === 'fail'), warns = items.filter(x => x.status === 'warn' || x.status === 'unknown');
+  if (fails.length) return {safe:'fail', safeNote: fails.map(f => f.label).join(', ')};
+  if (warns.length) return {safe:'warn', safeNote: warns.map(w => w.label).join(', ')};
+  return {safe:'pass', safeNote:'ผ่านทุกข้อ'};
+}
+function makeEntry(pair, tf){
+  return {id: pair.chainId + ':' + pair.pairAddress, chain: pair.chainId, pair: pair.pairAddress, token: pair.baseToken.address,
+    symbol: pair.baseToken.symbol, created: pair.pairCreatedAt || null, tf: tf || 'auto', above: null, below: null, setup: true,
+    last: +pair.priceUsd || null, ch24: pair.priceChange?.h24 ?? null, lastSetup: null, status: 'รอสแกน', hot: false, safe: null, safeNote: ''};
+}
+function capNote(){
+  const iv = +$('#interval').value || 120;
+  const active = wl.filter(w => w.setup && w.safe !== 'fail').length;
+  const perCycle = Math.max(1, Math.floor(iv / (GT_GAP/1000)) - 1);
+  const cycles = Math.max(1, Math.ceil(active / perCycle));
+  $('#capnote').textContent = wl.length
+    ? `${wl.length}/${MAX_WL} เหรียญ · ราคาอัปเดตทุก ${iv/60} นาที · สัญญาณกราฟเช็ครอบละ ~${perCycle} เหรียญ → แต่ละเหรียญถูกเช็คกราฟทุก ~${Math.round(cycles*iv/60)} นาที (${active} เหรียญที่เปิด Setup 🔔)`
+    : '';
+}
+
+function wlRender(){
+  $('#wlempty').classList.toggle('hidden', wl.length > 0);
+  $('#wltable').classList.toggle('hidden', wl.length === 0);
+  const sIcon = {pass:'✅', warn:'⚠️', fail:'❌'};
+  $('#wlbody').innerHTML = wl.map((w, idx) => `<tr class="${w.safe === 'fail' ? 'bad' : w.hot ? 'hot' : ''}">
+    <td><a href="https://dexscreener.com/${esc(w.chain)}/${esc(w.pair)}" target="_blank" rel="noopener" style="color:var(--text)"><b>${esc(w.symbol)}</b></a> <span class="note">${esc(w.chain)}</span></td>
+    <td class="mono">${w.last ? fmtPrice(w.last) : '–'}</td>
+    <td>${w.ch24 == null ? '–' : `<span class="${w.ch24 >= 0 ? 'pos' : 'neg'}">${w.ch24 >= 0 ? '+' : ''}${Math.round(w.ch24)}%</span>`}</td>
+    <td title="${esc(w.safeNote || '')}">${w.safe ? sIcon[w.safe] : '…'} <span class="note">${esc((w.safeNote || '').slice(0, 40))}${(w.safeNote || '').length > 40 ? '…' : ''}</span></td>
+    <td class="note">${esc(w.status || '–')}</td>
+    <td><input type="number" step="any" data-i="${idx}" data-k="above" value="${w.above ?? ''}" placeholder="ราคา"></td>
+    <td><input type="number" step="any" data-i="${idx}" data-k="below" value="${w.below ?? ''}" placeholder="ราคา"></td>
+    <td><input type="checkbox" data-i="${idx}" data-k="setup" ${w.setup ? 'checked' : ''} style="width:auto"></td>
+    <td style="white-space:nowrap"><button class="ghost small" data-view="${idx}">ดู</button> <button class="ghost small" data-del="${idx}">ลบ</button></td>
+  </tr>`).join('');
+  capNote();
+}
+$('#wlbody').addEventListener('change', e => {
+  const t = e.target, i = +t.dataset.i, k = t.dataset.k;
+  if (!wl[i] || !k) return;
+  if (k === 'setup') { wl[i].setup = t.checked; capNote(); }
+  else wl[i][k] = t.value === '' ? null : +t.value;
+  wlSave();
+});
+$('#wlbody').addEventListener('click', e => {
+  const del = e.target.dataset.del, view = e.target.dataset.view;
+  if (del != null){ wl.splice(+del, 1); wlSave(); wlRender(); return; }
+  if (view != null && wl[+view]){
+    const w = wl[+view];
+    $('#q').value = `https://dexscreener.com/${w.chain}/${w.pair}`;
+    window.scrollTo({top:0, behavior:'smooth'});
+    analyze();
+  }
+});
+$('#addwl').addEventListener('click', () => {
+  if (!current) return;
+  const p = current.pair, id = p.chainId + ':' + p.pairAddress;
+  if (wl.some(w => w.id === id)){ log(`${esc(p.baseToken.symbol)} อยู่ใน Watchlist แล้ว`); return; }
+  if (wl.length >= MAX_WL){ log(`Watchlist เต็ม (${MAX_WL} เหรียญ) — ลบบางตัวก่อน`); return; }
+  const e = makeEntry(p, $('#tf').value);
+  Object.assign(e, safetySummary(current.safety || []));
+  wl.push(e); wlSave(); wlRender(); log(`เพิ่ม ${esc(p.baseToken.symbol)} เข้า Watchlist`);
+  startTimer();
+});
+
+function parseMany(text){
+  const parts = (text || '').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+  const out = [], seen = new Set();
+  for (const s of parts){
+    const inp = parseInput(s);
+    if (!inp) continue;
+    const key = inp.addr.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(inp);
+  }
+  return out;
+}
+async function bulkAdd(){
+  if (bulkBusy) return;
+  const list = parseMany($('#bulk').value);
+  if (!list.length){ $('#bulkstatus').textContent = 'ไม่พบ CA หรือลิงก์ที่ถูกต้อง'; return; }
+  bulkBusy = true; $('#bulkbtn').disabled = true;
+  let added = 0, skipped = 0, failed = [];
+  try {
+    for (let k = 0; k < list.length; k++){
+      if (wl.length >= MAX_WL){ skipped += list.length - k; log(`Watchlist เต็ม (${MAX_WL} เหรียญ) — ข้ามที่เหลือ`); break; }
+      const inp = list[k];
+      $('#bulkstatus').innerHTML = `<span class="spin"></span> ${k+1}/${list.length} กำลังเช็ค ${esc(inp.addr.slice(0,6))}…`;
+      try {
+        const {pair} = await loadPair(inp);
+        const id = pair.chainId + ':' + pair.pairAddress;
+        if (wl.some(w => w.id === id || w.token === pair.baseToken.address)){ skipped++; continue; }
+        const ageH = pair.pairCreatedAt ? (Date.now() - pair.pairCreatedAt)/3.6e6 : 9999;
+        const mint = pair.baseToken.address;
+        const rug = pair.chainId === 'solana' ? await loadRug(mint) : null;
+        const hp = CHAIN_TO_HP[pair.chainId] ? await loadHP(mint, CHAIN_TO_HP[pair.chainId]) : null;
+        const e = makeEntry(pair, 'auto');
+        Object.assign(e, safetySummary(safetyChecks(pair, rug, hp, +$('#pos').value || 0, ageH)));
+        if (e.safe === 'fail') e.status = '❌ ไม่ผ่านความปลอดภัย — ไม่สแกนกราฟ';
+        wl.push(e); added++;
+        wlSave(); wlRender();
+      } catch(err){ failed.push(inp.addr.slice(0,6) + '…'); }
+      await sleep(800);
+    }
+  } finally {
+    bulkBusy = false; $('#bulkbtn').disabled = false;
+    $('#bulkstatus').textContent = `เพิ่ม ${added} เหรียญ` + (skipped ? ` · ข้าม ${skipped} (ซ้ำ/เต็ม)` : '') + (failed.length ? ` · หาไม่เจอ ${failed.length}: ${failed.join(', ')}` : '');
+    if (added){ $('#bulk').value = ''; startTimer(); scan(); }
+  }
+}
+$('#bulkbtn').addEventListener('click', bulkAdd);
+$('#copybtn').addEventListener('click', async () => {
+  const txt = wl.map(w => w.token).join('\n');
+  try { await navigator.clipboard.writeText(txt); $('#bulkstatus').textContent = `คัดลอก ${wl.length} CA แล้ว`; }
+  catch { $('#bulk').value = txt; $('#bulkstatus').textContent = 'คัดลอกอัตโนมัติไม่ได้ — ใส่รายชื่อไว้ในช่องด้านบนให้แล้ว'; }
+});
+$('#clearbtn').addEventListener('click', () => {
+  if ($('#clearbtn').dataset.armed){ wl = []; wlSave(); wlRender(); delete $('#clearbtn').dataset.armed; $('#clearbtn').textContent = 'ล้าง Watchlist'; return; }
+  $('#clearbtn').dataset.armed = '1'; $('#clearbtn').textContent = 'กดอีกครั้งเพื่อยืนยัน';
+  setTimeout(() => { delete $('#clearbtn').dataset.armed; $('#clearbtn').textContent = 'ล้าง Watchlist'; }, 4000);
+});
+
+async function scan(){
+  if (scanning || !wl.length) return;
+  scanning = true; $('#scanstatus').innerHTML = '<span class="spin"></span> กำลังสแกน…';
+  try {
+    // 1) prices via Dexscreener (batched per chain, ≤30 pairs per call)
+    const byChain = {};
+    wl.forEach(w => (byChain[w.chain] = byChain[w.chain] || []).push(w));
+    for (const [chain, items] of Object.entries(byChain)){
+      for (let s=0; s<items.length; s+=30){
+        const chunk = items.slice(s, s+30);
+        try {
+          const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/${chain}/${chunk.map(w=>w.pair).join(',')}`);
+          const ps = j.pairs || (j.pair ? [j.pair] : []);
+          for (const p of ps){
+            const w = wl.find(x => x.chain === chain && x.pair.toLowerCase() === String(p.pairAddress).toLowerCase());
+            if (!w) continue;
+            const price = +p.priceUsd; w.last = price; w.ch24 = p.priceChange?.h24 ?? w.ch24;
+            if (w.above != null && price >= w.above){ notify(`${w.symbol} ถึง ${fmtPrice(w.above)}`, `ราคาตอนนี้ ${fmtPrice(price)}`); w.above = null; }
+            if (w.below != null && price <= w.below){ notify(`${w.symbol} ลงมาถึง ${fmtPrice(w.below)}`, `ราคาตอนนี้ ${fmtPrice(price)}`); w.below = null; }
+          }
+        } catch(e){ log(`ดึงราคา ${esc(chain)} ไม่ได้: ${esc(e.message)}`); }
+      }
+    }
+    wlSave(); wlRender();
+    // 2) chart signals via GeckoTerminal — rotate through coins, limited per cycle by the API rate limit
+    const iv = +$('#interval').value || 120;
+    const queue = wl.filter(x => x.setup && x.safe !== 'fail');
+    const perCycle = Math.max(1, Math.floor(iv / (GT_GAP/1000)) - 1);
+    const count = Math.min(perCycle, queue.length);
+    for (let k = 0; k < count; k++){
+      const w = queue[(chartPtr + k) % queue.length];
+      $('#scanstatus').innerHTML = `<span class="spin"></span> เช็คกราฟ ${esc(w.symbol)} (${k+1}/${count})…`;
+      try {
+        const ageH = w.created ? (Date.now() - w.created)/3.6e6 : 9999;
+        const tfKey = (!w.tf || w.tf === 'auto') ? pickTF(ageH) : w.tf;
+        const cs = await loadCandles(w.chain, w.pair, tfKey);
+        const ch = analyzeChart(cs, tfKey);
+        w.hot = false;
+        if (ch.insufficient) w.status = `${tfKey}: ข้อมูลไม่พอ`;
+        else if (ch.stale) w.status = `${tfKey}: ไม่มีการเทรดช่วงหลัง`;
+        else if (ch.setup && !ch.avoid.length){
+          w.hot = true;
+          w.status = `${tfKey}: ✅ ${ch.setup.name} · SL ${fmtPrice(ch.plan.sl)}`;
+          const key = ch.setup.name + '@' + cs[cs.length-2].t;
+          if (w.lastSetup !== key){ w.lastSetup = key; notify(`${w.symbol}: เกิด setup ${ch.setup.name} (${tfKey})`, `${ch.setup.detail} · SL ${fmtPrice(ch.plan.sl)} · TP1 ${fmtPrice(ch.plan.tp1)}`); }
+        } else if (ch.breakout) w.status = `${tfKey}: 👀 เบรกเอาท์ รอ retest ${fmtPrice(ch.breakout.lvl)}`;
+        else w.status = `${tfKey}: ${ch.avoid.length ? 'รอ — ' + ch.avoid[0] : 'ยังไม่มี setup'}`;
+        w.checked = Date.now();
+      } catch(e){ w.status = /429/.test(e.message) ? 'API กราฟเต็มโควต้า — รอรอบหน้า' : 'ดึงกราฟไม่ได้'; }
+      wlSave(); wlRender();
+    }
+    if (queue.length) chartPtr = (chartPtr + count) % queue.length;
+    $('#scanstatus').textContent = 'สแกนล่าสุด ' + new Date().toLocaleTimeString('th-TH');
+  } finally { scanning = false; }
+}
+function startTimer(){
+  if (timer) clearInterval(timer);
+  capNote();
+  if (!wl.length) return;
+  timer = setInterval(scan, (+$('#interval').value || 120) * 1000);
+}
+$('#interval').addEventListener('change', () => { store.set('mes_interval', $('#interval').value); startTimer(); });
+$('#scanbtn').addEventListener('click', scan);
+$('#notifbtn').addEventListener('click', async () => {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch {}
+  try {
+    if ('Notification' in window){
+      const p = await Notification.requestPermission();
+      $('#notifbtn').textContent = p === 'granted' ? '🔔 แจ้งเตือนเปิดแล้ว' : '🔕 เบราว์เซอร์ไม่อนุญาต (ยังมีเสียง + log)';
+    } else $('#notifbtn').textContent = '🔔 เปิดเสียงแล้ว';
+  } catch { $('#notifbtn').textContent = '🔔 เปิดเสียงแล้ว'; }
+  beep();
+});
+
+// ================= init =================
+$('#go').addEventListener('click', analyze);
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter') analyze(); });
+$('#pos').value = store.get('mes_pos', 50);
+$('#tf').value = store.get('mes_tf', 'auto');
+$('#interval').value = store.get('mes_interval', '120');
+wl.forEach(w => { if (w.safe === undefined) w.safe = null; });
+wlRender(); startTimer();
+if (wl.length) setTimeout(scan, 1500);
+</script>
+</body>
+</html>
