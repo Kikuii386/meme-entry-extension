@@ -1,0 +1,23 @@
+{
+  "name": "meme-entry-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension (MV3) for Dexscreener: safety checklist, Pullback Ladder entries, watchlist alerts and backtest.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "icons": "node scripts/make-icons.mjs",
+    "zip": "npm run build && cd dist && zip -qr ../meme-entry-extension.zip ."
+  },
+  "devDependencies": {
+    "@types/chrome": "0.1.1",
+    "@types/node": "22.19.1",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}
