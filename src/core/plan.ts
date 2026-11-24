@@ -9,6 +9,7 @@ export interface LadderPlan {
   roundTrip: number;
   /** loss on the whole position if SL is hit, as a fraction incl. costs — this is "1R" */
   netRiskFrac: number;
+  stage1R: number;
   stage1: { price: number; gainFrac: number; frac: number };
   /** null when stage 1 is already further than stage2Gain */
   stage2: { price: number; gainFrac: number; frac: number } | null;
@@ -56,6 +57,7 @@ export function ladderPlan(
     riskFrac,
     roundTrip,
     netRiskFrac,
+    stage1R: p.stage1R,
     stage1,
     stage2,
     breakeven: entry * (1 + roundTrip),
