@@ -1,25 +1,13 @@
 import { netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
 import { parseGtOhlcv } from '../src/core/candles';
 import { DEFAULT_STRATEGY } from '../src/core/settings';
-import type { Candle } from '../src/core/types';
-import { fixture, pullbackSeries } from './helpers';
+import { bar, fixture, lastClose, pullbackSeries, scenario } from './helpers';
 
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
   tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0,
   strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
 });
 
-/** pullback setup at index n−2 of pullbackSeries(), followed by scripted bars */
-function scenario(after: Omit<Candle, 't'>[]): Candle[] {
-  const base = pullbackSeries();
-  base.pop(); // drop the forming bar; the entry bar is the first scripted one
-  const t0 = base[base.length - 1].t;
-  const out = [...base, ...after.map((b, k) => ({ ...b, t: t0 + (k + 1) * 300 }))];
-  out.push({ ...out[out.length - 1], t: out[out.length - 1].t + 300 }); // trailing "forming" bar
-  return out;
-}
-const lastClose = () => { const b = pullbackSeries(); return b[b.length - 2].c; };
-const bar = (o: number, h: number, l: number, c: number): Omit<Candle, 't'> => ({ o, h, l, c, v: 100 });
 
 describe('cost math', () => {
   it('round trip at the same price loses ~2 legs of cost', () => {

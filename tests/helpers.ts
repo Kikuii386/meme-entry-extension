@@ -44,3 +44,16 @@ export function pullbackSeries(): Candle[] {
   const vol = closes.map((_, i) => (i >= n - 5 && i <= n - 3 ? 60 : 100));
   return candlesFrom(closes, { vol });
 }
+
+/** pullback setup at index n−2 of pullbackSeries(), followed by scripted bars (the first one is the entry bar) */
+export function scenario(after: Omit<Candle, 't'>[]): Candle[] {
+  const base = pullbackSeries();
+  base.pop(); // drop the forming bar; the entry bar is the first scripted one
+  const t0 = base[base.length - 1].t;
+  const out = [...base, ...after.map((b, k) => ({ ...b, t: t0 + (k + 1) * 300 }))];
+  out.push({ ...out[out.length - 1], t: out[out.length - 1].t + 300 }); // trailing "forming" bar
+  return out;
+}
+/** close of the signal bar in pullbackSeries() */
+export const lastClose = () => { const b = pullbackSeries(); return b[b.length - 2].c; };
+export const bar = (o: number, h: number, l: number, c: number): Omit<Candle, 't'> => ({ o, h, l, c, v: 100 });

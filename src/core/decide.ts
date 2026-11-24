@@ -7,7 +7,7 @@ import type { CheckItem, Verdict } from './types';
  * Verdict priority (SPEC §4–5):
  *  ❌ any safety fail → overrides everything
  *  ⏳ pool < 2h, no/insufficient/stale chart, or any wait flag
- *  ✅ setup and every check passes · 🟡 setup with warnings/unknowns (smaller size)
+ *  ✅ setup and every check passes · 🟡 setup with warnings/unknowns
  *  ⏳ otherwise (no setup yet)
  */
 export function decide(safety: CheckItem[], chart: ChartAnalysis | null, ageH: number, mflags: string[]): Verdict {
@@ -30,7 +30,7 @@ export function decide(safety: CheckItem[], chart: ChartAnalysis | null, ageH: n
     const extra = warns.length ? ' • ข้อควรระวัง: ' + warns.map((w) => w.label).join(', ') : '';
     return {
       cls: warns.length ? 'caution' : 'go',
-      title: warns.length ? '🟡 เข้าได้ — แต่ไม้เล็ก' : '✅ เข้าได้ตาม setup',
+      title: warns.length ? '🟡 เข้าได้ — มีข้อควรระวัง' : '✅ เข้าได้ตาม setup',
       sub: `${chart.setup.name}: ${chart.setup.detail}${extra}`,
     };
   }
