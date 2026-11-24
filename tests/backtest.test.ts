@@ -1,11 +1,11 @@
-import { legCost, netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
+import { netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
 import { parseGtOhlcv } from '../src/core/candles';
 import { DEFAULT_STRATEGY } from '../src/core/settings';
 import type { Candle } from '../src/core/types';
 import { fixture, pullbackSeries } from './helpers';
 
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
-  tfSec: 300, costPerLegFrac: 0.015, positionUsd: 50, liquidityUsd: 0, latencyBars: 0,
+  tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0,
   strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
 });
 
@@ -25,9 +25,10 @@ describe('cost math', () => {
   it('round trip at the same price loses ~2 legs of cost', () => {
     expect(netReturn(1, [{ px: 1, frac: 1 }], 0.015)).toBeCloseTo(0.985 / 1.015 - 1);
   });
-  it('adds price impact from size vs liquidity', () => {
-    expect(legCost({ costPerLegFrac: 0.015, positionUsd: 100, liquidityUsd: 20_000 }).total).toBeCloseTo(0.025);
-    expect(legCost({ costPerLegFrac: 0.015, positionUsd: 100, liquidityUsd: 0 }).impact).toBe(0);
+  it('uses only the fixed cost per leg and says size slippage is not included', () => {
+    const r = runBacktest(pullbackSeries(), cfg({ costPerLegFrac: 0.02 }));
+    expect(r.legCostPct).toBeCloseTo(2);
+    expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
   });
 });
 
@@ -99,8 +100,8 @@ describe('runBacktest on real data', () => {
   it('produces finite stats for every strategy and a deterministic random baseline', () => {
     for (const f of ['gt-ohlcv-bonk-1h.json', 'gt-ohlcv-pumpswap-15m.json']) {
       const cs = parseGtOhlcv(fixture(f));
-      const a = runBacktest(cs, cfg({ tfSec: 3600, liquidityUsd: 150_000 }));
-      const b = runBacktest(cs, cfg({ tfSec: 3600, liquidityUsd: 150_000 }));
+      const a = runBacktest(cs, cfg({ tfSec: 3600 }));
+      const b = runBacktest(cs, cfg({ tfSec: 3600 }));
       expect(a.results).toHaveLength(3);
       for (const r of a.results) {
         expect(Number.isFinite(r.stats.avgPct)).toBe(true);

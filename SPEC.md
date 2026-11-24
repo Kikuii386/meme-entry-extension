@@ -46,7 +46,7 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
     - `https://api.honeypot.is/*`
 - **background service worker**: เรียก API ทั้งหมด (คิว rate limit กลางที่เดียว), cache, watchlist scan ด้วย `chrome.alarms` (ขั้นต่ำ 1 นาที), notifications
 - **content script** (dexscreener.com): อ่าน chain/pair จาก URL (หน้าเป็น SPA — ต้องดักการเปลี่ยน URL), ฉีดแผงลอย (Shadow DOM เพื่อกัน CSS ชน), ส่ง message ไป background
-- **popup**: watchlist (เพิ่มหลาย CA ทีเดียว), ตั้งค่า (ขนาดไม้, ค่าต้นทุน, TF, ช่วงสแกน), ผล backtest
+- **popup**: watchlist (เพิ่มหลาย CA ทีเดียว), ตั้งค่า (ค่าต้นทุนต่อขา, TF, ช่วงสแกน), ผล backtest — ไม่มีขนาดไม้/เงินต่อไม้ ทุกตัวเลขแสดงเป็น % และ R เท่านั้น
 - เก็บ state ใน `chrome.storage.local`
 
 ---
@@ -85,7 +85,6 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 |---|---|---|---|
 | Liquidity pool | < $5K | — | |
 | Liquidity รวม / MC | < 5% | < 10% | MC > $50M → ลดเป็น ⚠️ (เหรียญใหญ่ ratio ต่ำเป็นปกติ) |
-| Liquidity / ขนาดไม้ | < 2× | < 10× | |
 | ขายได้จริง | 24h buys > 30 และ sells = 0 | sells < 5% ของ buys | |
 | โซเชียล | — | ไม่มีลิงก์ | |
 | Mint authority (SOL) | ยังเปิด | | |
@@ -130,7 +129,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 ### ทางออก (hybrid ladder)
 | ขั้น | กฎ |
 |---|---|
-| SL แรก | `min(low ของจุดย่อ × 0.99, entry − 1.5 × ATR)` — ถ้า SL ห่าง > 30% ให้ลดขนาดไม้ (ไม่ขยับ SL) |
+| SL แรก | `min(low ของจุดย่อ × 0.99, entry − 1.5 × ATR)` — ถ้า SL ห่าง > 30% แสดงคำเตือน "SL ไกลเกิน 30%" (ไม่ขยับ SL) |
 | ขั้น 1 | ขาย 1/3 ที่ **1.5R หลังหักต้นทุนไปกลับ** แล้วย้าย SL ไปที่ `entry × (1 + ต้นทุนไปกลับ)` |
 | ขั้น 2 | ขาย 1/3 ที่ +30% (ข้ามถ้า 1.5R ไกลกว่า +30%) |
 | ส่วนที่เหลือ | trailing `highestClose − 3 × ATR` **ไม่มีเพดาน** |
@@ -155,7 +154,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 เป้าหมาย: ตอบว่า Pullback Ladder **กำไรเฉลี่ยต่อไม้หลังหักต้นทุนเป็นบวกไหม** — ไม่ใช่อัตราชนะ
 
 - Fill ที่ **open ของแท่งถัดไป** (+ ตัวเลือก latency); stop/target fill ที่ราคาจริงของแท่งที่แตะ — ถ้าเปิด gap ทะลุ stop ให้ fill ที่ open (ไม่ใช่ราคา stop)
-- ต้นทุน **ต่อขา** ปรับได้, ค่าเริ่มต้น **1.5%** (Pump.fun fee 1.25%/ขา + slippage) และ slippage เพิ่มตามขนาดไม้ / liquidity
+- ต้นทุน **ต่อขา** ปรับได้, ค่าเริ่มต้น **1.5%** (Pump.fun fee 1.25%/ขา + slippage) เป็นต้นทุนคงที่ทุกไม้ — ไม่คิด slippage ตามขนาดไม้ และแสดงหมายเหตุใน UI ว่ายังไม่รวม
 - ผลลัพธ์: จำนวนไม้, กำไรเฉลี่ยต่อไม้ (% และ R), win rate, profit factor, max drawdown, median vs mean
 - เทียบกับ baseline บนข้อมูลชุดเดียวกัน:
   1. Pullback + TP ตายตัว 1.5R/3R (แบบเดิมของแอป)
@@ -169,7 +168,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 ## 8. UI
 
 - แผงลอยมุมขวาบน ย่อ/ขยายได้, ธีมมืด, ภาษาไทย
-- ส่วนต่างๆ: verdict, checklist ความปลอดภัย, ข้อมูลตลาด, setup + แผน (entry / SL / ขั้น 1 / ขั้น 2 / trailing) + เงินที่เสียถ้าโดน SL, ลิงก์ (Dexscreener, RugCheck, GMGN, explorer, ค้นใน X)
+- ส่วนต่างๆ: verdict, checklist ความปลอดภัย, ข้อมูลตลาด, setup + แผน (entry / SL / ขั้น 1 / ขั้น 2 / trailing) + ขาดทุนถ้าโดน SL เป็น % (= 1R), ลิงก์ (Dexscreener, RugCheck, GMGN, explorer, ค้นใน X)
 - **escape ทุก string จาก API** (ชื่อเหรียญมี HTML ได้)
 - คำเตือน: "ไม่ใช่คำแนะนำทางการเงิน"
 

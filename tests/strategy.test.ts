@@ -6,7 +6,7 @@ import { analyzeChart, computeIndicators, evaluateBar, marketFlags } from '../sr
 import type { CheckItem, DexPair } from '../src/core/types';
 import { candlesFrom, fixture, pullbackSeries } from './helpers';
 
-const opt = (nowSec: number) => ({ nowSec, positionUsd: 100, costPerLegFrac: 0.015 });
+const opt = (nowSec: number) => ({ nowSec, costPerLegFrac: 0.015 });
 
 describe('evaluateBar / analyzeChart', () => {
   it('detects the canonical pullback setup on the last closed bar', () => {
@@ -80,7 +80,7 @@ describe('marketFlags', () => {
 
 describe('ladderPlan', () => {
   it('computes SL, cost-adjusted stage 1, stage 2, breakeven and time stop', () => {
-    const p = ladderPlan(1, 0.95, 0.02, 300, 100, 0.015, DEFAULT_STRATEGY);
+    const p = ladderPlan(1, 0.95, 0.02, 300, 0.015, DEFAULT_STRATEGY);
     expect(p.sl).toBeCloseTo(Math.min(0.95 * 0.99, 1 - 0.03)); // 0.9405
     expect(p.riskFrac).toBeCloseTo(0.0595);
     expect(p.roundTrip).toBeCloseTo(0.03);
@@ -90,22 +90,21 @@ describe('ladderPlan', () => {
     expect(p.breakeven).toBeCloseTo(1.03);
     expect(p.timeStopBars).toBe(288);
     expect(p.slTooFar).toBe(false);
-    expect(p.lossUsd).toBeCloseTo(8.95);
   });
   it('skips stage 2 when stage 1 is beyond +30%', () => {
-    const p = ladderPlan(1, 0.8, 0.05, 3600, 100, 0.015, DEFAULT_STRATEGY);
+    const p = ladderPlan(1, 0.8, 0.05, 3600, 0.015, DEFAULT_STRATEGY);
     expect(p.stage1.gainFrac).toBeGreaterThan(0.3);
     expect(p.stage2).toBeNull();
     expect(p.timeStopBars).toBe(24);
   });
-  it('shrinks the position instead of moving a far SL', () => {
-    const p = ladderPlan(1, 0.5, 0.05, 300, 100, 0.015, DEFAULT_STRATEGY);
+  it('flags a far SL without moving it', () => {
+    const p = ladderPlan(1, 0.5, 0.05, 300, 0.015, DEFAULT_STRATEGY);
     expect(p.sl).toBeCloseTo(0.495);
     expect(p.slTooFar).toBe(true);
-    expect(p.sizeUsd).toBeCloseTo((100 * 0.3) / 0.505);
+    expect(p.maxSlFrac).toBe(0.3);
   });
   it('never returns an SL at or above entry', () => {
-    const p = ladderPlan(1, 2, 0, 300, 100, 0.015, DEFAULT_STRATEGY);
+    const p = ladderPlan(1, 2, 0, 300, 0.015, DEFAULT_STRATEGY);
     expect(p.sl).toBeLessThan(1);
   });
 });
@@ -136,8 +135,9 @@ describe('decide', () => {
 
 describe('normalizeSettings', () => {
   it('fills defaults and clamps junk', () => {
-    const s = normalizeSettings({ positionUsd: -5, tf: 'weird', scanIntervalMin: 3, strategy: { stage1R: '2' } });
-    expect(s.positionUsd).toBe(0);
+    const s = normalizeSettings({ positionUsd: -5, costPerLegPct: -1, tf: 'weird', scanIntervalMin: 3, strategy: { stage1R: '2' } });
+    expect('positionUsd' in s).toBe(false); // dropped from old stored settings
+    expect(s.costPerLegPct).toBe(0);
     expect(s.tf).toBe('auto');
     expect(s.scanIntervalMin).toBe(2);
     expect(s.strategy.stage1R).toBe(2);

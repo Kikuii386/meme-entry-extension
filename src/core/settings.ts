@@ -5,7 +5,7 @@ export interface StrategyParams {
   /** SL = min(zoneLow × (1 − zoneBuffer), entry − slAtrMult × ATR) */
   slAtrMult: number;
   zoneBuffer: number;
-  /** if SL is further than this fraction, shrink the position (SL stays put) */
+  /** warn when SL is further than this fraction (the SL itself is never moved) */
   maxSlFrac: number;
   /** stage 1: sell stage1Frac at stage1R × R, measured after round-trip costs */
   stage1R: number;
@@ -22,7 +22,6 @@ export interface StrategyParams {
 }
 
 export interface Settings {
-  positionUsd: number;
   /** trading cost per leg in percent (fee + base slippage) */
   costPerLegPct: number;
   tf: TfSetting;
@@ -46,7 +45,6 @@ export const DEFAULT_STRATEGY: StrategyParams = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  positionUsd: 50,
   costPerLegPct: 1.5,
   tf: 'auto',
   scanIntervalMin: 2,
@@ -67,7 +65,6 @@ export function normalizeSettings(raw: unknown): Settings {
   const tfs: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
   const iv = Number(r.scanIntervalMin);
   return {
-    positionUsd: num(r.positionUsd, DEFAULT_SETTINGS.positionUsd, 0),
     costPerLegPct: num(r.costPerLegPct, DEFAULT_SETTINGS.costPerLegPct, 0, 50),
     tf: tfs.includes(r.tf as TfSetting) ? (r.tf as TfSetting) : 'auto',
     scanIntervalMin: iv === 1 || iv === 2 || iv === 5 ? iv : DEFAULT_SETTINGS.scanIntervalMin,

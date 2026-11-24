@@ -35,7 +35,7 @@ export async function runSafety(inp: ParsedInput, settings: Settings, priority: 
     pair.chainId === 'solana' ? fetchRug(mint, priority) : Promise.resolve(null),
     hpChain ? fetchHoneypot(mint, hpChain, priority) : Promise.resolve(null),
   ]);
-  return { ctx, ageH, safety: safetyChecks(ctx, rug, hp, settings.positionUsd, ageH) };
+  return { ctx, ageH, safety: safetyChecks(ctx, rug, hp, ageH) };
 }
 
 export function resolveTf(setting: Settings['tf'], ageH: number): { tfKey: TfKey | null; tfAuto: boolean } {
@@ -63,7 +63,6 @@ export async function runFull(
       candles = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, priority);
       if (candles.length) {
         chart = analyzeChart(candles, tfKey, {
-          positionUsd: settings.positionUsd,
           costPerLegFrac: settings.costPerLegPct / 100,
           strategy: settings.strategy,
         });

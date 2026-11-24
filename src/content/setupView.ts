@@ -1,5 +1,5 @@
 import type { FullResult } from '../background/analyze';
-import { fmtPrice, fmtUsd } from '../core/format';
+import { fmtPrice } from '../core/format';
 import type { LadderPlan } from '../core/plan';
 import { describeConditions } from '../core/strategy';
 import { h } from '../shared/dom';
@@ -61,11 +61,10 @@ function renderPlan(P: LadderPlan, hasSetup: boolean): HTMLElement {
     h('li', null, h('span', null, '🪜'), h('div', { class: 'd' }, `ส่วนที่เหลือ: trailing ราคาปิดสูงสุด − ${P.trailAtrMult}×ATR (ตอนนี้ ≈ ${fmtPrice(P.trailAtrMult * P.atr)}) ไม่มีเพดาน`)),
     h('li', null, h('span', null, '⏱'), h('div', { class: 'd' }, `Time stop: ไม่ถึงขั้น 1 ภายใน ${P.timeStopBars} แท่ง → ออก`)),
   ));
-  const loss = h('div', { class: 'note' },
-    `ไม้ ${fmtUsd(P.sizeUsd)} → ถ้าโดน SL เสียประมาณ ${fmtUsd(P.lossUsd)} (รวมต้นทุน, 1R = ${pct(P.netRiskFrac, '')})`);
-  wrap.append(loss);
+  wrap.append(h('div', { class: 'note' },
+    `ถ้าโดน SL ขาดทุน ${pct(P.netRiskFrac, '−')} รวมต้นทุนไปกลับ = 1R · ขั้น 1 = +${P.stage1R}R สุทธิ`));
   if (P.slTooFar) {
-    wrap.append(h('div', { class: 'note neg' }, `SL ห่าง ${pct(P.riskFrac, '')} เกินเพดาน — ลดขนาดไม้เหลือ ${fmtUsd(P.sizeUsd)} (ไม่ขยับ SL)`));
+    wrap.append(h('div', { class: 'note neg' }, `SL ไกลเกิน ${+(P.maxSlFrac * 100).toFixed(2)}% (ห่าง ${pct(P.riskFrac, '')})`));
   }
   if (!hasSetup) wrap.append(h('div', { class: 'note' }, 'ยังไม่มี setup — แผนนี้แสดงไว้ดูเท่านั้น (SL จาก low 10 แท่งล่าสุด)'));
   return wrap;

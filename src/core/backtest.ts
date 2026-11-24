@@ -8,7 +8,8 @@
 //  - targets fill at the target, or at the open when the bar gaps above it
 //  - within one bar the stop is checked before targets (conservative); a stop
 //    raised by a fill (breakeven) or by the trail applies from the next bar
-//  - one position at a time; costs per leg = base cost + price impact ≈ 2·size/liquidity
+//  - one position at a time; a fixed cost per leg (fee + base slippage) — no
+//    size-dependent slippage, so results are in % / R only
 
 import { mean } from './indicators';
 import { ladderPlan } from './plan';
@@ -19,9 +20,6 @@ import type { Candle } from './types';
 export interface BtConfig {
   tfSec: number;
   costPerLegFrac: number;
-  positionUsd: number;
-  /** pool liquidity (USD) used for price impact — today's value, not historical */
-  liquidityUsd: number;
   latencyBars: number;
   strategy: StrategyParams;
   randomRuns?: number;
@@ -86,7 +84,6 @@ export interface BacktestReport {
   to: number;
   tfSec: number;
   legCostPct: number;
-  impactPct: number;
   results: BtResult[];
   random: RandomBaseline | null;
   verdict: string;
@@ -94,11 +91,6 @@ export interface BacktestReport {
 }
 
 // ---------- helpers ----------
-
-export function legCost(cfg: Pick<BtConfig, 'costPerLegFrac' | 'positionUsd' | 'liquidityUsd'>): { total: number; impact: number } {
-  const impact = cfg.liquidityUsd > 0 ? Math.min(0.5, (2 * cfg.positionUsd) / cfg.liquidityUsd) : 0;
-  return { total: cfg.costPerLegFrac + impact, impact };
-}
 
 /** Net return of a position bought at entryPx and sold in legs, with cost c per leg. */
 export function netReturn(entryPx: number, legs: { px: number; frac: number }[], c: number): number {
@@ -159,13 +151,10 @@ function simulateLadder(ind: Indicators, pos: Position, cfg: BtConfig, c: number
   const { o, h, l, c: close, atr } = ind;
   const p = cfg.strategy;
   const atr0 = atr[pos.signalIdx] ?? 0;
-  const plan = ladderPlan(pos.entryPx, pos.zoneLow, atr0, cfg.tfSec, cfg.positionUsd, cfg.costPerLegFrac, p);
-  // stage-1 target uses the *effective* round trip incl. impact
-  const rt = 2 * c;
-  const netRisk = plan.riskFrac + rt;
-  const s1 = pos.entryPx * (1 + rt + p.stage1R * netRisk);
-  const s2 = (s1 / pos.entryPx - 1) < p.stage2Gain ? pos.entryPx * (1 + p.stage2Gain) : null;
-  const be = pos.entryPx * (1 + rt);
+  const plan = ladderPlan(pos.entryPx, pos.zoneLow, atr0, cfg.tfSec, c, p);
+  const s1 = plan.stage1.price;
+  const s2 = plan.stage2?.price ?? null;
+  const be = plan.breakeven;
 
   const exits: Trade['exits'] = [];
   let rem = 1, stop = plan.sl, stage1 = false, stage2 = s2 == null, hiClose = pos.entryPx;
@@ -206,7 +195,7 @@ function simulateLadder(ind: Indicators, pos: Position, cfg: BtConfig, c: number
     sell(rem, close[n - 1], 'eod');
   }
   const ret = netReturn(pos.entryPx, exits, c);
-  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / netRisk, exits, open };
+  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
 }
 
 /** The original app's plan: SL under the zone −1%, half at 1.5R, SL to entry, rest at 3R (gross R, no time stop). */
@@ -258,7 +247,7 @@ const zoneLowAt = (ind: Indicators, i: number) => Math.min(...ind.l.slice(Math.m
 export function runBacktest(cs: Candle[], cfg: BtConfig): BacktestReport {
   const ind = computeIndicators(cs);
   const n = cs.length;
-  const { total: c, impact } = legCost(cfg);
+  const c = cfg.costPerLegFrac;
   const evals = ind.c.map((_, i) => (i >= MIN_BARS - 1 ? evaluateBar(ind, i, cfg.strategy) : null));
   const ladderExit: ExitFn = (pos) => simulateLadder(ind, pos, cfg, c);
 
@@ -302,7 +291,7 @@ export function runBacktest(cs: Candle[], cfg: BtConfig): BacktestReport {
   const warnings = [
     'เทสได้เฉพาะเหรียญที่เปิดดู ซึ่งส่วนใหญ่ยังไม่ตาย → ผลดีเกินจริง (survivorship bias)',
     `ข้อมูล ${n} แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุปทางสถิติ — ใช้ดูพฤติกรรมของกฎเท่านั้น`,
-    'price impact คิดจาก liquidity วันนี้ ไม่ใช่ ณ เวลานั้น · ไม่รวม MEV / ค่า priority fee',
+    'ต้นทุนคงที่ % ต่อขา — ยังไม่รวม slippage ตามขนาดไม้ · ไม่รวม MEV / ค่า priority fee',
   ];
   const L = results[0].stats;
   let verdict: string;
@@ -312,5 +301,5 @@ export function runBacktest(cs: Candle[], cfg: BtConfig): BacktestReport {
   else if (random && random.beatShare != null && random.beatShare > 0.1) verdict = 'กำไรเฉลี่ยเป็นบวก แต่ random entry ทำได้ใกล้เคียง — ยังไม่เห็น edge จากจุดเข้า';
   else verdict = 'กำไรเฉลี่ยเป็นบวกและชนะ random entry — ยังต้องยืนยันบนหลายเหรียญรวมเหรียญที่ตายแล้ว';
 
-  return { bars: n, from: cs[0]?.t ?? 0, to: cs[n - 1]?.t ?? 0, tfSec: cfg.tfSec, legCostPct: c * 100, impactPct: impact * 100, results, random, verdict, warnings };
+  return { bars: n, from: cs[0]?.t ?? 0, to: cs[n - 1]?.t ?? 0, tfSec: cfg.tfSec, legCostPct: c * 100, results, random, verdict, warnings };
 }

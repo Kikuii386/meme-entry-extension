@@ -286,7 +286,7 @@ async function checkChart(w: WatchItem, settings: Settings, pair: DexPair | unde
   try {
     const cs = await fetchCandles(w.chain, w.pair, tfKey, 'low');
     if (!cs.length) return { status: `${tfKey}: ไม่มีแท่งเทียน`, hot: false };
-    const ch = analyzeChart(cs, tfKey, { positionUsd: settings.positionUsd, costPerLegFrac: settings.costPerLegPct / 100, strategy: settings.strategy });
+    const ch = analyzeChart(cs, tfKey, { costPerLegFrac: settings.costPerLegPct / 100, strategy: settings.strategy });
     if (ch.insufficient) return { status: `${tfKey}: ข้อมูลไม่พอ (${ch.bars} แท่ง)`, hot: false };
     if (ch.stale) return { status: `${tfKey}: ไม่มีการเทรดช่วงหลัง`, hot: false };
     const waits = [...(ch.signal?.waits ?? []), ...(pair ? marketFlags(pair) : [])];

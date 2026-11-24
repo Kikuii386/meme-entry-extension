@@ -18,10 +18,9 @@ export interface LadderPlan {
   trailAtrMult: number;
   atr: number;
   timeStopBars: number;
-  /** position after shrinking for a far SL (SL itself is never moved) */
-  sizeUsd: number;
+  /** SL is further than maxSlFrac — warning only, the SL is never moved */
   slTooFar: boolean;
-  lossUsd: number;
+  maxSlFrac: number;
 }
 
 /**
@@ -37,7 +36,6 @@ export function ladderPlan(
   zoneLow: number,
   atr: number,
   tfSec: number,
-  positionUsd: number,
   costPerLegFrac: number,
   p: StrategyParams,
 ): LadderPlan {
@@ -50,7 +48,6 @@ export function ladderPlan(
   const stage1 = { price: entry * (1 + s1Gain), gainFrac: s1Gain, frac: p.stage1Frac };
   const stage2 = s1Gain < p.stage2Gain ? { price: entry * (1 + p.stage2Gain), gainFrac: p.stage2Gain, frac: p.stage2Frac } : null;
   const slTooFar = riskFrac > p.maxSlFrac;
-  const sizeUsd = slTooFar ? positionUsd * (p.maxSlFrac / riskFrac) : positionUsd;
   return {
     entry,
     sl,
@@ -64,8 +61,7 @@ export function ladderPlan(
     trailAtrMult: p.trailAtrMult,
     atr,
     timeStopBars: Math.max(1, Math.ceil((p.timeStopHours * 3600) / tfSec)),
-    sizeUsd,
     slTooFar,
-    lossUsd: sizeUsd * netRiskFrac,
+    maxSlFrac: p.maxSlFrac,
   };
 }

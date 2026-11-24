@@ -129,7 +129,6 @@ export interface ChartAnalysis {
 
 export interface AnalyzeOptions {
   nowSec?: number;
-  positionUsd: number;
   costPerLegFrac: number;
   strategy?: StrategyParams;
 }
@@ -161,7 +160,7 @@ export function analyzeChart(cs: Candle[], tfKey: TfKey, opt: AnalyzeOptions): C
   };
   // Plan from the setup's pullback low; without a setup, show what the plan would be from the recent low.
   const zoneLow = sig.entry ? sig.zoneLow : Math.min(...ind.l.slice(Math.max(0, i - 9), i + 1));
-  res.plan = ladderPlan(price, zoneLow, atr, tfSec, opt.positionUsd, opt.costPerLegFrac, p);
+  res.plan = ladderPlan(price, zoneLow, atr, tfSec, opt.costPerLegFrac, p);
   return res;
 }
 

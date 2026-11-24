@@ -1,5 +1,4 @@
 import type { BacktestReport, BtStats } from '../core/backtest';
-import { fmtUsd } from '../core/format';
 import type { TfKey } from '../core/types';
 import { h } from './dom';
 
@@ -9,8 +8,6 @@ export interface SavedBacktest {
   chain: string;
   pair: string;
   tfKey: TfKey;
-  liquidityUsd: number;
-  positionUsd: number;
   latencyBars: number;
   report: BacktestReport;
 }
@@ -70,7 +67,7 @@ export function renderBacktest(b: SavedBacktest, opts: { showTrades?: boolean } 
       ? h('div', { class: 'note' }, `Random entry ทำได้ ≥ กลยุทธ์หลักใน ${Math.round(r.random.beatShare * 100)}% ของรอบ (ต่ำกว่า 10% ถึงเริ่มเรียกว่ามี edge)`)
       : null,
     h('div', { class: 'note' },
-      `ช่วง ${from} – ${to} · ไม้ ${fmtUsd(b.positionUsd)} · ต้นทุนต่อขา ${r.legCostPct.toFixed(2)}% (รวม impact ${r.impactPct.toFixed(2)}% จาก liquidity ${fmtUsd(b.liquidityUsd)})` +
+      `ช่วง ${from} – ${to} · ต้นทุนคงที่ ${r.legCostPct.toFixed(2)}% ต่อขา (ยังไม่รวม slippage ตามขนาดไม้)` +
       (b.latencyBars ? ` · latency ${b.latencyBars} แท่ง` : '') + ' · fill ที่ open แท่งถัดไป'),
     h('div', { class: 'warnbox', style: 'margin-top:6px' }, '⚠️ ข้อจำกัด', h('ul', null, r.warnings.map((w) => h('li', null, w)))),
   );

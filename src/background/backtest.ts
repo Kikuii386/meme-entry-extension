@@ -14,12 +14,9 @@ export async function backtestPair(ref: PairRef, tf?: TfKey): Promise<SavedBackt
   if (!tfKey) throw new Error('pool อายุ < 2 ชม. — ยังไม่มีข้อมูลพอสำหรับ backtest');
   const cs = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, 'high');
   if (cs.length < 60) throw new Error(`มีแท่งเทียนแค่ ${cs.length} แท่ง — น้อยเกินไปสำหรับ backtest`);
-  const liquidityUsd = ctx.pair.liquidity?.usd || 0;
   const report = runBacktest(cs, {
     tfSec: TFS[tfKey].sec,
     costPerLegFrac: settings.costPerLegPct / 100,
-    positionUsd: settings.positionUsd,
-    liquidityUsd,
     latencyBars: settings.latencyBars,
     strategy: settings.strategy,
   });
@@ -29,8 +26,6 @@ export async function backtestPair(ref: PairRef, tf?: TfKey): Promise<SavedBackt
     chain: ctx.pair.chainId,
     pair: ctx.pair.pairAddress,
     tfKey,
-    liquidityUsd,
-    positionUsd: settings.positionUsd,
     latencyBars: settings.latencyBars,
     report,
   };

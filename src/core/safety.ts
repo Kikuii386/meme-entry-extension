@@ -80,7 +80,6 @@ export function safetyChecks(
   ctx: PoolContext,
   rug: RugResult | null,
   hp: HoneypotResult | null,
-  positionUsd: number,
   ageH: number,
 ): CheckItem[] {
   const { pair } = ctx;
@@ -110,11 +109,6 @@ export function safetyChecks(
     add('Liquidity / Market Cap', s, note + (ctx.poolCount > 1 ? ` · รวม ${ctx.poolCount} pool` : ''));
   }
 
-  if (positionUsd > 0 && liq) {
-    const x = liq / positionUsd;
-    add('Liquidity เทียบขนาดไม้', x < 2 ? 'fail' : x < 10 ? 'warn' : 'pass',
-      `${x >= 1000 ? '1000+' : x.toFixed(1)} เท่าของไม้ ${fmtUsd(positionUsd)}`);
-  }
 
   const b24 = pair.txns?.h24?.buys || 0;
   const s24 = pair.txns?.h24?.sells || 0;
