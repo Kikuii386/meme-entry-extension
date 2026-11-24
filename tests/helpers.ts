@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Candle } from '../src/core/types';
 
 export const fixture = <T = any>(name: string): T =>
-  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+  JSON.parse(readFileSync(join(process.cwd(), 'tests/fixtures', name), 'utf8'));
 
 /** Build candles from closes; opens default to the previous close, small symmetric wicks. */
 export function candlesFrom(
