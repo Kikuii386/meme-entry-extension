@@ -106,6 +106,17 @@ describe('api.loadPoolContext', () => {
     expect(urls[1]).toContain(`/latest/dex/tokens/${viewed.baseToken.address}`);
   });
 
+  it('accepts the lowercased pair address Dexscreener puts in its URLs', async () => {
+    const bonk = fixture('dex-tokens-bonk.json');
+    const viewed = bonk.pairs[2];
+    globalThis.fetch = vi.fn(async (u: string) =>
+      new Response(JSON.stringify(u.includes('/pairs/') ? { pairs: [viewed] } : bonk), { status: 200 }),
+    ) as unknown as typeof fetch;
+    const { loadPoolContext } = await import('../src/background/api');
+    const ctx = await loadPoolContext({ type: 'pair', chain: 'solana', addr: viewed.pairAddress.toLowerCase() });
+    expect(ctx.pair.pairAddress).toBe(viewed.pairAddress); // original case for GeckoTerminal / RugCheck
+  });
+
   it('falls back to a token lookup when the path segment is a token address', async () => {
     const bonk = fixture('dex-tokens-bonk.json');
     globalThis.fetch = vi.fn(async (u: string) =>

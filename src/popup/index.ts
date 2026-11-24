@@ -18,6 +18,7 @@ const S = {
   backtest: null as unknown,
   bulkText: '',
   msg: '' as string,
+  msgIsBulk: false,
   clearArmed: false,
 };
 
@@ -31,6 +32,10 @@ async function loadAll(): Promise<void> {
   S.log = Array.isArray(r.alertLog) ? r.alertLog : [];
   S.backtest = r.lastBacktest ?? null;
   if (r.popupTab) S.tab = r.popupTab as Tab;
+  if (S.msgIsBulk && S.meta?.bulk && !S.meta.bulk.running) {
+    S.msg = ''; // the progress line now shows the final result
+    S.msgIsBulk = false;
+  }
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
@@ -178,6 +183,7 @@ async function doBulk(): Promise<void> {
     const r = await send({ type: 'wl:bulkAdd', text: S.bulkText });
     S.bulkText = '';
     S.msg = `รับ ${r.queued} รายการ — กำลังเช็คทีละตัว (ปิด popup ได้)`;
+    S.msgIsBulk = true;
   } catch (e) {
     S.msg = e instanceof Error ? e.message : String(e);
   }
@@ -185,6 +191,7 @@ async function doBulk(): Promise<void> {
 }
 
 async function copyCAs(): Promise<void> {
+  S.msgIsBulk = false;
   const txt = S.list.map((w) => w.token).join('\n');
   try {
     await navigator.clipboard.writeText(txt);
