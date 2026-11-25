@@ -79,6 +79,15 @@ Rules:
 - **Click the table** to expand it in place: full safety checklist (label + value, failed rows in `--down`), all ladder targets T1–T8 with prices, moonbag stop, data age. Click again or press Escape to collapse. The expanded view follows the same type and color rules.
 - Small actions (add to watchlist, run backtest, change TF) live in the expanded view as plain text buttons in `--muted` that turn `--text` on hover. No filled buttons.
 
+**No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
+- The card has one fixed width (280 px) collapsed and expanded; it never sizes itself to its content.
+- Its top and right edges stay put; expanding only grows it downward. From the fallback badge, the expanded card keeps the badge's right and bottom edges and grows upward. It never jumps to another place.
+- `table-layout: fixed` with fixed label / value / % column widths. Text that doesn't fit is cut with `…` and shown whole in the cell's `title`.
+- Reserve the scrollbar's space from the start (`scrollbar-gutter: stable`) so a scrollbar appearing never pushes the content.
+- Button rows never wrap: a fixed grid or one fixed-width row.
+- No transitions or animations on size or position.
+- Test it: the card's top / right (or right / bottom for the badge) and width are equal before and after expanding.
+
 ## 4. Drawing on the chart
 
 Use the TradingView Charting Library API that Dexscreener's chart exposes. Run a script in the page's MAIN world in every frame (`"world": "MAIN"`, `"all_frames": true`, `"match_about_blank": true`, `"match_origin_as_fallback": true`).
@@ -118,7 +127,7 @@ Same tokens as the table. Click opens the same expanded view. Log `chart-not-fou
 - Monospace for numbers; use tabular numerals of the UI font
 - Explanations, tips, "not financial advice" lines inside the chart overlay (they belong in the popup's About page)
 - Any color that does not mean up / down / wait
-- Fade-and-slide entrances; the only motion is the expand/collapse (≤ 150 ms, off with `prefers-reduced-motion`)
+- Fade-and-slide entrances, and any transition of size or position (expand/collapse is instant)
 
 ## 7. Stability rules for the UI layer
 

@@ -10,6 +10,10 @@ import { expandedRows, type ExpandedContext, type Row, type TableModel, type Ton
 import { OVERLAY_CSS } from './styles';
 
 export const HOST_TAG = 'meme-entry-overlay';
+/** The card is this wide collapsed and expanded — it never resizes to its content (no layout shift). */
+export const CARD_WIDTH = 280;
+/** The fallback badge's corner; the expanded card keeps the same right / bottom edges and grows upward. */
+export const BADGE_INSET = 16;
 
 export interface OverlayCallbacks {
   onWatch(): void;
@@ -155,6 +159,7 @@ export class Overlay {
     box.style.top = `${Math.round(p.top)}px`;
     box.style.right = `${Math.round(p.right)}px`;
     box.style.maxHeight = `${Math.max(60, Math.round(p.maxHeight))}px`;
+    box.style.width = `${CARD_WIDTH}px`;
   }
 
   private placement(): Placement {
@@ -189,7 +194,10 @@ export class Overlay {
     this.host.dataset.surface = p.mode;
     this.wrap.style.setProperty('--opacity', String(s.opacity));
     if (p.mode === 'badge') {
-      replaceChildren(this.wrap, s.expanded ? this.renderTable({ bottom: 16, right: 16, maxHeight: (win?.innerHeight ?? 600) - 32 }, 'corner') : this.renderBadge());
+      // expanded from the badge: same right / bottom edges as the badge, grows upward
+      replaceChildren(this.wrap, s.expanded
+        ? this.renderTable({ bottom: BADGE_INSET, right: BADGE_INSET, maxHeight: (win?.innerHeight ?? 600) - 2 * BADGE_INSET }, 'corner')
+        : this.renderBadge());
       return;
     }
     const prev = this.wrap.querySelector<HTMLElement>('.tbl');
@@ -198,16 +206,24 @@ export class Overlay {
     if (keepScroll) this.wrap.querySelector<HTMLElement>('.tbl')!.scrollTop = keepScroll;
   }
 
+  /** fixed columns (label / value / %); long text is cut with … and shown whole in the title */
   private rowsTable(rows: Row[]): HTMLTableElement {
-    return h('table', null, rows.map((r) => {
-      const label = h('td', { class: 'l' + cls(r.labelTone) }, r.label);
-      const value = h('td', { class: 'v' + cls(r.valueTone) }, r.value);
-      if (r.extra == null) {
-        value.colSpan = 2;
-        return h('tr', { class: r.head ? 'head' : '' }, label, value);
-      }
-      return h('tr', { class: r.head ? 'head' : '' }, label, value, h('td', { class: 'x' + cls(r.extraTone) }, r.extra));
-    }));
+    const cell = (c: string, text: string) => h('td', { class: c, title: text || undefined }, text);
+    return h('table', null,
+      h('colgroup', null, h('col', { class: 'cl' }), h('col', { class: 'cv' }), h('col', { class: 'cx' })),
+      rows.map((r) => {
+        const label = cell('l' + cls(r.labelTone), r.label);
+        if (r.value === '' && r.extra == null && !r.head) {
+          label.colSpan = 3; // a label-only row ("Chart lines unavailable") gets the whole width
+          return h('tr', null, label);
+        }
+        const value = cell('v' + cls(r.valueTone), r.value);
+        if (r.extra == null) {
+          value.colSpan = 2;
+          return h('tr', { class: r.head ? 'head' : '' }, label, value);
+        }
+        return h('tr', { class: r.head ? 'head' : '' }, label, value, cell('x' + cls(r.extraTone), r.extra));
+      }));
   }
 
   private renderTable(pos: { top?: number; bottom?: number; right: number; maxHeight: number }, at: 'chart' | 'corner'): HTMLElement {
@@ -216,6 +232,7 @@ export class Overlay {
       pos.top != null ? `top:${Math.round(pos.top)}px` : '',
       pos.bottom != null ? `bottom:${pos.bottom}px` : '',
       `right:${Math.round(pos.right)}px`,
+      `width:${CARD_WIDTH}px`,
       `max-height:${Math.max(60, Math.round(pos.maxHeight))}px`,
     ].filter(Boolean).join(';');
     const box = h('div', {
@@ -236,19 +253,20 @@ export class Overlay {
     const parts: Child[] = [];
     if (s.full) parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
     const has = !!s.full;
-    parts.push(h('div', { class: 'acts' },
+    // fixed grids: the buttons never wrap or move
+    parts.push(h('div', { class: 'acts two' },
       h('button', { disabled: !has, on: { click: () => this.cb.onWatch() } }, 'Add to watchlist'),
       h('button', { disabled: !has || s.backtest === 'running', on: { click: () => this.cb.onBacktest() } }, 'Run backtest'),
     ));
-    parts.push(h('div', { class: 'acts' },
+    parts.push(h('div', { class: 'acts tfs' },
       h('span', { class: 'muted' }, 'TF'),
-      h('span', { class: 'tfs' }, TFS.map((tf) => h('button', { class: tf === s.tf ? 'on' : '', on: { click: () => this.cb.onTf(tf) } }, tf)))));
-    if (s.note) parts.push(h('div', { class: 'acts muted' }, s.note));
+      TFS.map((tf) => h('button', { class: tf === s.tf ? 'on' : '', on: { click: () => this.cb.onTf(tf) } }, tf))));
+    if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
     return h('div', { class: 'more' }, parts);
   }
 
   private renderBadge(): HTMLElement {
-    const b = h('div', { class: 'badge', on: { click: this.toggle } },
+    const b = h('div', { class: 'badge', style: `right:${BADGE_INSET}px;bottom:${BADGE_INSET}px`, on: { click: this.toggle } },
       this.state.model!.badge.map((seg) => h('span', { class: 'seg' + cls(seg.tone) }, seg.text)));
     b.tabIndex = 0;
     b.setAttribute('role', 'button');

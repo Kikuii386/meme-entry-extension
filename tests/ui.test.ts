@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
 import { LAYOUT } from '../src/content/anchors';
 import { chartShapes, errorModel, expandedRows, tableModel, type TableModel } from '../src/content/model';
-import { HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
+import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
+import { OVERLAY_CSS } from '../src/content/styles';
 import { DEFAULT_OVERLAY } from '../src/core/settings';
 import { analyze, cleanPair, world, type World } from './world';
 
@@ -172,6 +173,66 @@ describe('placement and fallback badge', () => {
     expect(ov.state.expanded).toBe(false);
     ov.destroy();
     iframe.remove();
+  });
+
+  describe('no layout shift on expand / collapse', () => {
+    const geometry = (el: HTMLElement) => ({ top: el.style.top, right: el.style.right, bottom: el.style.bottom, width: el.style.width });
+
+    it('chart corner: same top / right / width before and after expanding; it only grows downward', async () => {
+      const iframe = document.createElement('iframe');
+      document.body.append(iframe);
+      iframe.getBoundingClientRect = () => ({ ...rect, left: 210, x: 210, y: 46, toJSON() {} }) as DOMRect;
+      Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+      vi.resetModules();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const r = await result();
+      vi.useRealTimers();
+      const ov = new Overlay(noop);
+      ov.set({ model: tableModel(r), full: r, anchor: iframe });
+      const card = () => ov.element.querySelector<HTMLElement>('.tbl')!;
+      const before = geometry(card());
+      expect(before.width).toBe(`${CARD_WIDTH}px`);
+      expect(before.bottom).toBe('');
+      card().click();
+      expect(ov.state.expanded).toBe(true);
+      expect(geometry(card())).toEqual(before);
+      card().click();
+      expect(geometry(card())).toEqual(before);
+      ov.destroy();
+      iframe.remove();
+    });
+
+    it('badge: the expanded card keeps the badge\'s right / bottom edges and grows upward', () => {
+      const ov = new Overlay(noop);
+      ov.set({ model: errorModel(), anchor: null, fallback: true });
+      const badge = ov.element.querySelector<HTMLElement>('.badge')!;
+      expect([badge.style.right, badge.style.bottom]).toEqual([`${BADGE_INSET}px`, `${BADGE_INSET}px`]);
+      badge.click();
+      const card = ov.element.querySelector<HTMLElement>('.tbl')!;
+      expect(geometry(card)).toEqual({ top: '', right: `${BADGE_INSET}px`, bottom: `${BADGE_INSET}px`, width: `${CARD_WIDTH}px` });
+      ov.destroy();
+    });
+
+    it('fixed columns, reserved scrollbar gutter, buttons in fixed grids, no size / position transitions', () => {
+      expect(OVERLAY_CSS).toMatch(/table-layout: fixed/);
+      expect(OVERLAY_CSS).toMatch(/scrollbar-gutter: stable/);
+      expect(OVERLAY_CSS).toMatch(/text-overflow: ellipsis/);
+      expect(OVERLAY_CSS).not.toMatch(/transition|animation|flex-wrap: wrap|min-width|max-width/);
+      const ov = new Overlay(noop);
+      ov.set({ model: errorModel(), fallback: true, expanded: true });
+      const acts = [...ov.element.querySelectorAll<HTMLElement>('.acts')];
+      expect(acts.map((a) => a.className)).toEqual(['acts two', 'acts tfs']);
+      expect(ov.element.querySelectorAll('col')).toHaveLength(3);
+      ov.destroy();
+    });
+
+    it('long text is cut with … and kept whole in the title', () => {
+      const ov = new Overlay(noop);
+      ov.set({ model: { ...errorModel(), rows: [{ label: 'Incomplete data', value: 'A very long source name that does not fit' }] }, fallback: true, expanded: true });
+      const td = ov.element.querySelector<HTMLElement>('td.v')!;
+      expect(td.title).toBe('A very long source name that does not fit');
+      ov.destroy();
+    });
   });
 
   it('never two overlay hosts', () => {

@@ -1,6 +1,7 @@
 import { FONT, TOKENS as T } from './tokens';
 
 // Skill §2: TradingView's dark pane, 12/18 px, tabular numerals, radius 2 px, no shadow / gradient / blur.
+// Skill §3: no layout shift — fixed card width and columns, reserved scrollbar gutter, no size / position transitions.
 export const OVERLAY_CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }
@@ -18,10 +19,11 @@ export const OVERLAY_CSS = `
   background: var(--bg); border: 1px solid var(--line); border-radius: 2px;
   cursor: pointer; user-select: none;
 }
-.tbl { min-width: 196px; max-width: 300px; overflow: auto; }
+.tbl { overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .tbl:focus-visible, .badge:focus-visible { outline: 1px solid var(--muted); outline-offset: 1px; }
-table { border-collapse: collapse; width: 100%; }
-td { padding: 0 8px; white-space: nowrap; border-top: 1px solid var(--line); }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+col.cl { width: 42%; } col.cx { width: 56px; }
+td { padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid var(--line); }
 tr:first-child td { border-top: 0; }
 td.l { color: var(--muted); text-align: left; }
 td.v, td.x { text-align: right; }
@@ -32,17 +34,19 @@ tr.head td.l { color: var(--text); }
 .down { color: var(--down) !important; }
 .wait { color: var(--wait) !important; }
 .muted { color: var(--muted) !important; }
-.more { border-top: 1px solid var(--line); transition: opacity 120ms ease-out; }
-.acts { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 2px 8px 4px; border-top: 1px solid var(--line); }
+.more { border-top: 1px solid var(--line); }
+.acts { display: grid; gap: 0 8px; padding: 2px 8px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+.acts.two { grid-template-columns: 1fr 1fr; }
+.acts.tfs { grid-template-columns: 20px repeat(6, 1fr); }
+.acts.note { overflow: hidden; text-overflow: ellipsis; }
+.acts > * { overflow: hidden; text-overflow: ellipsis; }
 button {
   all: unset; color: var(--muted); cursor: pointer; font: inherit; line-height: 18px;
 }
 button:hover, button:focus-visible { color: var(--text); }
 button.on { color: var(--text); }
 button:disabled { cursor: default; color: var(--muted); }
-.tfs { display: flex; gap: 0 8px; }
-.badge { display: flex; gap: 12px; padding: 0 8px; right: 16px; bottom: 16px; white-space: nowrap; }
+.badge { display: flex; gap: 12px; padding: 0 8px; white-space: nowrap; }
 .badge .seg { color: var(--text); }
 .badge .seg.dim { color: var(--muted); }
-@media (prefers-reduced-motion: reduce) { .more { transition: none; } }
 `;

@@ -196,7 +196,7 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
   if (r.asOf.rug !== undefined) rows.push({ label: 'RugCheck', value: age(r.asOf.rug) });
   if (r.asOf.hp !== undefined) rows.push({ label: 'Honeypot.is', value: age(r.asOf.hp) });
   if (r.candleSource) {
-    rows.push({ label: 'Candles', value: `${r.candleSource === 'chart' ? 'Chart' : 'GeckoTerminal'} ${r.tfKey ?? ''}`.trim(), extra: age(r.asOf.candles), extraTone: 'muted' });
+    rows.push({ label: `Candles ${r.tfKey ?? ''}`.trim(), value: r.candleSource === 'chart' ? 'Chart' : 'GeckoTerminal', extra: age(r.asOf.candles), extraTone: 'muted' });
   }
   if (r.chartNote) rows.push({ label: 'Chart candles', value: r.chartNote, valueTone: 'muted' });
   for (const s of missingSources(r)) rows.push({ label: 'Missing', value: s, valueTone: 'wait' });
