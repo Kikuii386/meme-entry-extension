@@ -92,15 +92,21 @@ function noSetupReason(r: FullResult): string {
   return 'No setup';
 }
 
+/** The pullback zone to watch: max(EMA20, VWAP) on the last closed bar, and which line it is. */
+export function watchZone(r: Pick<FullResult, 'chart'>): { price: number; line: 'EMA20' | 'VWAP' } | null {
+  const ch = r.chart;
+  const zone = ch?.signal?.zoneTop;
+  if (!zone || !(zone > 0) || !Number.isFinite(zone)) return null;
+  const e20 = ch?.info?.e20 ?? -Infinity;
+  const vw = ch?.info?.vwap ?? -Infinity;
+  return { price: zone, line: e20 >= vw ? 'EMA20' : 'VWAP' };
+}
+
 function watchRows(r: FullResult): Row[] {
   const rows: Row[] = [];
   const ch = r.chart;
-  const zone = ch?.signal?.zoneTop;
-  if (zone && zone > 0) {
-    const e20 = ch?.info?.e20 ?? -Infinity;
-    const vw = ch?.info?.vwap ?? -Infinity;
-    rows.push({ label: 'Watch', value: fmtNum(zone), extra: e20 >= vw ? 'EMA20' : 'VWAP', extraTone: 'muted' });
-  }
+  const w = watchZone(r);
+  if (w) rows.push({ label: 'Watch', value: fmtNum(w.price), extra: w.line, extraTone: 'muted' });
   const P = ch?.plan;
   if (P) rows.push({ label: 'Stop if entered', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' });
   return rows;
@@ -237,14 +243,22 @@ export function backtestRows(b: SavedBacktest): Row[] {
 
 const TARGET_LIMIT: Record<OverlaySettings['targets'], number> = { t1: 1, 't1-3': 3, all: 8 };
 
-/** Lines for the chart, in the chart's unit. Only for an Entry, only when the unit is known. */
+const LABEL = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
+
+/**
+ * Lines for the chart, in the chart's unit, only when the unit is known.
+ * Entry: signal arrow, entry, stop, targets. Wait: the Watch zone line, only while price is above it.
+ * Every redraw replaces the previous set, so a state change removes lines that no longer apply.
+ */
 export function chartShapes(r: FullResult, state: State, s: OverlaySettings): ShapeSpec[] {
   const ch = r.chart;
-  const P = ch?.plan;
   const f = r.chartScale?.factor;
-  if (!s.draw || state !== 'entry' || !P || !ch?.barTime || !f || !(f > 0)) return [];
+  if (!s.draw || !ch?.barTime || !f || !(f > 0)) return [];
+  if (state === 'wait') return watchShapes(r, ch.barTime, f);
+  const P = ch.plan;
+  if (state !== 'entry' || !P) return [];
   const t = ch.barTime;
-  const label = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
+  const label = LABEL;
   const out: ShapeSpec[] = [];
   const low = ch.info?.barLow;
   if (low && low > 0) out.push({ shape: 'arrow_up', time: t, price: low * f, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
@@ -256,4 +270,14 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings): Sh
     out.push({ shape: 'horizontal_ray', time: t, price: tg.price * f, text: `T${tg.n} ${fmtSignedPct(tg.gainFrac)}`, overrides: { ...label, linecolor: TOKENS.up, textcolor: TOKENS.up, linestyle: 1 } });
   }
   return out;
+}
+
+function watchShapes(r: FullResult, t: number, f: number): ShapeSpec[] {
+  const w = watchZone(r);
+  const price = r.chart?.info?.price;
+  if (!w || !price || !(price > w.price)) return [];
+  return [{
+    shape: 'horizontal_ray', time: t, price: w.price * f, text: `Watch ${w.line}`,
+    overrides: { ...LABEL, linecolor: TOKENS.wait, textcolor: TOKENS.wait, linestyle: 2 },
+  }];
 }

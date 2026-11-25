@@ -263,9 +263,29 @@ describe('drawings', () => {
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 't1' })).toHaveLength(4);
     const all = chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 'all' });
     expect(all.map((s) => s.text).filter((x) => x?.startsWith('T'))).toHaveLength(8); // T1…T8
-    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]);
+    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY).every((x) => x.text?.startsWith('Watch'))).toBe(true); // Wait draws only the Watch line
+    expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
     expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
+  });
+
+  it('Wait: a dashed wait-colored Watch line at the zone, only while price is above it', async () => {
+    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
+    const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
+    expect(tableModel(scaled).state).toBe('wait');
+    const zone = scaled.chart!.signal!.zoneTop;
+    const above = { ...scaled, chart: { ...scaled.chart!, info: { ...scaled.chart!.info!, price: zone * 1.05 } } };
+    const shapes = chartShapes(above, 'wait', DEFAULT_OVERLAY);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]).toMatchObject({ shape: 'horizontal_ray', price: zone, text: expect.stringMatching(/^Watch (EMA20|VWAP)$/) });
+    expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
+    const below = { ...above, chart: { ...above.chart, info: { ...above.chart.info, price: zone * 0.97 } } };
+    expect(chartShapes(below, 'wait', DEFAULT_OVERLAY)).toEqual([]);
+    expect(chartShapes(above, 'wait', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
+    expect(chartShapes({ ...above, chartScale: null }, 'wait', DEFAULT_OVERLAY)).toEqual([]);
+    // the state changes → the next drawing set has no Watch line (each draw replaces the previous one)
+    expect(chartShapes(above, 'entry', DEFAULT_OVERLAY).some((x) => x.text?.startsWith('Watch'))).toBe(false);
+    expect(chartShapes(above, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
   });
 
   it('expanded view: all of T1…T8 with R and %, stop after T1, trail stop, moonbag stop', async () => {
