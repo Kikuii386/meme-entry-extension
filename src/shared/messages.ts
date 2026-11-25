@@ -11,7 +11,7 @@ export interface PairRef {
 /** content / popup → background */
 export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
-  | { type: 'analyze:full'; ref: PairRef; tf?: TfKey }
+  | { type: 'analyze:full'; ref: PairRef; tf?: TfKey; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'wl:bulkAdd'; text: string }
   | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean; tf?: TfSetting } }
@@ -28,7 +28,7 @@ export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
 export type ResultOf<R extends Request['type']> =
   R extends 'analyze:safety' ? SafetyResult :
   R extends 'analyze:full' ? FullResult :
-  R extends 'wl:add' ? { message: string } :
+  R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' } :
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'diag:get' ? DiagInfo :

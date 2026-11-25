@@ -160,15 +160,17 @@ async function addOne(inp: ParsedInput, settings: Settings): Promise<AddOutcome>
   });
 }
 
-export async function addRef(ref: PairRef): Promise<{ message: string }> {
+export type AddResult = { message: string; kind: 'added' | 'dup' | 'full' };
+
+export async function addRef(ref: PairRef): Promise<AddResult> {
   const list = await getList();
   if (list.some((w) => w.chain === ref.chain && w.pair.toLowerCase() === ref.pair.toLowerCase())) {
-    return { message: 'อยู่ใน Watchlist แล้ว' };
+    return { message: 'อยู่ใน Watchlist แล้ว', kind: 'dup' };
   }
-  if (list.length >= MAX_WL) return { message: `Watchlist เต็ม (${MAX_WL} เหรียญ) — ลบบางตัวก่อน` };
+  if (list.length >= MAX_WL) return { message: `Watchlist เต็ม (${MAX_WL} เหรียญ) — ลบบางตัวก่อน`, kind: 'full' };
   const r = await addOne({ type: 'pair', chain: ref.chain, addr: ref.pair }, await loadSettings());
   const msg = { added: `⭐ เพิ่ม ${r.symbol} เข้า Watchlist แล้ว`, dup: `${r.symbol} อยู่ใน Watchlist แล้ว`, full: `Watchlist เต็ม (${MAX_WL} เหรียญ)` }[r.kind];
-  return { message: msg };
+  return { message: msg, kind: r.kind };
 }
 
 const short = (a: string) => a.slice(0, 6) + '…';

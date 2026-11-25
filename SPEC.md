@@ -20,7 +20,7 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 ## 1. ขอบเขต
 
 **ทำ (v0.1)**
-- แผงบนหน้า pair ของ Dexscreener (`https://dexscreener.com/<chain>/<pairAddress>`) แสดงผลตัดสิน ❌ / ⏳ / 🟡 / ✅ + เหตุผล + แผน SL/TP
+- ตารางมุมกราฟบนหน้า pair ของ Dexscreener (`https://dexscreener.com/<chain>/<pairAddress>`) แสดงผลตัดสิน (❌ / ⏳ / 🟡 / ✅ → `No trade` / `Wait` / `Incomplete data` / `Entry`) + เหตุผล + แผน SL/TP และวาดเส้นบนกราฟ (§8)
 - Checklist ความปลอดภัย (ข้อ 4) — ถ้าไม่ผ่าน ขึ้น ❌ ทับทุกสัญญาณ
 - กลยุทธ์ Pullback Ladder (ข้อ 5)
 - Watchlist สูงสุด 50 เหรียญ สแกนเบื้องหลัง + Chrome notifications (ข้อ 6)
@@ -45,7 +45,9 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
     - `https://api.rugcheck.xyz/*`
     - `https://api.honeypot.is/*`
 - **background service worker**: เรียก API ทั้งหมด (คิว rate limit กลางที่เดียว), cache, watchlist scan ด้วย `chrome.alarms` (ขั้นต่ำ 1 นาที), notifications
-- **content script** (dexscreener.com): อ่าน chain/pair จาก URL (หน้าเป็น SPA — ต้องดักการเปลี่ยน URL), ฉีดแผงลอย (Shadow DOM เพื่อกัน CSS ชน), ส่ง message ไป background
+- **content script** (dexscreener.com, isolated world): อ่าน chain/pair จาก URL (หน้าเป็น SPA — ต้องดักการเปลี่ยน URL), วางตารางมุมกราฟ (Shadow DOM เพื่อกัน CSS ชน), ส่ง message ไป background
+- **page script** (`src/page`, MAIN world, ทุก frame ของ dexscreener.com): หากราฟ TradingView, อ่านแท่งเทียนด้วย `exportData`, วาดเส้นด้วย `createShape` — คุยกับ content script ผ่าน `window.postMessage` (เช็ค channel + origin)
+- selector / ชื่อ global ของ Dexscreener และ TradingView ทั้งหมดอยู่ไฟล์เดียว: `src/content/anchors.ts`
 - **popup**: watchlist (เพิ่มหลาย CA ทีเดียว), ตั้งค่า (ค่าต้นทุนต่อขา, TF, ช่วงสแกน), ผล backtest — ไม่มีขนาดไม้/เงินต่อไม้ ทุกตัวเลขแสดงเป็น % และ R เท่านั้น
 - เก็บ state ใน `chrome.storage.local`
 
@@ -141,7 +143,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ## 6. Watchlist & แจ้งเตือน
 
-- เพิ่มได้จากปุ่ม ⭐ บนแผง หรือวางหลาย CA/ลิงก์ใน popup (คั่นด้วยบรรทัด/เว้นวรรค/จุลภาค, ตัดซ้ำ) — สูงสุด 50
+- เพิ่มได้จากปุ่ม `Add to watchlist` ในตารางมุมกราฟ (ส่วนขยาย) หรือวางหลาย CA/ลิงก์ใน popup (คั่นด้วยบรรทัด/เว้นวรรค/จุลภาค, ตัดซ้ำ) — สูงสุด 50
 - ตอนเพิ่ม: รัน checklist ความปลอดภัย, เก็บผลสรุป; ตัวที่ ❌ ไม่สแกนกราฟ
 - ทุกรอบ (1/2/5 นาที): ราคาทุกตัวผ่าน Dexscreener batch; สัญญาณกราฟวนทีละตัวผ่านคิว GeckoTerminal (รอบละ `floor(interval/6.5s) − 1` ตัว) แสดงให้ผู้ใช้เห็นว่าแต่ละตัวถูกเช็คทุกกี่นาที
 - แจ้งเตือน: ราคาถึงเป้า (ครั้งเดียวแล้วล้าง), เกิด setup ใหม่ (กันซ้ำด้วย `setupName@candleTime`)
@@ -165,12 +167,35 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ---
 
-## 8. UI
+## 8. UI บนหน้า Dexscreener
 
-- แผงลอยมุมขวาบน ย่อ/ขยายได้, ธีมมืด, ภาษาไทย
-- ส่วนต่างๆ: verdict, checklist ความปลอดภัย, ข้อมูลตลาด, setup + แผน (entry / SL / ขั้น 1 / ขั้น 2 / trailing) + ขาดทุนถ้าโดน SL เป็น % (= 1R), ลิงก์ (Dexscreener, RugCheck, GMGN, explorer, ค้นใน X)
-- **escape ทุก string จาก API** (ชื่อเหรียญมี HTML ได้)
-- คำเตือน: "ไม่ใช่คำแนะนำทางการเงิน"
+รายละเอียดเต็มอยู่ในสกิล `.claude/skills/dexscreener-native-ui/SKILL.md` — ต้องดูเหมือน indicator ของ TradingView ไม่ใช่แผงแอป **ไม่มีแผงลอยแล้ว**
+
+| ส่วน | เมื่อไร | เนื้อหา |
+|---|---|---|
+| **ตารางมุมกราฟ** (หลัก) | เจอ iframe กราฟ ≥ 300×200 px และอยู่ในจอ | มุมขวาบนในกราฟ ซ้ายของแกนราคา ใต้แถบเครื่องมือ · ตาม `ResizeObserver` + scroll/resize |
+| **เส้นบนกราฟ** | เจอ TradingView API และสถานะเป็น Entry และรู้หน่วยของกราฟ | ลูกศรที่แท่งสัญญาณ, เส้น Entry (ประ), Stop (ทึบ), T1/T2 (จุด) ที่อยู่เหนือราคา — lock, ไม่บันทึก, ไม่ undo · ลบก่อนวาดใหม่และเมื่อเปลี่ยน symbol / TF · ไม่แตะเส้นของผู้ใช้ · `createShape` timeout 3 วิ · พังแล้วเขียน `Chart lines unavailable` ในส่วนขยาย |
+| **ป้ายสำรอง** | หา iframe ไม่เจอใน ~10 วิ, กราฟเล็กไป, หรือเลื่อนกราฟออกจอ | บรรทัดเดียว มุมขวาล่าง: verdict + setup/เหตุผล + TF / Stop · log `chart-not-found` ครั้งเดียว |
+
+- สี/ฟอนต์ตามธีมมืดของ TradingView (`--up #089981`, `--down #F23645`, `--wait #F7A600`, …) · 12/18 px · ตัวเลข tabular · มุม 2 px · ไม่มีเงา / gradient / emoji / ตัวพิมพ์ใหญ่ล้วน / ประโยคอธิบาย · ความทึบพื้นปรับได้ 0.4–1
+- ข้อความในตาราง (ภาษาอังกฤษแบบเทรดเดอร์ — test ล็อกไว้):
+  - **Entry** (6 แถว): `Entry  Pullback 15m` · `Entry price` · `Stop … −3.4%` · `T1 … +11.9%` · `Next  +30%  Trail 3 ATR` · `Safety  Passed / N warnings`
+  - **Wait** (≤ 4): `Wait  <เหตุผล ≤ 3 คำ>` (เช่น `RSI 84`, `+48% vs EMA20`, `Vol fading`, `Below VWAP`, `Pool < 2h`, `No pullback`) · `Watch  <ราคา>  EMA20/VWAP` · `Stop if entered  … −x%` · `Safety`
+  - **No trade** (2): `No trade  <ข้อแรกที่ไม่ผ่าน>` (เช่น `Mint open`, `LP 32%`, `Top holder 9%`) · `Safety  N checks failed`
+  - **Incomplete data**: `Incomplete data  <แหล่งที่ขาด>` (`RugCheck`, `LP lock`, `Candles`, `Pool age`…) — **ไม่แสดง Entry เมื่อข้อมูลไม่ครบ** (เดิม = 🟡 ที่มี ❔)
+  - ลำดับ: No trade → (อายุ pool ไม่ทราบ → Incomplete) → Pool < 2h → แท่งเทียนขาด → ไม่มีเทรด → Wait → ข้อมูลขาด → Entry → Wait (ยังไม่มี setup)
+- คลิกตาราง (หรือ Enter) → ขยายในที่: แผนครบ (Entry, Stop, 1R รวมต้นทุน, T1/T2 ขายกี่ %, Stop หลัง T1, Runner trail, Time stop, `Stop distance  Over 30%`), เงื่อนไขเข้า 4 ข้อ + RSI, checklist ความปลอดภัยทั้งหมด, อายุข้อมูล + แหล่งแท่งเทียน, ปุ่มตัวหนังสือ `Add to watchlist` / `Run backtest` / TF · คลิกอีกครั้งหรือ Escape เพื่อย่อ
+- target = ทางออกจริงของ Pullback Ladder (T1 = ขั้น 1, T2 = ขั้น 2, ที่เหลือ trailing) — ไม่แต่ง target เพิ่ม
+- ราคาใช้ `fmtPrice` ไม่มี `$` · % มีเครื่องหมายเสมอ ใช้ minus จริง (U+2212)
+- **escape ทุก string จาก API** (ชื่อเหรียญมี HTML ได้) — UI สร้าง DOM ด้วย textContent เท่านั้น
+- คำเตือน "ไม่ใช่คำแนะนำทางการเงิน" และข้อจำกัดของเช็คความปลอดภัยอยู่ใน popup (ตั้งค่า → เกี่ยวกับ) ไม่อยู่บนกราฟ
+- ตั้งค่าใน popup: `Draw on chart` เปิด/ปิด · `Targets drawn` (T1 / T1–T3 / ทั้งหมด) · ความทึบตาราง
+
+### แท่งเทียนจากกราฟ (ตอนอยู่หน้าเหรียญ)
+- อ่านด้วย `exportData({ includeTime, includeSeries })` → ส่ง background → ผ่าน schema → **เทียบหน่วยกับราคาจาก API**: กราฟ Dexscreener เริ่มต้นเป็น Market Cap และสลับ USD / quote ได้ — เลือกหน่วยที่ราคาปิดล่าสุดห่างจาก API ≤ 20% (price-usd, price-native, mcap-usd, mcap-native) ถ้าไม่เข้าหน่วยไหน หรือเข้าหลายหน่วยที่ต่างกัน → ไม่ใช้
+- TF ของกราฟตรงกับ TF ของกลยุทธ์ → ใช้ตรงๆ · กราฟละเอียดกว่าและหารลงตัว → รวมแท่ง (UTC) · หยาบกว่า / หลังรวมเหลือ < 60 แท่ง → **ใช้ GeckoTerminal** (เหตุผลแสดงใน `Chart candles`)
+- เส้นที่วาดคูณด้วย factor ของหน่วยกราฟ เพื่อให้ตรงกับแกนที่ผู้ใช้เห็น · รู้หน่วยไม่ได้ → ไม่วาด
+- ความปลอดภัยใช้ข้อมูล API เท่านั้น — Dexscreener เปลี่ยนหน้าเว็บได้แค่ทำให้ UI ย้ายหรือหาย ส่วนแท่งเทียนจากหน้าเว็บผ่านการเช็คหน่วยกับ API ก่อนเสมอ
 
 ---
 
@@ -180,7 +205,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ### Fail-safe
 - ข้อมูลส่วนไหนโหลดไม่ได้หรือผิดรูปแบบ → รายการนั้นเป็น **❔** และ **ห้ามได้ ✅ ทุกกรณี** (❔ ลด verdict เหลือ 🟡 อย่างดีที่สุด)
-- แผงต้องแสดง **"❔ ข้อมูลที่ขาด"** ว่าขาดส่วนไหน (RugCheck, Honeypot.is, แท่งเทียน, อายุ pool, Market Cap, txns ฯลฯ)
+- ตารางมุมกราฟขึ้น **`Incomplete data` + แหล่งที่ขาด** และส่วนขยายแสดง `Missing` ทุกแหล่ง (RugCheck, Honeypot.is, แท่งเทียน, อายุ pool, Market Cap, txns ฯลฯ)
 - กรณีเฉพาะ:
   - ไม่ทราบอายุ pool (ไม่มี `pairCreatedAt`) → ถือว่าอาจ < 2 ชม. → ⏳ และไม่ดึงกราฟแบบ TF อัตโนมัติ
   - RugCheck ได้แค่ summary → Mint / Freeze / Holder เป็น ❔
@@ -199,7 +224,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 - retry เฉพาะ 5xx / network error / timeout / 429 แบบเว้นระยะเพิ่มขึ้น + jitter (~1, 2, 4 วิ × 0.5–1.5) **สูงสุด 3 ครั้ง** · 4xx อื่นและ response ผิดรูปแบบไม่ retry
 - **429** → พักคิวของ API นั้น (Dexscreener / RugCheck / Honeypot.is 30 วิ, GeckoTerminal 60 วิ หรือตาม `Retry-After` ถ้านานกว่า สูงสุด 5 นาที) แล้วค่อยลองใหม่
 - cache มี TTL: pair **30 วิ**, แท่งเทียน **ตาม TF** (⅕ แท่ง, 30 วิ – 5 นาที), RugCheck / Honeypot.is **15 นาที** · error ไม่ถูก cache
-- แสดง **อายุข้อมูล** ของแต่ละแหล่งบนแผง
+- แสดง **อายุข้อมูล** ของแต่ละแหล่งในส่วนขยายของตาราง
 
 ### MV3 service worker
 - ไม่เก็บ state สำคัญในหน่วยความจำ — ทุกอย่างอยู่ใน `chrome.storage.local` (cache และคิวในหน่วยความจำมีได้ เพราะหายแล้วแค่เรียก API ใหม่)
@@ -207,11 +232,12 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 - ทุกครั้งที่ worker เริ่ม: migrate storage → เคลียร์ flag "กำลังทำงาน" ที่ค้างจาก worker ที่ถูก kill → ทำงานที่ค้างต่อ (bulk add เก็บรายการที่เหลือไว้ใน storage)
 - handler ทุกตัว **รันซ้ำได้โดยไม่เพี้ยน** (idempotent): เพิ่มเหรียญกันซ้ำด้วย pool id / token, แจ้ง setup กันซ้ำด้วย `setup@candleTime` (บันทึกก่อนแจ้ง), แจ้งราคาเคลียร์ค่าใน write เดียวกับที่สร้างแจ้งเตือน, notification id มาจาก key ของแจ้งเตือน (ซ้ำ = แทนที่)
 
-### Content script
-- อ่านแค่ URL — **ไม่พึ่ง DOM ของ Dexscreener**
-- แผงอยู่ใน Shadow DOM (closed)
-- ตรวจจับการเปลี่ยนหน้าใน SPA: Navigation API + poll URL ทุก 0.8 วิเป็น fallback
-- **กันฉีดแผงซ้ำ**: script ชุดที่สองไม่ทำงานถ้าชุดแรกยังอยู่; ตอน mount ลบแผงอื่นทิ้ง; ถ้า extension ถูก reload (context หาย) script เก่าหยุดและลบแผงตัวเอง
+### Content script / page script
+- แตะหน้าเว็บผ่าน `src/content/anchors.ts` ที่เดียว: ทุก anchor มีหลายวิธีเรียงลำดับ ใช้วิธีแรกที่เจอ ถ้าไม่เจอเลย → ป้ายสำรอง · `npm run check:anchors` เปิดหน้า pair จริง (Playwright + Chrome) รายงานว่าเจอ anchor ไหน — **รันก่อนทุก release**
+- ตารางอยู่ใน Shadow DOM (closed) ที่ `:host { all: initial }`
+- page script หากราฟใหม่ทุกครั้งก่อนใช้ (object เปลี่ยนเมื่อเปลี่ยน symbol / TF) · iframe ของกราฟถูก `document.open()` ได้ → ใส่ listener ซ้ำทุก 1 วิ (ซ้ำ = no-op) · รับ message เฉพาะ origin `https://dexscreener.com` และ channel ของเรา
+- ตรวจจับการเปลี่ยนหน้าใน SPA: Navigation API + poll URL ทุก 0.8 วิเป็น fallback · เปลี่ยน symbol / TF บนกราฟ → ลบเส้นของเรา + วิเคราะห์ใหม่
+- **กันฉีดซ้ำ**: script ชุดที่สองไม่ทำงานถ้าชุดแรกยังอยู่; ตอน mount ลบตารางอื่น (และแผงลอยรุ่นเก่า) ทิ้ง; ถ้า extension ถูก reload (context หาย) script เก่าหยุด ลบตารางและเส้นของตัวเอง
 
 ### Storage
 - มี `schemaVersion` + migration ทีละขั้น (pure function `planMigration` + `runMigrations`) — รันซ้ำได้, ข้อมูลจากเวอร์ชันใหม่กว่าไม่แตะ, ทุกค่าที่อ่านจาก storage ผ่าน normalize
@@ -229,6 +255,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ### Tests
 - fixture จาก response จริงหลายแบบ: pumpswap, Orca, DLMM, CLMM, CPMM, EVM (Base), เหรียญเสี่ยง rug (mint ยังเปิด, LP ไม่ล็อก), RugCheck summary, not found / 404 · กรณี response ผิดรูปแบบ, 429, timeout ทดสอบด้วย fetch จำลอง
+- `npm run check:anchors` เปิดหน้า Dexscreener จริง (Chrome มีหน้าต่าง — Cloudflare กัน headless) รายงาน anchor ที่เจอ (exit 1 = ขาด, 2 = โหลดไม่ได้) · `-- --extension` โหลด `dist/` เช็คว่า page script + ตารางขึ้น
 - `npm run check:live` เรียก API จริงทีละตัว เช็คว่ารูปแบบยังตรง schema (exit 1 = รูปแบบเปลี่ยน, 2 = ติดต่อไม่ได้) — รันเองเป็นครั้งคราว ไม่อยู่ใน `npm test`
 - TypeScript strict (+ `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`) + ESLint (typescript-eslint, ห้าม floating promise, ห้าม `eval` / `innerHTML`, ห้ามเรียกเครือข่ายนอก http.ts)
 - `npm run check` = lint + typecheck + test + build
@@ -254,6 +281,7 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 7. **M7** backtest + ตารางเทียบ baseline
 8. **M8** เก็บงาน: settings, i18n, README, ทดสอบกับเหรียญจริงหลายประเภท (pumpswap, Orca, DLMM, EVM)
 9. **M9 Stability** (ก่อนออกเวอร์ชันใช้จริง): ทำตามข้อ 9 "Stability requirements" ทั้งหมด แล้วออก release แรกด้วย `npm run release`
+10. **M10 Native UI**: ลบแผงลอย → ตารางมุมกราฟ + เส้นผ่าน TradingView API + ป้ายสำรอง ตามสกิล `dexscreener-native-ui`, แท่งเทียนจาก `exportData` ตอนอยู่หน้าเหรียญ, test ตามข้อ 7 ของสกิล, `npm run check:anchors`
 
 ทุก milestone: commit แยก, รัน `npm run check` (lint + typecheck + test + build) ผ่านก่อน commit
 
@@ -261,5 +289,6 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ## 11. คำถามที่ยังค้าง
 
-- จะใช้ข้อมูลแท่งเทียนภายในของ Dexscreener (แบบ extension ของน้อง — ได้ข้อมูลลึกกว่า แต่เป็น API ไม่เปิดเผย อาจพังเมื่อเขาเปลี่ยน) หรือ GeckoTerminal อย่างเดียว → เริ่มด้วย GeckoTerminal
+- ~~แท่งเทียนภายในของ Dexscreener หรือ GeckoTerminal อย่างเดียว~~ → M10: ใช้ `exportData` ของกราฟตอนอยู่หน้าเหรียญ (เช็คหน่วยกับ API ก่อน) และ GeckoTerminal สำหรับ watchlist / fallback
+- แท่งของ Dexscreener บางแท่ง high < close (เห็นใน legend ของกราฟเองด้วย) — `sanitizeCandles` แก้ high/low ให้ ATR จึงอาจต่างจาก GeckoTerminal เล็กน้อย
 - ขอใช้โค้ด/ไอเดียจาก extension ของน้องได้แค่ไหน → ถามน้องก่อน

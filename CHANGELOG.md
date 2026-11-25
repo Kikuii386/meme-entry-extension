@@ -3,6 +3,18 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [Unreleased]
+
+### เปลี่ยน — UI บนหน้า Dexscreener (M10, สกิล `dexscreener-native-ui`)
+- **ลบแผงลอย** → ตารางเล็กในมุมขวาบนของกราฟ (ซ้ายแกนราคา ใต้แถบเครื่องมือ) หน้าตาแบบ indicator ของ TradingView: 4 สถานะ `Entry` / `Wait` / `No trade` / `Incomplete data`, ไม่เกิน 6 แถว, คลิกเพื่อขยายดูแผนครบ + checklist + อายุข้อมูล
+- **วาดบนกราฟผ่าน TradingView API** ตอน `Entry`: ลูกศรที่แท่งสัญญาณ, เส้น Entry / Stop / T1 / T2 — ล็อก ไม่บันทึก ลบเองเมื่อเปลี่ยน symbol / TF ไม่แตะเส้นของผู้ใช้
+- **ป้ายสำรอง** บรรทัดเดียวมุมขวาล่าง เมื่อหากราฟไม่เจอ / กราฟเล็ก / เลื่อนออกจอ
+- **แท่งเทียนจากกราฟ** (`exportData`) ตอนอยู่หน้าเหรียญ — เทียบหน่วยกับราคา API ก่อน (กราฟเริ่มต้นเป็น Market Cap), TF ไม่เข้ากันหรือเทียบไม่ได้ → GeckoTerminal
+- `Incomplete data` แทน 🟡 ที่มีข้อมูลขาด — ไม่แสดง Entry เมื่อข้อมูลไม่ครบ
+- ตั้งค่าใหม่: `Draw on chart`, `Targets drawn`, ความทึบตาราง · คำเตือนและข้อจำกัดย้ายไป popup → ตั้งค่า → เกี่ยวกับ
+- selector ทั้งหมดอยู่ใน `src/content/anchors.ts` + `npm run check:anchors` (Playwright, dev dependency `playwright-core` 1.65.0)
+- ต้องใช้ Chrome 120+ (page script ใน MAIN world ของ iframe กราฟ)
+
 ## [0.1.1] — 2026-11-25
 
 แจกให้ทีมติดตั้งง่ายขึ้น — ไม่มีการเปลี่ยนแปลงใน extension เอง

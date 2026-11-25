@@ -3,13 +3,14 @@ import { decide } from '../core/decide';
 import type { ParsedInput } from '../core/parse';
 import { safetyChecks } from '../core/safety';
 import type { Settings } from '../core/settings';
-import { analyzeChart, marketFlags, type ChartAnalysis } from '../core/strategy';
+import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } from '../core/chartData';
+import { analyzeChart, marketFlagItems, type ChartAnalysis } from '../core/strategy';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
 import { fetchCandles, fetchHoneypot, fetchRug, loadPoolContext } from './api';
 import { errMsg } from './http';
 import type { Priority } from './queue';
 
-/** ms epoch when each source's data was fetched (shown in the panel as data age) */
+/** ms epoch when each source's data was fetched (shown in the expanded overlay as data age) */
 export interface AsOf {
   pair?: number;
   rug?: number;
@@ -31,7 +32,15 @@ export interface FullResult extends SafetyResult {
   chart: Omit<ChartAnalysis, 'series'> | null;
   candleError?: string;
   mflags: string[];
+  /** mflags as overlay shorthand (same order) */
+  mflagShort: string[];
   verdict: Verdict;
+  /** where the analysed candles came from */
+  candleSource: 'chart' | 'geckoterminal' | null;
+  /** why the chart's own candles were not used (shown in the expanded overlay) */
+  chartNote?: string;
+  /** unit of the Dexscreener chart (price / market cap, USD / quote) — drawings are scaled by it; null = don't draw */
+  chartScale: ChartScale | null;
   /** every piece of data that is missing or unusable — each one keeps the verdict away from ✅ */
   missing: string[];
 }
@@ -59,6 +68,7 @@ export function resolveTf(setting: Settings['tf'], ageH: number): { tfKey: TfKey
 
 /** Human-readable list of what is missing (SPEC: show which part of the data is absent). */
 export function missingData(r: Pick<FullResult, 'safety' | 'chart' | 'candleError' | 'tfKey' | 'ageH'>, chartSkipped: boolean): string[] {
+  // candle problems all start with "แท่งเทียน" — the overlay maps them to the source "Candles"
   const out = r.safety.filter((s) => s.status === 'unknown').map((s) => `${s.label}: ${s.detail}`);
   if (r.candleError) out.push(`แท่งเทียน (GeckoTerminal): ${r.candleError}`);
   else if (r.tfKey && !chartSkipped && !r.chart) out.push('แท่งเทียน (GeckoTerminal): ไม่มีข้อมูล');
@@ -73,11 +83,18 @@ export async function runFull(
   settings: Settings,
   priority: Priority = 'high',
   tfOverride?: TfKey,
+  chartPayload?: ChartPayload,
 ): Promise<FullResult & { candles: Candle[] }> {
   const base = await runSafety(inp, settings, priority);
   const { ctx, ageH, safety } = base;
   const { tfKey, tfAuto } = tfOverride ? { tfKey: tfOverride, tfAuto: false } : resolveTf(settings.tf, ageH);
-  const mflags = marketFlags(ctx.pair);
+  const flagItems = marketFlagItems(ctx.pair);
+  const mflags = flagItems.map((f) => f.text);
+  const mflagShort = flagItems.map((f) => f.short);
+  const lastBar = chartPayload?.bars[chartPayload.bars.length - 1];
+  const chartScale = lastBar ? detectScale(lastBar[4], ctx.pair) : null;
+  let candleSource: FullResult['candleSource'] = null;
+  let chartNote: string | undefined;
   const failed = safety.some((s) => s.status === 'fail');
   let candles: Candle[] = [];
   let chart: ChartAnalysis | null = null;
@@ -87,9 +104,19 @@ export async function runFull(
   const chartSkipped = !tfKey || failed;
   if (!chartSkipped) {
     try {
-      const r = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, priority);
-      candles = r.value;
-      asOf.candles = r.at;
+      // on the coin page: the chart's own candles (what the trader sees); otherwise / if unusable: GeckoTerminal
+      const fromChart = chartPayload ? candlesFromChart(chartPayload, ctx.pair, tfKey) : null;
+      if (fromChart && 'candles' in fromChart) {
+        candles = fromChart.candles;
+        asOf.candles = chartPayload!.at;
+        candleSource = 'chart';
+      } else {
+        chartNote = fromChart?.error;
+        const r = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, priority);
+        candles = r.value;
+        asOf.candles = r.at;
+        candleSource = 'geckoterminal';
+      }
       if (candles.length) {
         chart = analyzeChart(candles, tfKey, {
           costPerLegFrac: settings.costPerLegPct / 100,
@@ -104,5 +131,7 @@ export async function runFull(
   const { series: _series, ...chartLite } = chart ?? ({} as ChartAnalysis);
   const lite = chart ? chartLite : null;
   const missing = missingData({ safety, chart: lite, candleError, tfKey, ageH }, chartSkipped);
-  return { ...base, asOf, tfKey, tfAuto, chart: lite, candleError, mflags, verdict, missing, candles };
+  return {
+    ...base, asOf, tfKey, tfAuto, chart: lite, candleError, mflags, mflagShort, verdict, missing, candles, candleSource, chartNote, chartScale,
+  };
 }

@@ -76,6 +76,12 @@ export function holderStats(d: RugReport | null | undefined): { max: number; top
 
 const OLD_TOKEN_HOURS = 30 * 24;
 
+/** chart-overlay copy: short English name/value, ≤ 3-word reason for a fail, missing source for an unknown */
+type Ui = CheckItem['ui'];
+type Add = (label: string, status: CheckStatus, detail: string, ui: Ui) => void;
+
+const pctS = (x: number, d = 0) => `${+x.toFixed(d)}%`;
+
 export function safetyChecks(
   ctx: PoolContext,
   rug: RugResult | null,
@@ -84,20 +90,24 @@ export function safetyChecks(
 ): CheckItem[] {
   const { pair } = ctx;
   const it: CheckItem[] = [];
-  const add = (label: string, status: CheckStatus, detail: string) => it.push({ label, status, detail });
+  const add: Add = (label, status, detail, ui) => it.push({ label, status, detail, ui });
   const liq = pair.liquidity?.usd || 0;
   const mc = pair.marketCap || pair.fdv || 0;
 
   if (Number.isFinite(ageH)) {
     add('อายุ pool', ageH < MIN_AGE_HOURS ? 'warn' : 'pass',
-      ageH < MIN_AGE_HOURS ? `${ageText(ageH)} — ต่ำกว่า 2 ชม. ช่วงที่ rug บ่อยที่สุด` : ageText(ageH));
+      ageH < MIN_AGE_HOURS ? `${ageText(ageH)} — ต่ำกว่า 2 ชม. ช่วงที่ rug บ่อยที่สุด` : ageText(ageH),
+      { name: 'Pool age', value: ageShort(ageH) });
   } else {
-    add('อายุ pool', 'unknown', 'Dexscreener ไม่ส่งเวลาสร้าง pool — ถือว่าอาจต่ำกว่า 2 ชม.');
+    add('อายุ pool', 'unknown', 'Dexscreener ไม่ส่งเวลาสร้าง pool — ถือว่าอาจต่ำกว่า 2 ชม.', { name: 'Pool age', value: 'Unknown', source: 'Pool age' });
   }
 
-  if (!liq) add('สภาพคล่อง', 'fail', 'ไม่มีข้อมูล liquidity (อาจยังอยู่ใน bonding curve หรือ pool มีปัญหา)');
-  else if (liq < 5000) add('สภาพคล่อง', 'fail', `${fmtUsd(liq)} — ต่ำมาก ขายออกยาก`);
-  else add('สภาพคล่อง', 'pass', fmtUsd(liq));
+  if (!liq) {
+    add('สภาพคล่อง', 'fail', 'ไม่มีข้อมูล liquidity (อาจยังอยู่ใน bonding curve หรือ pool มีปัญหา)',
+      { name: 'Liquidity', value: 'None', reason: 'No liquidity' });
+  } else if (liq < 5000) {
+    add('สภาพคล่อง', 'fail', `${fmtUsd(liq)} — ต่ำมาก ขายออกยาก`, { name: 'Liquidity', value: fmtUsd(liq), reason: `Liquidity ${fmtUsd(liq)}` });
+  } else add('สภาพคล่อง', 'pass', fmtUsd(liq), { name: 'Liquidity', value: fmtUsd(liq) });
 
   const totLiq = ctx.totalLiq || liq;
   if (totLiq && mc) {
@@ -108,103 +118,118 @@ export function safetyChecks(
       s = 'warn';
       note += ' — เหรียญ MC ใหญ่ ratio ต่ำเป็นเรื่องปกติ';
     }
-    add('Liquidity / Market Cap', s, note + (ctx.poolCount > 1 ? ` · รวม ${ctx.poolCount} pool` : ''));
+    const v = pctS(r * 100, 1);
+    add('Liquidity / Market Cap', s, note + (ctx.poolCount > 1 ? ` · รวม ${ctx.poolCount} pool` : ''),
+      { name: 'Liq / MC', value: v, reason: `Liq/MC ${v}` });
   } else if (totLiq) {
-    add('Liquidity / Market Cap', 'unknown', 'ไม่มีข้อมูล Market Cap / FDV');
+    add('Liquidity / Market Cap', 'unknown', 'ไม่มีข้อมูล Market Cap / FDV', { name: 'Liq / MC', value: 'Unknown', source: 'Market cap' });
   }
-
 
   const b24 = pair.txns?.h24?.buys || 0;
   const s24 = pair.txns?.h24?.sells || 0;
-  if (!pair.txns?.h24) add('ขายได้จริงไหม', 'unknown', 'ไม่มีข้อมูลจำนวนซื้อ/ขาย 24 ชม.');
-  else if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot');
-  else if (b24 > 30 && s24 < b24 * 0.05) add('ขายได้จริงไหม', 'warn', `ขายน้อยผิดปกติ (${s24} ขาย / ${b24} ซื้อ)`);
-  else add('ขายได้จริงไหม', 'pass', `24h: ${b24} ซื้อ / ${s24} ขาย`);
+  if (!pair.txns?.h24) add('ขายได้จริงไหม', 'unknown', 'ไม่มีข้อมูลจำนวนซื้อ/ขาย 24 ชม.', { name: 'Sells 24h', value: 'Unknown', source: 'Txns' });
+  else if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot', { name: 'Sells 24h', value: '0', reason: 'No sells 24h' });
+  else if (b24 > 30 && s24 < b24 * 0.05) add('ขายได้จริงไหม', 'warn', `ขายน้อยผิดปกติ (${s24} ขาย / ${b24} ซื้อ)`, { name: 'Sells 24h', value: `${s24} of ${b24 + s24}` });
+  else add('ขายได้จริงไหม', 'pass', `24h: ${b24} ซื้อ / ${s24} ขาย`, { name: 'Sells 24h', value: String(s24) });
 
   const soc = (pair.info?.socials?.length || 0) + (pair.info?.websites?.length || 0);
   add('โซเชียล / เว็บไซต์', soc ? 'pass' : 'warn',
-    soc ? `มี ${soc} ลิงก์ (เข้าไปดูเองว่าคนจริงหรือบอท)` : 'ไม่มีลิงก์โซเชียลบน Dexscreener');
+    soc ? `มี ${soc} ลิงก์ (เข้าไปดูเองว่าคนจริงหรือบอท)` : 'ไม่มีลิงก์โซเชียลบน Dexscreener',
+    { name: 'Socials', value: soc ? String(soc) : 'None' });
 
   // inputs of the market "wait" flags (Buy/Sell 1h) — Dexscreener always sends txns, so a gap means broken data
-  if (!pair.txns?.h1) add('ข้อมูลตลาด 1 ชม.', 'unknown', 'ไม่มีจำนวนซื้อ/ขาย 1 ชม. — เช็คแรงขายไม่ได้');
+  if (!pair.txns?.h1) add('ข้อมูลตลาด 1 ชม.', 'unknown', 'ไม่มีจำนวนซื้อ/ขาย 1 ชม. — เช็คแรงขายไม่ได้', { name: 'Txns 1h', value: 'Unknown', source: 'Txns' });
 
   if (pair.chainId === 'solana') solanaChecks(add, pair, rug, ageH);
   else if (CHAIN_TO_HP[pair.chainId]) evmChecks(add, hp);
-  else add('ตรวจสัญญา', 'unknown', 'ยังตรวจสัญญาบนเชนนี้ไม่ได้ — เช็คเอง');
+  else add('ตรวจสัญญา', 'unknown', 'ยังตรวจสัญญาบนเชนนี้ไม่ได้ — เช็คเอง', { name: 'Contract', value: 'Unknown', source: 'Contract' });
   return it;
 }
 
-type Add = (label: string, status: CheckStatus, detail: string) => void;
+function ageShort(h: number): string {
+  if (h < 1) return `${Math.round(h * 60)}m`;
+  if (h < 48) return `${+h.toFixed(1)}h`;
+  return `${Math.floor(h / 24)}d`;
+}
 
 function solanaChecks(add: Add, pair: DexPair, rug: RugResult | null, ageH: number): void {
   if (!rug || 'error' in rug) {
-    add('RugCheck', 'unknown', 'ดึงข้อมูลไม่ได้ — กดลิงก์ RugCheck เพื่อเช็คเอง');
+    add('RugCheck', 'unknown', 'ดึงข้อมูลไม่ได้ — กดลิงก์ RugCheck เพื่อเช็คเอง', { name: 'RugCheck', value: 'Unavailable', source: 'RugCheck' });
     return;
   }
   const d = rug.data || {};
-  if (d.rugged) add('สถานะ Rug', 'fail', 'RugCheck ระบุว่าเหรียญนี้ RUGGED แล้ว');
+  if (d.rugged) add('สถานะ Rug', 'fail', 'RugCheck ระบุว่าเหรียญนี้ RUGGED แล้ว', { name: 'Rug status', value: 'Rugged', reason: 'Rugged' });
   if (rug.full) {
-    add('Mint authority', d.mintAuthority ? 'fail' : 'pass', d.mintAuthority ? 'ยังเปิด — dev ผลิตเหรียญเพิ่มได้' : 'ปิดแล้ว');
-    add('Freeze authority', d.freezeAuthority ? 'fail' : 'pass', d.freezeAuthority ? 'ยังเปิด — dev แช่แข็งกระเป๋าได้' : 'ปิดแล้ว');
+    add('Mint authority', d.mintAuthority ? 'fail' : 'pass', d.mintAuthority ? 'ยังเปิด — dev ผลิตเหรียญเพิ่มได้' : 'ปิดแล้ว',
+      { name: 'Mint', value: d.mintAuthority ? 'Open' : 'Revoked', reason: 'Mint open' });
+    add('Freeze authority', d.freezeAuthority ? 'fail' : 'pass', d.freezeAuthority ? 'ยังเปิด — dev แช่แข็งกระเป๋าได้' : 'ปิดแล้ว',
+      { name: 'Freeze', value: d.freezeAuthority ? 'Open' : 'Revoked', reason: 'Freeze open' });
   } else {
     const why = 'RugCheck ส่งได้แค่ข้อมูลสรุป — เช็คเองใน RugCheck';
-    add('Mint authority', 'unknown', why);
-    add('Freeze authority', 'unknown', why);
-    add('การกระจายของ Holder', 'unknown', why);
+    add('Mint authority', 'unknown', why, { name: 'Mint', value: 'Unknown', source: 'RugCheck' });
+    add('Freeze authority', 'unknown', why, { name: 'Freeze', value: 'Unknown', source: 'RugCheck' });
+    add('การกระจายของ Holder', 'unknown', why, { name: 'Holders', value: 'Unknown', source: 'RugCheck' });
   }
   const lp = lpLocked(d, pair.pairAddress);
   if (isConcentrated(pair, lp?.marketType)) {
-    add('LP ล็อก / เผา', 'unknown', 'pool แบบ concentrated (Orca/DLMM/CLMM/DAMM) ไม่มี LP token ให้ล็อก — ดู Liquidity และ Holder แทน');
+    add('LP ล็อก / เผา', 'unknown', 'pool แบบ concentrated (Orca/DLMM/CLMM/DAMM) ไม่มี LP token ให้ล็อก — ดู Liquidity และ Holder แทน',
+      { name: 'LP locked', value: 'No LP token', source: 'LP lock' });
   } else if (lp && lp.pct != null) {
-    add('LP ล็อก / เผา', lp.pct < 50 ? 'fail' : lp.pct < 90 ? 'warn' : 'pass', `${lp.pct.toFixed(0)}%`);
+    const v = pctS(lp.pct);
+    add('LP ล็อก / เผา', lp.pct < 50 ? 'fail' : lp.pct < 90 ? 'warn' : 'pass', `${lp.pct.toFixed(0)}%`, { name: 'LP locked', value: v, reason: `LP ${v}` });
   } else {
-    add('LP ล็อก / เผา', 'unknown', 'ไม่มีข้อมูล — เช็คใน RugCheck');
+    add('LP ล็อก / เผา', 'unknown', 'ไม่มีข้อมูล — เช็คใน RugCheck', { name: 'LP locked', value: 'Unknown', source: 'LP lock' });
   }
   if (rug.full) {
     const h = holderStats(d);
     if (h) {
       const old = ageH > OLD_TOKEN_HOURS; // big wallets on old tokens are usually exchanges
       const oldNote = old ? ' — เหรียญเก่า มักเป็นกระเป๋า exchange ให้เช็คใน Solscan/GMGN' : '';
+      const mx = pctS(h.max, 1);
       add('กระเป๋าใหญ่สุด (ไม่นับ pool)', h.max > 5 ? (old ? 'warn' : 'fail') : 'pass',
-        `${h.max.toFixed(1)}% (ควร ≤ 5%)` + (h.max > 5 ? oldNote : ''));
+        `${h.max.toFixed(1)}% (ควร ≤ 5%)` + (h.max > 5 ? oldNote : ''), { name: 'Top holder', value: mx, reason: `Top holder ${pctS(h.max)}` });
       let s: CheckStatus = h.top10 > 30 ? 'fail' : h.top10 > 20 ? 'warn' : 'pass';
       if (s === 'fail' && old) s = 'warn';
-      add('Top 10 ถือรวม', s, `${h.top10.toFixed(1)}% (ควร ≤ 20–30%)` + (h.top10 > 30 ? oldNote : ''));
-      if (h.insiders > 0) add('Insider wallets', 'warn', `พบ ${h.insiders} กระเป๋าที่ RugCheck จัดเป็น insider`);
+      add('Top 10 ถือรวม', s, `${h.top10.toFixed(1)}% (ควร ≤ 20–30%)` + (h.top10 > 30 ? oldNote : ''),
+        { name: 'Top 10', value: pctS(h.top10, 1), reason: `Top 10 ${pctS(h.top10)}` });
+      if (h.insiders > 0) add('Insider wallets', 'warn', `พบ ${h.insiders} กระเป๋าที่ RugCheck จัดเป็น insider`, { name: 'Insiders', value: String(h.insiders) });
     } else {
-      add('การกระจายของ Holder', 'unknown', 'ไม่มีข้อมูล — ดูใน GMGN / Bubblemaps');
+      add('การกระจายของ Holder', 'unknown', 'ไม่มีข้อมูล — ดูใน GMGN / Bubblemaps', { name: 'Holders', value: 'Unknown', source: 'Holders' });
     }
   }
   const risks = Array.isArray(d.risks) ? d.risks : [];
   const dangers = risks.filter((r) => r.level === 'danger');
   const warns = risks.filter((r) => r.level === 'warn');
-  if (dangers.length) add('RugCheck: ความเสี่ยงระดับอันตราย', 'fail', dangers.map((r) => r.name).join(', '));
-  else if (warns.length) add('RugCheck: ข้อควรระวัง', 'warn', warns.map((r) => r.name).join(', '));
-  else add('RugCheck: ความเสี่ยง', 'pass', 'ไม่พบรายการอันตราย');
+  if (dangers.length) add('RugCheck: ความเสี่ยงระดับอันตราย', 'fail', dangers.map((r) => r.name).join(', '), { name: 'RugCheck risks', value: `${dangers.length} danger`, reason: 'RugCheck danger' });
+  else if (warns.length) add('RugCheck: ข้อควรระวัง', 'warn', warns.map((r) => r.name).join(', '), { name: 'RugCheck risks', value: `${warns.length} warning${warns.length > 1 ? 's' : ''}` });
+  else add('RugCheck: ความเสี่ยง', 'pass', 'ไม่พบรายการอันตราย', { name: 'RugCheck risks', value: 'None' });
 }
 
 function evmChecks(add: Add, hp: HoneypotResult | null): void {
   if (!hp || 'error' in hp) {
-    add('Honeypot check', 'unknown', 'ดึงข้อมูลไม่ได้ — เช็คเองที่ honeypot.is');
+    add('Honeypot check', 'unknown', 'ดึงข้อมูลไม่ได้ — เช็คเองที่ honeypot.is', { name: 'Honeypot', value: 'Unavailable', source: 'Honeypot.is' });
   } else {
     const d = hp.data || {};
     const isHP = d.honeypotResult?.isHoneypot;
     if (typeof isHP !== 'boolean' || d.simulationSuccess === false) {
-      add('Honeypot', isHP === true ? 'fail' : 'unknown', isHP === true ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายไม่สำเร็จ — เช็คเองที่ honeypot.is');
+      add('Honeypot', isHP === true ? 'fail' : 'unknown', isHP === true ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายไม่สำเร็จ — เช็คเองที่ honeypot.is',
+        isHP === true ? { name: 'Honeypot', value: 'Yes', reason: 'Honeypot' } : { name: 'Honeypot', value: 'Unknown', source: 'Honeypot.is' });
     } else {
-      add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้');
+      add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้', { name: 'Honeypot', value: isHP ? 'Yes' : 'No', reason: 'Honeypot' });
     }
     const bt = d.simulationResult?.buyTax;
     const st = d.simulationResult?.sellTax;
     if (st != null && Number.isFinite(st)) {
+      const sv = pctS(Number(st), 1);
       add('ภาษีซื้อ / ขาย', st > 10 ? 'fail' : st > 5 ? 'warn' : 'pass',
-        `ซื้อ ${(Number(bt) || 0).toFixed(1)}% / ขาย ${Number(st).toFixed(1)}%`);
+        `ซื้อ ${(Number(bt) || 0).toFixed(1)}% / ขาย ${Number(st).toFixed(1)}%`,
+        { name: 'Tax buy / sell', value: `${pctS(Number(bt) || 0, 1)} / ${sv}`, reason: `Sell tax ${pctS(Number(st))}` });
     } else {
-      add('ภาษีซื้อ / ขาย', 'unknown', 'ไม่มีผลจำลองภาษี');
+      add('ภาษีซื้อ / ขาย', 'unknown', 'ไม่มีผลจำลองภาษี', { name: 'Tax buy / sell', value: 'Unknown', source: 'Sell tax' });
     }
-    if (d.contractCode && d.contractCode.openSource === false) add('Source code', 'warn', 'สัญญาไม่เปิดเผย source code');
+    if (d.contractCode && d.contractCode.openSource === false) add('Source code', 'warn', 'สัญญาไม่เปิดเผย source code', { name: 'Source code', value: 'Closed' });
   }
-  add('LP ล็อก / เผา', 'unknown', 'ตรวจ LP บนเชนนี้ไม่ได้ — ดูใน Token Sniffer / De.Fi');
+  add('LP ล็อก / เผา', 'unknown', 'ตรวจ LP บนเชนนี้ไม่ได้ — ดูใน Token Sniffer / De.Fi', { name: 'LP locked', value: 'Unknown', source: 'LP lock' });
 }
 
 export type SafetyLevel = 'pass' | 'warn' | 'fail';

@@ -2,6 +2,7 @@
 //  - listeners are registered synchronously at top level (the worker can be woken by any of them)
 //  - nothing important is kept only in memory; `ready` migrates storage and recovers
 //    unfinished work every time a new worker instance starts
+import { parseChartPayload, type ChartPayload } from '../core/chartData';
 import type { ParsedInput } from '../core/parse';
 import { normalizeSettings } from '../core/settings';
 import type { DiagInfo } from '../shared/diag';
@@ -75,7 +76,16 @@ async function handle(req: Request): Promise<unknown> {
       return runSafety(toInput(req.ref), normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]));
     case 'analyze:full': {
       const settings = normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]);
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', req.tf);
+      // candles read from the page are untrusted: validated here, unit-checked in runFull
+      let chart: ChartPayload | undefined;
+      if (req.chart !== undefined) {
+        try {
+          chart = parseChartPayload(req.chart);
+        } catch (e) {
+          void logError('chart data', e);
+        }
+      }
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', req.tf, chart);
       return res;
     }
     case 'wl:add':

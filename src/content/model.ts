@@ -1,0 +1,247 @@
+// Analysis result → what the chart overlay shows (pure; tested string by string — skill §3).
+// The verdict itself is decided in the background; this only maps it to the four table states.
+import type { FullResult } from '../background/analyze';
+import { MIN_AGE_HOURS } from '../core/chains';
+import { ageShort, fmtNum, fmtSignedPct, fmtSignedPct0 } from '../core/format';
+import type { OverlaySettings } from '../core/settings';
+import type { CheckItem } from '../core/types';
+import type { SavedBacktest } from '../shared/backtestView';
+import type { ShapeSpec } from '../shared/pageProtocol';
+import { TOKENS } from './tokens';
+
+export type Tone = 'up' | 'down' | 'wait' | 'muted';
+export type State = 'entry' | 'wait' | 'no-trade' | 'incomplete';
+
+export interface Row {
+  label: string;
+  value: string;
+  /** third column (a signed %), optional */
+  extra?: string;
+  labelTone?: Tone;
+  valueTone?: Tone;
+  extraTone?: Tone;
+  /** section heading inside the expanded view */
+  head?: boolean;
+}
+
+export interface TableModel {
+  state: State;
+  rows: Row[];
+  /** fallback badge: one line, segments separated by spaces */
+  badge: { text: string; tone?: Tone }[];
+}
+
+export const VERDICT: Record<State, { word: string; tone: Tone }> = {
+  entry: { word: 'Entry', tone: 'up' },
+  wait: { word: 'Wait', tone: 'wait' },
+  'no-trade': { word: 'No trade', tone: 'down' },
+  incomplete: { word: 'Incomplete data', tone: 'wait' },
+};
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function safetyRow(items: CheckItem[]): Row {
+  const fails = items.filter((x) => x.status === 'fail').length;
+  const unknown = items.filter((x) => x.status === 'unknown').length;
+  const warns = items.filter((x) => x.status === 'warn').length;
+  if (fails) return { label: 'Safety', value: `${plural(fails, 'check')} failed`, valueTone: 'down' };
+  if (unknown) return { label: 'Safety', value: `${unknown} unknown`, valueTone: 'wait' };
+  if (warns) return { label: 'Safety', value: plural(warns, 'warning'), valueTone: 'wait' };
+  return { label: 'Safety', value: 'Passed', valueTone: 'up' };
+}
+
+/** what data is missing, as source names ("RugCheck", "LP lock", "Candles"…), in check order, no repeats */
+export function missingSources(r: Pick<FullResult, 'safety' | 'chart' | 'candleError' | 'tfKey'>): string[] {
+  const out: string[] = [];
+  const add = (s: string) => {
+    if (!out.includes(s)) out.push(s);
+  };
+  for (const c of r.safety) if (c.status === 'unknown') add(c.ui?.source ?? c.label);
+  if (candlesMissing(r) || r.chart?.dataWarnings?.length) add('Candles');
+  return out;
+}
+
+function candlesMissing(r: Pick<FullResult, 'safety' | 'chart' | 'candleError' | 'tfKey'>): boolean {
+  if (r.candleError) return true;
+  if (!r.tfKey) return false;
+  return !r.chart || !!r.chart.insufficient || !r.chart.plan;
+}
+
+const sourcesText = (s: string[]) => (s.length > 1 ? `${s[0]} +${s.length - 1}` : s[0] ?? 'Data');
+
+function verdictRow(state: State, value: string): Row {
+  const v = VERDICT[state];
+  return { label: v.word, value, labelTone: v.tone };
+}
+
+function staleText(min: number): string {
+  return min < 120 ? `No trades ${min}m` : `No trades ${Math.round(min / 60)}h`;
+}
+
+/** first unmet entry condition, as a reason */
+function noSetupReason(r: FullResult): string {
+  const c = r.chart?.signal?.conditions;
+  if (!c) return 'No setup';
+  if (!c.trend) return 'No uptrend';
+  if (!c.touch) return 'No pullback';
+  if (!c.lowVolPullback) return 'Pullback vol high';
+  if (!c.green) return 'Red bar';
+  return 'No setup';
+}
+
+function watchRows(r: FullResult): Row[] {
+  const rows: Row[] = [];
+  const ch = r.chart;
+  const zone = ch?.signal?.zoneTop;
+  if (zone && zone > 0) {
+    const e20 = ch?.info?.e20 ?? -Infinity;
+    const vw = ch?.info?.vwap ?? -Infinity;
+    rows.push({ label: 'Watch', value: fmtNum(zone), extra: e20 >= vw ? 'EMA20' : 'VWAP', extraTone: 'muted' });
+  }
+  const P = ch?.plan;
+  if (P) rows.push({ label: 'Stop if entered', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' });
+  return rows;
+}
+
+export function tableModel(r: FullResult): TableModel {
+  const safety = safetyRow(r.safety);
+  const fails = r.safety.filter((x) => x.status === 'fail');
+  const tf = r.tfKey ?? '';
+  const make = (state: State, reason: string, rows: Row[], badgeTail?: { text: string; tone?: Tone }): TableModel => ({
+    state,
+    rows: [verdictRow(state, reason), ...rows],
+    badge: [{ text: VERDICT[state].word, tone: VERDICT[state].tone }, { text: reason }, ...(badgeTail ? [badgeTail] : [])],
+  });
+
+  if (fails.length) return make('no-trade', fails[0].ui?.reason ?? fails[0].label, [safety]);
+  if (!Number.isFinite(r.ageH)) return make('incomplete', 'Pool age', [safety]);
+  if (r.ageH < MIN_AGE_HOURS) return make('wait', 'Pool < 2h', [safety]);
+  const sources = missingSources(r);
+  if (candlesMissing(r)) return make('incomplete', sourcesText(['Candles', ...sources.filter((s) => s !== 'Candles')]), [safety]);
+  const ch = r.chart!;
+  if (ch.stale) return make('wait', staleText(ch.staleMin ?? 0), [safety], { text: tf });
+  const waits = [...(ch.signal?.waitShort ?? []), ...(r.mflagShort ?? [])];
+  if (waits.length) return make('wait', waits[0], [...watchRows(r), safety], { text: tf });
+  if (sources.length) return make('incomplete', sourcesText(sources), [safety]);
+  const P = ch.plan!;
+  if (ch.setup) {
+    const next = [P.stage2 ? fmtSignedPct0(P.stage2.gainFrac) : null, `Trail ${P.trailAtrMult} ATR`].filter(Boolean).join('  ');
+    return make('entry', `Pullback ${tf}`, [
+      { label: 'Entry price', value: fmtNum(P.entry) },
+      { label: 'Stop', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' },
+      { label: 'T1', value: fmtNum(P.stage1.price), extra: fmtSignedPct(P.stage1.gainFrac), extraTone: 'up' },
+      { label: 'Next', value: next },
+      safety,
+    ], { text: `Stop ${fmtSignedPct(-P.riskFrac)}`, tone: 'down' });
+  }
+  return make('wait', noSetupReason(r), [...watchRows(r), safety], { text: tf });
+}
+
+/** The background call failed: nothing to judge on. */
+export function errorModel(source = 'Dexscreener'): TableModel {
+  return {
+    state: 'incomplete',
+    rows: [verdictRow('incomplete', source)],
+    badge: [{ text: VERDICT.incomplete.word, tone: 'wait' }, { text: source }],
+  };
+}
+
+export interface ExpandedContext {
+  now?: number;
+  /** null = drawn fine or drawing off; a string = why the lines are missing */
+  drawIssue?: string | null;
+  backtest?: SavedBacktest | { error: string } | 'running' | null;
+}
+
+const toneOf = (c: CheckItem): Tone | undefined => (c.status === 'fail' ? 'down' : c.status === 'pass' ? undefined : 'wait');
+
+/** The expanded view: plan with every target, entry conditions, full safety checklist, data age. */
+export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
+  const now = ctx.now ?? Date.now();
+  const rows: Row[] = [];
+  const P = r.chart?.plan;
+  if (P) {
+    rows.push({ label: 'Plan', value: r.tfKey ? `${r.tfKey}${r.tfAuto ? ' auto' : ''}` : '', head: true });
+    rows.push({ label: 'Entry price', value: fmtNum(P.entry) });
+    rows.push({ label: 'Stop', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' });
+    if (P.slTooFar) rows.push({ label: 'Stop distance', value: `Over ${+(P.maxSlFrac * 100).toFixed(2)}%`, valueTone: 'wait' });
+    rows.push({ label: '1R with costs', value: fmtSignedPct(-P.netRiskFrac), valueTone: 'down' });
+    rows.push({ label: `T1 sell ${Math.round(P.stage1.frac * 100)}%`, value: fmtNum(P.stage1.price), extra: fmtSignedPct(P.stage1.gainFrac), extraTone: 'up' });
+    if (P.stage2) rows.push({ label: `T2 sell ${Math.round(P.stage2.frac * 100)}%`, value: fmtNum(P.stage2.price), extra: fmtSignedPct(P.stage2.gainFrac), extraTone: 'up' });
+    else rows.push({ label: 'T2', value: 'Skipped', valueTone: 'muted' });
+    rows.push({ label: 'Stop after T1', value: fmtNum(P.breakeven), extra: fmtSignedPct(P.roundTrip) });
+    rows.push({ label: 'Runner stop', value: `Trail ${P.trailAtrMult} ATR`, extra: fmtSignedPct(-(P.trailAtrMult * P.atr) / P.entry), extraTone: 'down' });
+    rows.push({ label: 'Time stop', value: `${P.timeStopBars} bars` });
+  }
+  const sig = r.chart?.signal;
+  if (sig) {
+    const c = sig.conditions;
+    const yn = (ok: boolean, yes: string, no: string): Pick<Row, 'value' | 'valueTone'> => (ok ? { value: yes } : { value: no, valueTone: 'muted' });
+    rows.push({ label: 'Signal', value: '', head: true });
+    rows.push({ label: 'Trend', ...yn(c.trend, 'Up', 'No') });
+    rows.push({ label: 'Pullback', ...yn(c.touch, 'Touched', 'No') });
+    rows.push({ label: 'Pullback volume', ...yn(c.lowVolPullback, 'Low', 'High') });
+    rows.push({ label: 'Last bar', ...yn(c.green, 'Green', 'Red') });
+    const rsi = r.chart?.info?.rsi;
+    if (rsi != null && Number.isFinite(rsi)) rows.push({ label: 'RSI 14', value: rsi.toFixed(0), valueTone: rsi > 80 ? 'wait' : undefined });
+    for (const w of [...sig.waitShort, ...(r.mflagShort ?? [])]) rows.push({ label: 'Wait', value: w, labelTone: 'wait' });
+  }
+  rows.push({ label: 'Safety', value: '', head: true });
+  for (const c of r.safety) {
+    rows.push({ label: c.ui?.name ?? c.label, value: c.ui?.value ?? c.status, valueTone: toneOf(c), labelTone: c.status === 'fail' ? 'down' : undefined });
+  }
+  rows.push({ label: 'Data', value: '', head: true });
+  const age = (t?: number) => (typeof t === 'number' && Number.isFinite(t) ? ageShort(now - t) : '–');
+  rows.push({ label: 'Dexscreener', value: age(r.asOf.pair) });
+  if (r.asOf.rug !== undefined) rows.push({ label: 'RugCheck', value: age(r.asOf.rug) });
+  if (r.asOf.hp !== undefined) rows.push({ label: 'Honeypot.is', value: age(r.asOf.hp) });
+  if (r.candleSource) {
+    rows.push({ label: 'Candles', value: `${r.candleSource === 'chart' ? 'Chart' : 'GeckoTerminal'} ${r.tfKey ?? ''}`.trim(), extra: age(r.asOf.candles), extraTone: 'muted' });
+  }
+  if (r.chartNote) rows.push({ label: 'Chart candles', value: r.chartNote, valueTone: 'muted' });
+  for (const s of missingSources(r)) rows.push({ label: 'Missing', value: s, valueTone: 'wait' });
+  if (ctx.drawIssue) rows.push({ label: 'Chart lines unavailable', value: '', labelTone: 'wait' });
+  const bt = ctx.backtest;
+  if (bt === 'running') rows.push({ label: 'Backtest', value: 'Running', head: true });
+  else if (bt && 'error' in bt) rows.push({ label: 'Backtest', value: 'Failed', valueTone: 'down', head: true });
+  else if (bt) rows.push(...backtestRows(bt));
+  return rows;
+}
+
+export function backtestRows(b: SavedBacktest): Row[] {
+  const L = b.report.results[0]?.stats;
+  const rows: Row[] = [{ label: 'Backtest', value: `${b.tfKey}  ${b.report.bars} bars`, head: true }];
+  if (!L || !L.trades) return [...rows, { label: 'Trades', value: '0' }];
+  const tone = (x: number): Tone | undefined => (x > 0 ? 'up' : x < 0 ? 'down' : undefined);
+  const sgn = (x: number, d = 2) => (x === 0 ? (0).toFixed(d) : `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`);
+  rows.push({ label: 'Trades', value: String(L.trades) });
+  rows.push({ label: 'Avg trade', value: `${sgn(L.avgPct)}%`, valueTone: tone(L.avgPct), extra: `${sgn(L.avgR)}R`, extraTone: tone(L.avgR) });
+  rows.push({ label: 'Win rate', value: `${Math.round(L.winRate * 100)}%` });
+  const rnd = b.report.random;
+  if (rnd?.beatShare != null) rows.push({ label: 'Random beats it', value: `${Math.round(rnd.beatShare * 100)}%`, valueTone: rnd.beatShare <= 0.1 ? 'up' : 'wait' });
+  return rows;
+}
+
+const TARGET_LIMIT: Record<OverlaySettings['targets'], number> = { t1: 1, 't1-3': 3, all: 8 };
+
+/** Lines for the chart, in the chart's unit. Only for an Entry, only when the unit is known. */
+export function chartShapes(r: FullResult, state: State, s: OverlaySettings): ShapeSpec[] {
+  const ch = r.chart;
+  const P = ch?.plan;
+  const f = r.chartScale?.factor;
+  if (!s.draw || state !== 'entry' || !P || !ch?.barTime || !f || !(f > 0)) return [];
+  const t = ch.barTime;
+  const label = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
+  const out: ShapeSpec[] = [];
+  const low = ch.info?.barLow;
+  if (low && low > 0) out.push({ shape: 'arrow_up', time: t, price: low * f, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
+  out.push({ shape: 'horizontal_ray', time: t, price: P.entry * f, text: 'Entry', overrides: { ...label, linecolor: TOKENS.muted, textcolor: TOKENS.muted, linestyle: 2 } });
+  out.push({ shape: 'horizontal_ray', time: t, price: P.sl * f, text: `Stop ${fmtSignedPct(-P.riskFrac)}`, overrides: { ...label, linecolor: TOKENS.down, textcolor: TOKENS.down, linestyle: 0 } });
+  const price = ch.info?.price ?? P.entry;
+  const targets = [P.stage1, P.stage2].filter((x): x is NonNullable<typeof x> => !!x);
+  targets.slice(0, TARGET_LIMIT[s.targets]).forEach((tg, i) => {
+    if (!(tg.price > price)) return;
+    out.push({ shape: 'horizontal_ray', time: t, price: tg.price * f, text: `T${i + 1} ${fmtSignedPct(tg.gainFrac)}`, overrides: { ...label, linecolor: TOKENS.up, textcolor: TOKENS.up, linestyle: 1 } });
+  });
+  return out;
+}

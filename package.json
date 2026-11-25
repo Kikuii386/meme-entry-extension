@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
     "check:live": "node scripts/run-ts.mjs scripts/live-check.ts",
+    "check:anchors": "node scripts/run-ts.mjs scripts/check-anchors.ts",
     "zip": "npm run build && node scripts/run-ts.mjs scripts/zip.ts",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/make-icons.mjs"
@@ -24,6 +25,7 @@
     "esbuild": "0.25.12",
     "eslint": "9.39.5",
     "happy-dom": "18.0.1",
+    "playwright-core": "1.65.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.2",
     "vitest": "3.2.4"

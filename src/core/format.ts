@@ -47,3 +47,29 @@ export function safeUrl(u: unknown): string | null {
     return null;
   }
 }
+
+/** Price for the chart overlay: fmtPrice's significant digits, no "$" (e.g. 0.001719). */
+export function fmtNum(p: unknown): string {
+  return fmtPrice(p).replace(/^\$/, '');
+}
+
+/** Signed percent from a fraction with a real minus sign (U+2212): 0.051 → "+5.1%", −0.034 → "−3.4%". */
+export function fmtSignedPct(frac: number | null | undefined, digits = 1): string {
+  if (frac == null || !Number.isFinite(frac)) return '–';
+  const v = +(frac * 100).toFixed(digits);
+  if (v === 0) return `${(0).toFixed(digits)}%`;
+  return `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}%`;
+}
+
+/** Whole-number signed percent for compact lists: 0.12 → "+12%". */
+export function fmtSignedPct0(frac: number): string {
+  return fmtSignedPct(frac, Math.abs(frac) < 0.1 ? 1 : 0);
+}
+
+/** "12s" / "4m" / "2.1h" */
+export function ageShort(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  return `${+(s / 3600).toFixed(1)}h`;
+}

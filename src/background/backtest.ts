@@ -11,7 +11,7 @@ export async function backtestPair(ref: PairRef, tf?: TfKey): Promise<SavedBackt
   const ctx = await loadPoolContext({ type: 'pair', chain: ref.chain, addr: ref.pair }, 'high');
   const ageH = poolAgeHours(ctx.pair.pairCreatedAt);
   const tfKey = tf ?? (settings.tf !== 'auto' ? settings.tf : pickTF(ageH));
-  if (!tfKey) throw new Error(Number.isFinite(ageH) ? 'pool อายุ < 2 ชม. — ยังไม่มีข้อมูลพอสำหรับ backtest' : 'ไม่ทราบอายุ pool — เลือก TF เองบนแผงก่อน backtest');
+  if (!tfKey) throw new Error(Number.isFinite(ageH) ? 'pool อายุ < 2 ชม. — ยังไม่มีข้อมูลพอสำหรับ backtest' : 'ไม่ทราบอายุ pool — เลือก TF เองในตารางมุมกราฟก่อน backtest');
   const { value: cs } = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, 'high');
   if (cs.length < 60) throw new Error(`มีแท่งเทียนแค่ ${cs.length} แท่ง — น้อยเกินไปสำหรับ backtest`);
   const report = runBacktest(cs, {

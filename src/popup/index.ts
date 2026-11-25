@@ -176,7 +176,7 @@ function renderWatch(): Child {
         h('span', { class: 'note' }, scanLine),
       ),
       h('div', { class: 'note', style: 'margin-bottom:6px' }, chartCycleInfo(S.list.length, eligible, iv)),
-      S.list.length ? renderTable() : h('div', { class: 'note' }, 'ยังไม่มีเหรียญ — วาง CA ด้านบน หรือกด ⭐ บนแผงในหน้า Dexscreener'),
+      S.list.length ? renderTable() : h('div', { class: 'note' }, 'ยังไม่มีเหรียญ — วาง CA ด้านบน หรือกด Add to watchlist ในตารางมุมกราฟบนหน้า Dexscreener'),
     ),
     h('div', { class: 'card' },
       h('h2', null, '🔔 แจ้งเตือนล่าสุด'),

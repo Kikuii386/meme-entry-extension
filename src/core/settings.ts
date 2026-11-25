@@ -29,7 +29,20 @@ export interface Settings {
   /** backtest: extra bars between signal and fill */
   latencyBars: number;
   strategy: StrategyParams;
+  /** chart overlay (Dexscreener page) */
+  overlay: OverlaySettings;
 }
+
+export type TargetsDrawn = 't1' | 't1-3' | 'all';
+export interface OverlaySettings {
+  /** table background opacity, 0.4–1 */
+  opacity: number;
+  /** draw the signal arrow and entry / stop / target lines on the chart */
+  draw: boolean;
+  targets: TargetsDrawn;
+}
+
+export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true, targets: 't1-3' };
 
 export const DEFAULT_STRATEGY: StrategyParams = {
   slAtrMult: 1.5,
@@ -50,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scanIntervalMin: 2,
   latencyBars: 0,
   strategy: DEFAULT_STRATEGY,
+  overlay: DEFAULT_OVERLAY,
 };
 
 const num = (v: unknown, d: number, min = -Infinity, max = Infinity): number => {
@@ -64,6 +78,8 @@ export function normalizeSettings(raw: unknown): Settings {
   const d = DEFAULT_STRATEGY;
   const tfs: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
   const iv = Number(r.scanIntervalMin);
+  const ov = (r.overlay && typeof r.overlay === 'object' ? r.overlay : {}) as Partial<OverlaySettings>;
+  const targets: TargetsDrawn[] = ['t1', 't1-3', 'all'];
   return {
     costPerLegPct: num(r.costPerLegPct, DEFAULT_SETTINGS.costPerLegPct, 0, 50),
     tf: tfs.includes(r.tf as TfSetting) ? (r.tf as TfSetting) : 'auto',
@@ -80,6 +96,11 @@ export function normalizeSettings(raw: unknown): Settings {
       trailAtrMult: num(s.trailAtrMult, d.trailAtrMult, 0.1, 50),
       timeStopHours: num(s.timeStopHours, d.timeStopHours, 0.1, 24 * 30),
       zoneTolerance: num(s.zoneTolerance, d.zoneTolerance, 0, 0.5),
+    },
+    overlay: {
+      opacity: num(ov.opacity, DEFAULT_OVERLAY.opacity, 0.4, 1),
+      draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
+      targets: targets.includes(ov.targets as TargetsDrawn) ? (ov.targets as TargetsDrawn) : DEFAULT_OVERLAY.targets,
     },
   };
 }

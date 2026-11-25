@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
-import { renderSetup } from '../src/content/setupView';
+import { expandedRows, tableModel } from '../src/content/model';
 import { runBacktest, type BtConfig } from '../src/core/backtest';
 import { parseGtOhlcv } from '../src/core/candles';
 import { MIN_AGE_HOURS, pickTF } from '../src/core/chains';
@@ -203,17 +203,19 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     expect(root.textContent).not.toMatch(/ขนาดไม้|USD/);
   });
 
-  it('the panel plan shows loss in % / R, and a far SL is only "SL ไกลเกิน 30%"', () => {
+  it('the chart overlay shows loss in % / R only, and a far SL is only a "Stop distance Over 30%" warning', () => {
     const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
     const far = { ...chart, plan: ladderPlan(1, 0.5, 0.05, 300, COST, DEFAULT_STRATEGY) };
     const r: FullResult = {
-      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], missing: [], asOf: {},
-      verdict: decide(PASS, chart, 48, []),
+      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], mflagShort: [], missing: [], asOf: {},
+      verdict: decide(PASS, chart, 48, []), candleSource: 'geckoterminal', chartScale: null,
     };
-    const text = renderSetup(r).textContent ?? '';
-    expect(text).toMatch(/ถ้าโดน SL ขาดทุน −\d+\.\d% รวมต้นทุนไปกลับ = 1R/);
-    expect(text).toContain('SL ไกลเกิน 30% (ห่าง 50.5%)');
-    expect(text).not.toMatch(/ลดขนาดไม้|เสียประมาณ|ไม้ \$/);
+    const rows = [...tableModel(r).rows, ...expandedRows(r)];
+    const text = rows.map((x) => `${x.label} ${x.value} ${x.extra ?? ''}`).join('\n');
+    expect(rows.find((x) => x.label === 'Stop')?.extra).toBe('\u221250.5%');
+    expect(text).toMatch(/1R with costs \u2212\d+\.\d%/);
+    expect(rows.find((x) => x.label === 'Stop distance')?.value).toBe('Over 30%');
+    expect(text).not.toMatch(/\$|USD|size|ขนาดไม้/i);
   });
 
   it('no source file mentions a position size (except the "not included" slippage note)', () => {

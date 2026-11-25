@@ -13,6 +13,7 @@ const options = {
   entryPoints: {
     background: 'src/background/index.ts',
     content: 'src/content/index.ts',
+    page: 'src/page/index.ts',
     popup: 'src/popup/index.ts',
   },
   outdir,

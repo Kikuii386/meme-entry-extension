@@ -45,6 +45,8 @@ export interface BarSignal {
   conditions: EntryConditions;
   /** "wait" reasons from the chart (market flags are added separately in live mode) */
   waits: string[];
+  /** the same reasons as ≤ 3-word trader shorthand for the chart overlay (same order) */
+  waitShort: string[];
   /** lowest low of the last 3 bars — the pullback low used for SL */
   zoneLow: number;
   zoneTop: number;
@@ -73,20 +75,25 @@ export function evaluateBar(ind: Indicators, i: number, p: StrategyParams = DEFA
   };
 
   const waits: string[] = [];
+  const waitShort: string[] = [];
+  const wait = (text: string, short: string) => {
+    waits.push(text);
+    waitShort.push(short);
+  };
   const r = rsi[i];
-  if (r != null && r > 80) waits.push(`RSI ${r.toFixed(0)} ร้อนเกินไป (> 80)`);
+  if (r != null && r > 80) wait(`RSI ${r.toFixed(0)} ร้อนเกินไป (> 80)`, `RSI ${r.toFixed(0)}`);
   let k = 0;
   while (i - k >= 0 && c[i - k] > o[i - k]) k++;
   if (k >= 3) {
     const run = c[i] / o[i - k + 1] - 1;
-    if (run > 0.2) waits.push(`แท่งเขียว ${k} แท่งติด +${(run * 100).toFixed(0)}% — อย่าไล่ราคา`);
+    if (run > 0.2) wait(`แท่งเขียว ${k} แท่งติด +${(run * 100).toFixed(0)}% — อย่าไล่ราคา`, `${k} green +${(run * 100).toFixed(0)}%`);
   }
   const ext = (c[i] - E20) / E20;
-  if (ext > 0.15) waits.push(`ราคาห่าง EMA20 +${(ext * 100).toFixed(0)}% — ยืดเกิน รอย่อ`);
+  if (ext > 0.15) wait(`ราคาห่าง EMA20 +${(ext * 100).toFixed(0)}% — ยืดเกิน รอย่อ`, `+${(ext * 100).toFixed(0)}% vs EMA20`);
   if (i >= 8) {
     const vNow = mean(v.slice(i - 2, i + 1));
     const vPrev = mean(v.slice(i - 7, i - 4));
-    if (c[i] > c[i - 4] && vPrev > 0 && vNow < vPrev * 0.6) waits.push('ราคาขึ้นแต่ Volume ลด (divergence)');
+    if (c[i] > c[i - 4] && vPrev > 0 && vNow < vPrev * 0.6) wait('ราคาขึ้นแต่ Volume ลด (divergence)', 'Vol fading');
   }
   const wicks = [i, i - 1, i - 2].filter((j) => {
     if (j < 0) return false;
@@ -94,22 +101,26 @@ export function evaluateBar(ind: Indicators, i: number, p: StrategyParams = DEFA
     const up = h[j] - Math.max(c[j], o[j]);
     return up > body * 2 && up / (c[j] || 1) > 0.03;
   }).length;
-  if (wicks >= 2) waits.push('ไส้บนยาวหลายแท่ง — มีแรงขายรออยู่');
-  if (c[i] < E20 && c[i] < VW) waits.push('ราคาอยู่ใต้ EMA20 และ VWAP — ขาลง');
+  if (wicks >= 2) wait('ไส้บนยาวหลายแท่ง — มีแรงขายรออยู่', 'Upper wicks');
+  if (c[i] < E20 && c[i] < VW) wait('ราคาอยู่ใต้ EMA20 และ VWAP — ขาลง', 'Below VWAP');
 
   const entry = conditions.trend && conditions.touch && conditions.lowVolPullback && conditions.green;
-  return { i, entry, conditions, waits, zoneLow, zoneTop, avgVol };
+  return { i, entry, conditions, waits, waitShort, zoneLow, zoneTop, avgVol };
 }
 
-/** Wait flags from Dexscreener market data (live only — not available historically). */
-export function marketFlags(pair: DexPair): string[] {
-  const f: string[] = [];
+/** Wait flags from Dexscreener market data (live only — not available historically), with overlay shorthand. */
+export function marketFlagItems(pair: DexPair): { text: string; short: string }[] {
+  const f: { text: string; short: string }[] = [];
   const ch24 = pair.priceChange?.h24;
-  if (ch24 != null && ch24 > 500) f.push(`ขึ้นมาแล้ว +${Math.round(ch24)}% ใน 24 ชม. — อย่าไล่ รอย่อ`);
+  if (ch24 != null && ch24 > 500) f.push({ text: `ขึ้นมาแล้ว +${Math.round(ch24)}% ใน 24 ชม. — อย่าไล่ รอย่อ`, short: `+${Math.round(ch24)}% 24h` });
   const b = pair.txns?.h1?.buys || 0;
   const s = pair.txns?.h1?.sells || 0;
-  if (b + s >= 20 && s > 0 && b / s < 0.8) f.push(`แรงขายมากกว่าแรงซื้อ (Buy/Sell 1h = ${(b / s).toFixed(2)})`);
+  if (b + s >= 20 && s > 0 && b / s < 0.8) f.push({ text: `แรงขายมากกว่าแรงซื้อ (Buy/Sell 1h = ${(b / s).toFixed(2)})`, short: `B/S ${(b / s).toFixed(2)}` });
   return f;
+}
+
+export function marketFlags(pair: DexPair): string[] {
+  return marketFlagItems(pair).map((x) => x.text);
 }
 
 export interface ChartAnalysis {
@@ -123,7 +134,7 @@ export interface ChartAnalysis {
   staleMin?: number;
   /** open time of the last closed bar (used for alert de-duplication) */
   barTime?: number;
-  info?: { price: number; e9: number | null; e20: number | null; vwap: number; rsi: number | null; atr: number | null; volRatio: number };
+  info?: { price: number; e9: number | null; e20: number | null; vwap: number; rsi: number | null; atr: number | null; volRatio: number; barLow: number };
   signal?: BarSignal;
   setup?: { name: string; detail: string; zoneLow: number } | null;
   /** price zone to alert on when there is no setup yet */
@@ -162,7 +173,7 @@ export function analyzeChart(raw: Candle[], tfKey: TfKey, opt: AnalyzeOptions): 
     staleMin: Math.round((nowSec - cs[n - 1].t) / 60),
     stale: nowSec - cs[n - 1].t > Math.max(4 * tfSec, 1800),
     barTime: cs[i].t,
-    info: { price, e9: ind.e9[i], e20: ind.e20[i], vwap: ind.vw[i], rsi: ind.rsi[i], atr: ind.atr[i], volRatio: ind.v[i] / sig.avgVol },
+    info: { price, e9: ind.e9[i], e20: ind.e20[i], vwap: ind.vw[i], rsi: ind.rsi[i], atr: ind.atr[i], volRatio: ind.v[i] / sig.avgVol, barLow: ind.l[i] },
     signal: sig,
     setup: sig.entry
       ? { name: SETUP_NAME, detail: 'เทรนด์ขึ้น ย่อลงมาแตะโซน EMA20/VWAP ด้วย Volume ที่ลดลง แล้วปิดแท่งเขียว', zoneLow: sig.zoneLow }

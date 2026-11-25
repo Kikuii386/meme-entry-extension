@@ -19,6 +19,9 @@ export interface CheckItem {
   label: string;
   status: CheckStatus;
   detail: string;
+  /** chart-overlay copy (English, no sentences): name + short value; `reason` (≤ 3 words) names a
+   *  failed check, `source` names what is missing for an unknown one */
+  ui?: { name: string; value: string; reason?: string; source?: string };
 }
 
 export interface TxnCount {

@@ -1,4 +1,5 @@
-import { DEFAULT_SETTINGS, type Settings, type StrategyParams } from '../core/settings';
+import { SAFETY_LIMITATIONS } from '../core/safety';
+import { DEFAULT_SETTINGS, type OverlaySettings, type Settings, type StrategyParams, type TargetsDrawn } from '../core/settings';
 import type { TfSetting } from '../core/types';
 import { h, type Child } from '../shared/dom';
 
@@ -29,6 +30,20 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
   const rawField = (label: string, hint: string, k: keyof StrategyParams) =>
     numField(label, hint, st[k], (v) => setS({ [k]: v } as Partial<StrategyParams>));
 
+  const ov = s.overlay;
+  const setO = (patch: Partial<OverlaySettings>) => void save({ overlay: { ...ov, ...patch } });
+  const targetSel = h('select', { on: { change: (e) => setO({ targets: (e.target as HTMLSelectElement).value as TargetsDrawn }) } },
+    ...([['t1', 'T1 อย่างเดียว'], ['t1-3', 'T1–T3'], ['all', 'ทั้งหมด']] as const).map(([v, t]) => {
+      const o = h('option', { value: v }, t);
+      o.selected = ov.targets === v;
+      return o;
+    }));
+  const drawBox = h('input', { type: 'checkbox', checked: ov.draw, on: { change: (e) => setO({ draw: (e.target as HTMLInputElement).checked }) } });
+  const opacity = h('input', {
+    type: 'range', min: '0.4', max: '1', step: '0.02', value: String(ov.opacity),
+    on: { change: (e) => setO({ opacity: Number((e.target as HTMLInputElement).value) }) },
+  });
+
   return [
     h('div', { class: 'card' },
       h('h2', null, '⚙️ ทั่วไป'),
@@ -38,8 +53,16 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
       ),
     ),
     h('div', { class: 'card' },
+      h('h2', null, '📈 บนกราฟ Dexscreener'),
+      h('div', { class: 'grid3' },
+        h('label', { class: 'f' }, h('span', null, drawBox, ' Draw on chart'), h('small', null, 'วาดลูกศรสัญญาณ เส้น Entry / Stop / Target บนกราฟ (เฉพาะตอนสถานะ Entry)')),
+        h('label', { class: 'f' }, 'Targets drawn', targetSel, h('small', null, 'วาดเฉพาะ target ที่อยู่เหนือราคาปัจจุบัน')),
+        h('label', { class: 'f' }, `ความทึบตาราง (${Math.round(ov.opacity * 100)}%)`, opacity, h('small', null, '40–100%')),
+      ),
+    ),
+    h('div', { class: 'card' },
       h('h2', null, '🪜 Pullback Ladder'),
-      h('div', { class: 'note', style: 'margin-bottom:8px' }, 'ค่าทั้งหมดเป็นค่าเริ่มต้นเพื่อทดสอบ — เปลี่ยนแล้วแผงบนหน้า Dexscreener จะคำนวณใหม่ทันที แนะนำให้ backtest ก่อนใช้จริง'),
+      h('div', { class: 'note', style: 'margin-bottom:8px' }, 'ค่าทั้งหมดเป็นค่าเริ่มต้นเพื่อทดสอบ — เปลี่ยนแล้วตารางบนกราฟ Dexscreener จะคำนวณใหม่ทันที แนะนำให้ backtest ก่อนใช้จริง'),
       h('div', { class: 'grid3' },
         pctField('โซน pullback (+%)', 'low แตะได้สูงสุด max(EMA20,VWAP) + ค่านี้', 'zoneTolerance'),
         pctField('SL ใต้จุดย่อ (%)', 'SL = min(low จุดย่อ − ค่านี้, entry − k×ATR)', 'zoneBuffer'),
@@ -58,9 +81,12 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
       ),
     ),
     h('div', { class: 'card' },
-      h('h2', null, 'ℹ️ แหล่งข้อมูล'),
+      h('h2', null, 'ℹ️ เกี่ยวกับ'),
       h('div', { class: 'note' },
-        'Dexscreener (ราคา/ตลาด) · GeckoTerminal (แท่งเทียน, ~10 ครั้ง/นาที) · RugCheck (Solana) · Honeypot.is (ETH/BSC/Base) — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ข้อมูลทั้งหมดเก็บในเครื่องคุณ'),
+        'Dexscreener (ราคา/ตลาด) · แท่งเทียนจากกราฟบนหน้าเหรียญ (เทียบหน่วยกับราคา API ก่อนใช้) หรือ GeckoTerminal (~10 ครั้ง/นาที) · RugCheck (Solana) · Honeypot.is (ETH/BSC/Base) — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ข้อมูลทั้งหมดเก็บในเครื่องคุณ'),
+      h('div', { class: 'note', style: 'margin-top:6px' }, 'ข้อจำกัดของเช็คความปลอดภัย:'),
+      h('ul', { class: 'note' }, SAFETY_LIMITATIONS.map((t) => h('li', null, t))),
+      h('div', { class: 'note' }, 'เครื่องมือนี้คัดกรองตามกฎ ไม่รับประกันกำไร เหรียญมีมเหลือศูนย์ได้ (คำเตือนอยู่ท้าย popup ทุกหน้า)'),
     ),
   ];
 }

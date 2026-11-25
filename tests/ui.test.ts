@@ -1,0 +1,245 @@
+// @vitest-environment happy-dom
+// Chart overlay (skill .claude/skills/dexscreener-native-ui §3, §5, §7): the four table states render
+// the exact strings, no emoji / ALL-CAPS anywhere, the badge appears when the chart iframe is missing.
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { FullResult } from '../src/background/analyze';
+import { LAYOUT } from '../src/content/anchors';
+import { chartShapes, errorModel, expandedRows, tableModel, type TableModel } from '../src/content/model';
+import { HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
+import { DEFAULT_OVERLAY } from '../src/core/settings';
+import { analyze, cleanPair, world, type World } from './world';
+
+const noop = { onWatch() {}, onBacktest() {}, onTf() {} };
+const NUM = String.raw`\d+\.\d+`;
+
+async function result(change: (w: World) => void = () => {}): Promise<FullResult> {
+  const w = world();
+  change(w);
+  return (await analyze(w)).r;
+}
+
+/** rows as "label | value | extra" lines */
+const lines = (m: TableModel) => m.rows.map((r) => [r.label, r.value, r.extra].filter((x) => x != null).join(' | '));
+
+describe('table states (exact strings)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('Entry: 6 rows — setup + TF, entry price, stop, T1, next targets, safety', async () => {
+    const r = await result();
+    const m = tableModel(r);
+    expect(m.state).toBe('entry');
+    const L = lines(m);
+    expect(L).toHaveLength(6);
+    expect(L[0]).toBe('Entry | Pullback 5m');
+    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[3]).toMatch(new RegExp(`^T1 \\| ${NUM} \\| \\+${NUM}%$`));
+    expect(L[4]).toBe('Next | +30%  Trail 3 ATR');
+    expect(L[5]).toBe('Safety | Passed');
+    expect(m.rows[0].labelTone).toBe('up');
+    expect(m.badge.map((b) => b.text).join('   ')).toMatch(new RegExp(`^Entry   Pullback 5m   Stop −${NUM}%$`));
+  });
+
+  it('Wait: ≤ 4 rows — the reason replaces the setup, price to watch, stop if entered', async () => {
+    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
+    const m = tableModel(r);
+    expect(m.state).toBe('wait');
+    const L = lines(m);
+    expect(L.length).toBeLessThanOrEqual(4);
+    expect(L[0]).toBe('Wait | +620% 24h');
+    expect(L[1]).toMatch(new RegExp(`^Watch \\| ${NUM} \\| (EMA20|VWAP)$`));
+    expect(L[2]).toMatch(new RegExp(`^Stop if entered \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[3]).toBe('Safety | Passed');
+    expect(m.rows[0].labelTone).toBe('wait');
+  });
+
+  it('No trade: 2 rows — the first failing check is the reason', async () => {
+    const r = await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'Mint1111'; });
+    const m = tableModel(r);
+    expect(lines(m)).toEqual(['No trade | Mint open', 'Safety | 1 check failed']);
+    expect(m.rows[0].labelTone).toBe('down');
+  });
+
+  it('No trade with several failures counts them', async () => {
+    const r = await result((w) => {
+      Object.assign(w.rug as Record<string, unknown>, { mintAuthority: 'M', freezeAuthority: 'F' });
+      (w.pair.liquidity as Record<string, number>).usd = 3000;
+    });
+    expect(lines(tableModel(r))).toEqual(['No trade | Liquidity $3K', 'Safety | 4 checks failed']);
+  });
+
+  it('Incomplete data: names the missing source, colored wait — never Entry', async () => {
+    const r = await result((w) => { w.status.rug = 500; });
+    const m = tableModel(r);
+    expect(m.state).toBe('incomplete');
+    expect(lines(m)).toEqual(['Incomplete data | RugCheck', 'Safety | 1 unknown']);
+    expect(m.rows[0].labelTone).toBe('wait');
+    expect(r.chart?.setup).toBeTruthy(); // the chart has a setup — still not shown as Entry
+  });
+
+  it('Incomplete data when candles are missing', async () => {
+    const r = await result((w) => { w.status.gt = 503; });
+    expect(lines(tableModel(r))[0]).toBe('Incomplete data | Candles');
+  });
+
+  it('pool < 2h → Wait', async () => {
+    const young = await result((w) => { w.pair.pairCreatedAt = Date.now() - 3600_000; });
+    expect(lines(tableModel(young))[0]).toBe('Wait | Pool < 2h');
+  });
+
+  it('unknown pool age → Incomplete data', async () => {
+    const unknown = await result((w) => { delete w.pair.pairCreatedAt; });
+    expect(lines(tableModel(unknown))[0]).toBe('Incomplete data | Pool age');
+  });
+
+  it('a failed background call → Incomplete data', () => {
+    expect(lines(errorModel())).toEqual(['Incomplete data | Dexscreener']);
+  });
+
+  it('the rendered table and expanded view: no emoji, no ALL-CAPS, no sentences', async () => {
+    const states = [
+      await result(),
+      await result((w) => { w.pair.priceChange = { h24: 620 }; }),
+      await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'M'; }),
+      await result((w) => { w.status.rug = 500; }),
+    ];
+    for (const r of states) {
+      const ov = new Overlay(noop);
+      ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+      const text = ov.element.innerText || ov.text;
+      expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
+      const caps = (ov.text.match(/\b[A-Z]{3,}\b/g) ?? []).filter((w) => !['RSI', 'ATR', 'VWAP'].includes(w));
+      expect(caps).toEqual([]);
+      expect(ov.text).not.toMatch(/[฀-๿]/); // no Thai sentences in the overlay
+      expect(ov.text).not.toMatch(/ · |→|financial advice/i);
+      for (const row of [...tableModel(r).rows, ...expandedRows(r)]) {
+        expect(`${row.value}`.split(/\s+/).filter(Boolean).length, row.value).toBeLessThanOrEqual(4);
+      }
+      ov.destroy();
+    }
+  });
+});
+
+describe('placement and fallback badge', () => {
+  const view = { width: 1440, height: 900 };
+  const rect = { top: 46, right: 1105, bottom: 585, width: 895, height: 539 };
+
+  it('the table sits in the chart top-right: left of the price scale, below the toolbar', () => {
+    expect(placeTable(rect, view, false)).toEqual({
+      mode: 'table',
+      top: 46 + LAYOUT.toolbar + LAYOUT.inset,
+      right: 1440 - 1105 + LAYOUT.priceScale + LAYOUT.inset,
+      maxHeight: 585 - LAYOUT.bottom - LAYOUT.inset - (46 + LAYOUT.toolbar + LAYOUT.inset),
+    });
+  });
+  it('chart too small or scrolled away → badge; not found yet → hidden; given up → badge', () => {
+    expect(placeTable({ ...rect, width: 280 }, view, false).mode).toBe('badge');
+    expect(placeTable({ ...rect, top: -500, bottom: 39 }, view, false).mode).toBe('badge');
+    expect(placeTable(null, view, false).mode).toBe('hidden');
+    expect(placeTable(null, view, true).mode).toBe('badge');
+  });
+
+  it('the badge appears when the chart iframe is missing, one line, bottom-right', () => {
+    const m: TableModel = { state: 'entry', rows: [{ label: 'Entry', value: 'Pullback 15m', labelTone: 'up' }], badge: [{ text: 'Entry', tone: 'up' }, { text: 'Pullback 15m' }, { text: 'Stop −3.4%', tone: 'down' }] };
+    const ov = new Overlay(noop);
+    ov.set({ model: m, anchor: null, fallback: true });
+    expect(ov.mode).toBe('badge');
+    expect(ov.text).toBe('EntryPullback 15mStop −3.4%');
+    expect(document.querySelectorAll(HOST_TAG)).toHaveLength(1);
+    ov.destroy();
+  });
+
+  it('with a placeable chart iframe it renders the table at the corner, and click / Escape expand / collapse it', () => {
+    const iframe = document.createElement('iframe');
+    iframe.id = 'tradingview_1';
+    document.body.append(iframe);
+    iframe.getBoundingClientRect = () => ({ ...rect, left: 210, x: 210, y: 46, toJSON() {} }) as DOMRect;
+    Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+    const ov = new Overlay(noop);
+    ov.set({ model: errorModel(), anchor: iframe, opacity: 0.6 });
+    expect(ov.mode).toBe('table');
+    const box = ov.element.querySelector<HTMLElement>('.tbl')!;
+    expect(box.style.top).toBe(`${46 + LAYOUT.toolbar + LAYOUT.inset}px`);
+    expect(ov.element.style.getPropertyValue('--opacity')).toBe('0.6');
+    box.click();
+    expect(ov.state.expanded).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(ov.state.expanded).toBe(false);
+    ov.destroy();
+    iframe.remove();
+  });
+
+  it('never two overlay hosts', () => {
+    document.documentElement.appendChild(document.createElement(HOST_TAG)); // left by a reloaded copy
+    const a = new Overlay(noop);
+    a.set({ model: errorModel(), fallback: true });
+    new Overlay(noop).set({ model: errorModel(), fallback: true });
+    expect(document.querySelectorAll(HOST_TAG)).toHaveLength(1);
+  });
+});
+
+describe('drawings', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('Entry: arrow, entry, stop and targets in the chart unit; nothing for other states or with drawing off', async () => {
+    const r = await result();
+    const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
+    const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
+    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray', 'horizontal_ray', 'horizontal_ray', 'horizontal_ray']);
+    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', expect.stringMatching(/^Stop −/), expect.stringMatching(/^T1 \+/), 'T2 +30.0%']);
+    expect(shapes[1].price).toBeCloseTo(r.chart!.plan!.entry * 1e9, 0);
+    expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
+    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 't1' })).toHaveLength(4);
+    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]);
+    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
+    expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
+  });
+
+  it('a drawing problem shows as "Chart lines unavailable" in the expanded view', async () => {
+    const r = await result();
+    expect(expandedRows(r, { drawIssue: 'timeout' }).some((x) => x.label === 'Chart lines unavailable')).toBe(true);
+    expect(expandedRows(r, { drawIssue: null }).some((x) => x.label === 'Chart lines unavailable')).toBe(false);
+  });
+});
+
+describe('content script: one overlay, page DOM only through anchors.ts', () => {
+  it('a second copy of the script does not start while the first is alive', async () => {
+    const { claimInstance } = await import('../src/content/guard');
+    const win: Record<string, unknown> = {};
+    let firstAlive = true;
+    expect(claimInstance(win, () => firstAlive)).toBe(true);
+    expect(claimInstance(win, () => true)).toBe(false);
+    firstAlive = false; // extension reloaded → the old copy's context is gone
+    expect(claimInstance(win, () => true)).toBe(true);
+  });
+
+  it('Dexscreener selectors and global names live only in src/content/anchors.ts', () => {
+    const dirs = ['src/content', 'src/page'];
+    const files = dirs.flatMap((d) => readdirSync(d).map((f) => join(d, f))).filter((f) => f.endsWith('.ts') && !f.endsWith('anchors.ts'));
+    for (const f of files) {
+      const src = readFileSync(f, 'utf8');
+      const queries = src.match(/querySelector\w*\([^)]*\)/g) ?? [];
+      // allowed: our own overlay host / the old panel tag
+      expect(queries.every((q) => /HOST_TAG|'\.tbl'|'\.badge'/.test(q)), `${f}: ${queries.join(', ')}`).toBe(true);
+      expect(src, f).not.toMatch(/tradingview_|tradingViewApi|tvWidget|MutationObserver|innerHTML/);
+    }
+  });
+
+  it('the old floating panel is gone', () => {
+    expect(readdirSync('src/content')).not.toContain('panel.ts');
+    const { OVERLAY_CSS } = { OVERLAY_CSS: readFileSync('src/content/styles.ts', 'utf8').split('`')[1] };
+    expect(OVERLAY_CSS).not.toMatch(/box-shadow\s*:|gradient\(|blur\(|monospace/);
+    expect(OVERLAY_CSS).toMatch(/border-radius: 2px/);
+    const pair = cleanPair();
+    expect(pair).toBeTruthy();
+  });
+});
