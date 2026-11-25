@@ -43,6 +43,8 @@ export interface Trade {
   exitIdx: number;
   /** entry bar open time (unix s) */
   entryT: number;
+  /** open time of the bar of the last exit (unix s) */
+  exitT: number;
   entryPx: number;
   sl: number;
   /** net return on the position after costs (fraction) */
@@ -233,7 +235,7 @@ function simulateLadder(ind: Indicators, pos: Position, cfg: BtConfig, c: number
     sellMoon(close[n - 1], 'eod');
   }
   const ret = netReturn(pos.entryPx, exits, c);
-  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
+  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], exitT: ind.t[Math.min(j, n - 1)], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
 }
 
 /** v0.1 hybrid ladder (baseline): SL → stage 1 (⅓ at 1.5R net, then SL to breakeven) → stage 2 (⅓ at +30%) → 3 × ATR trail. */
@@ -286,7 +288,7 @@ function simulateLadder3(ind: Indicators, pos: Position, cfg: BtConfig, c: numbe
     sell(rem, close[n - 1], 'eod');
   }
   const ret = netReturn(pos.entryPx, exits, c);
-  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
+  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], exitT: ind.t[Math.min(j, n - 1)], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
 }
 
 /** The original app's plan: SL under the zone −1%, half at 1.5R, SL to entry, rest at 3R (gross R, no time stop). */
@@ -309,7 +311,7 @@ function simulateFixedTp(ind: Indicators, pos: Position, c: number): Trade {
   if (open) { j = n - 1; exits.push({ idx: j, px: close[n - 1], frac: rem, reason: 'eod' }); }
   const ret = netReturn(pos.entryPx, exits, c);
   const netRisk = risk / pos.entryPx + 2 * c;
-  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl, ret, r: ret / netRisk, exits, open };
+  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], exitT: ind.t[Math.min(j, n - 1)], entryPx: pos.entryPx, sl, ret, r: ret / netRisk, exits, open };
 }
 
 // ---------- runners ----------

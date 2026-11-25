@@ -7,7 +7,9 @@ import type { DrawResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
-import { chartShapes, errorModel, tableModel, type State } from './model';
+import { tfFromResolution } from '../core/chartData';
+import type { SavedBacktest } from '../shared/backtestView';
+import { chartShapes, errorModel, pastTradeShapes, tableModel, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -30,6 +32,10 @@ let loading = false;
 /** the chart changed while a load was running → load again when it ends */
 let reloadAfter = false;
 let settings: Settings = normalizeSettings(undefined);
+/** timeframe the chart shows (from the last export), for the past-trade markers */
+let chartTf: string | null = null;
+/** backtest behind the past-trade markers, per pair + TF (run once in the background) */
+let past: { key: string; saved: SavedBacktest } | null = null;
 const logged = new Set<string>();
 
 const bridge = new PageBridge();
@@ -91,8 +97,37 @@ async function readChart(my: number, deadline: number): Promise<{ anchor: HTMLIF
   }
 }
 
-async function draw(full: FullResult, state: State): Promise<void> {
-  const shapes = chartShapes(full, state, settings.overlay);
+const pastKey = (ref: PairRef, tf: string) => `${ref.chain}|${ref.pair.toLowerCase()}|${tf}`;
+
+/** the backtest for the past-trade markers: reuse it for this pair + TF, otherwise run one (not saved for the popup) */
+async function pastBacktest(ref: PairRef, full: FullResult): Promise<SavedBacktest | null> {
+  if (!settings.overlay.pastTrades || !full.tfKey || !chartTf || chartTf !== full.tfKey) return null;
+  const key = pastKey(ref, full.tfKey);
+  if (past?.key === key) return past.saved;
+  try {
+    const saved = await send({ type: 'backtest:run', ref, tf: full.tfKey, save: false });
+    past = { key, saved };
+    return saved;
+  } catch {
+    return null; // markers are optional; the table never depends on them
+  }
+}
+
+async function draw(full: FullResult, state: State, ref?: PairRef): Promise<void> {
+  const cached = ref && full.tfKey && past?.key === pastKey(ref, full.tfKey) ? past.saved : null;
+  await drawShapes(full, state, cached);
+  // first time on this pair + TF: draw the lines now, add the markers once the backtest is back
+  if (ref && !cached && settings.overlay.pastTrades) {
+    const saved = await pastBacktest(ref, full);
+    if (saved && sameRef(ref, current) && overlay.state.full === full) await drawShapes(full, state, saved);
+  }
+}
+
+async function drawShapes(full: FullResult, state: State, saved: SavedBacktest | null): Promise<void> {
+  const shapes = [
+    ...chartShapes(full, state, settings.overlay),
+    ...pastTradeShapes(saved, chartTf, full.chartScale?.factor, settings.overlay),
+  ];
   if (!shapes.length) {
     const wanted = settings.overlay.draw && state === 'entry';
     overlay.set({ drawIssue: wanted && !full.chartScale ? 'chart unit unknown' : null });
@@ -120,6 +155,8 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     // first load of a pair: wait up to ~10 s for the chart; refreshes don't wait
     const { anchor, payload } = await readChart(my, Date.now() + (fresh ? FIND_TIMEOUT_MS : (opts.chartWaitMs ?? 0)));
     if (my !== seq) return;
+    const res = (payload as { resolution?: unknown } | undefined)?.resolution;
+    chartTf = typeof res === 'string' ? tfFromResolution(res) : null;
     overlay.set({ anchor, fallback: !anchor || overlay.state.fallback });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
     else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
@@ -129,7 +166,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     shown = ref;
     const model = tableModel(full);
     overlay.set({ model, full });
-    await draw(full, model.state);
+    await draw(full, model.state, ref);
   } catch (e) {
     if (!contextAlive()) return stop();
     if (my === seq) {
@@ -153,7 +190,11 @@ async function backtest(): Promise<void> {
   overlay.set({ backtest: 'running' });
   try {
     const saved = await send({ type: 'backtest:run', ref, tf });
-    if (sameRef(ref, current)) overlay.set({ backtest: saved });
+    if (sameRef(ref, current)) {
+      overlay.set({ backtest: saved });
+      past = { key: pastKey(ref, saved.tfKey), saved }; // the markers follow the backtest the user just ran
+      if (overlay.state.full && overlay.state.model) void draw(overlay.state.full, overlay.state.model.state, ref);
+    }
   } catch (e) {
     if (sameRef(ref, current)) overlay.set({ backtest: { error: e instanceof Error ? e.message : String(e) } });
   }
@@ -228,6 +269,7 @@ async function init(): Promise<void> {
   // settings (costs, strategy, overlay) affect the verdict, the plan and the drawings → re-run
   chrome.storage.onChanged.addListener((changes, area) => {
     if (stopped || area !== 'local' || !changes.settings) return;
+    past = null; // strategy / cost settings change the backtest behind the markers
     void loadSettings().then(() => current && load(current));
   });
   timers.push(setInterval(() => {

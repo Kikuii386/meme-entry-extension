@@ -18,7 +18,7 @@ export type Request =
   | { type: 'wl:remove'; id: string }
   | { type: 'wl:clear' }
   | { type: 'wl:scanNow' }
-  | { type: 'backtest:run'; ref: PairRef; tf?: TfKey }
+  | { type: 'backtest:run'; ref: PairRef; tf?: TfKey; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }
   | { type: 'diag:log'; source: string; message: string; detail?: string };

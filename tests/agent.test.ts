@@ -72,6 +72,14 @@ describe('page agent', () => {
     agent.stop();
   });
 
+  it('every shape is locked, past-trade arrows included', async () => {
+    const chart = fakeChart();
+    const agent = setup(chart);
+    await agent.handle({ op: 'draw', shapes: [...LINES, { shape: 'arrow_down', time: 2, price: 1, text: '+12%', overrides: {} }] });
+    for (const [, o] of chart.createShape.mock.calls) expect(o).toMatchObject({ lock: true, disableSelection: true, disableSave: true, disableUndo: true });
+    agent.stop();
+  });
+
   it('redraw removes only our previous shapes, never the user\'s', async () => {
     const chart = fakeChart();
     chart.shapes.set('user1', 'trend_line');

@@ -5,7 +5,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
 import { LAYOUT } from '../src/content/anchors';
-import { chartShapes, errorModel, expandedRows, tableModel, type TableModel } from '../src/content/model';
+import { chartShapes, errorModel, expandedRows, pastTradeShapes, PAST_TRADES_MAX, tableModel, type TableModel } from '../src/content/model';
+import type { Trade } from '../src/core/backtest';
+import type { SavedBacktest } from '../src/shared/backtestView';
 import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
 import { OVERLAY_CSS } from '../src/content/styles';
 import { DEFAULT_OVERLAY } from '../src/core/settings';
@@ -303,6 +305,49 @@ describe('drawings', () => {
     const r = await result();
     expect(expandedRows(r, { drawIssue: 'timeout' }).some((x) => x.label === 'Chart lines unavailable')).toBe(true);
     expect(expandedRows(r, { drawIssue: null }).some((x) => x.label === 'Chart lines unavailable')).toBe(false);
+  });
+});
+
+describe('past trades on the chart (backtest markers)', () => {
+  const trade = (k: number, ret: number, open = false): Trade => ({
+    signalIdx: k, entryIdx: k + 1, exitIdx: k + 3, entryT: 1000 + k * 900, exitT: 1000 + (k + 2) * 900, entryPx: 2, sl: 1.9,
+    ret, r: ret / 0.08, open, exits: [{ idx: k + 3, px: 2 * (1 + ret), frac: 1, reason: ret > 0 ? 'trail' : 'stop' }],
+  });
+  const saved = (trades: Trade[], tfKey: SavedBacktest['tfKey'] = '15m'): SavedBacktest => ({
+    at: 0, symbol: 'X', chain: 'solana', pair: 'P', tfKey, latencyBars: 0,
+    report: { bars: 300, from: 0, to: 0, tfSec: 900, legCostPct: 1.5, results: [{ key: 'ladder', short: '', name: '', stats: {} as never, trades }], random: null, verdict: '', warnings: [] },
+  });
+  const on = { ...DEFAULT_OVERLAY, pastTrades: true };
+
+  it('off by default', () => {
+    expect(DEFAULT_OVERLAY.pastTrades).toBe(false);
+    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', 1, DEFAULT_OVERLAY)).toEqual([]);
+  });
+
+  it('a gray arrow up at each entry, an arrow down at the exit — green on a net win, red on a loss — labelled with the net result only', () => {
+    const sh = pastTradeShapes(saved([trade(1, 0.12), trade(10, -0.034)]), '15m', 1e6, on);
+    expect(sh.map((x) => x.shape)).toEqual(['arrow_up', 'arrow_down', 'arrow_up', 'arrow_down']);
+    expect(sh[0]).toMatchObject({ time: 1900, price: 2e6, overrides: { arrowColor: '#787B86', showLabel: false } });
+    expect(sh[0].text).toBeUndefined();
+    expect(sh[1]).toMatchObject({ time: 1000 + 3 * 900, text: '+12%', overrides: { arrowColor: '#089981' } });
+    expect(sh[1].price).toBeCloseTo(2.24e6, 0);
+    expect(sh[3]).toMatchObject({ text: '\u22123.4%', overrides: { arrowColor: '#F23645' } });
+    for (const x of sh) if (x.text) expect(x.text).toMatch(/^[+\u2212]\d+(\.\d)?%$/);
+  });
+
+  it('at most the latest 20 trades; a trade still open at the end has no exit marker', () => {
+    const many = Array.from({ length: 30 }, (_, k) => trade(k * 5, 0.05));
+    const sh = pastTradeShapes(saved(many), '15m', 1, on);
+    expect(sh.filter((x) => x.shape === 'arrow_up')).toHaveLength(PAST_TRADES_MAX);
+    expect(sh[0].time).toBe(many[10].entryT);
+    expect(pastTradeShapes(saved([trade(1, 0.05, true)]), '15m', 1, on).map((x) => x.shape)).toEqual(['arrow_up']);
+  });
+
+  it('only when the chart shows the backtest\'s timeframe and its unit is known', () => {
+    expect(pastTradeShapes(saved([trade(1, 0.12)]), '5m', 1, on)).toEqual([]);
+    expect(pastTradeShapes(saved([trade(1, 0.12)]), null, 1, on)).toEqual([]);
+    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', null, on)).toEqual([]);
+    expect(pastTradeShapes(null, '15m', 1, on)).toEqual([]);
   });
 });
 

@@ -67,9 +67,11 @@ export interface OverlaySettings {
   /** draw the signal arrow and entry / stop / target lines on the chart */
   draw: boolean;
   targets: TargetsDrawn;
+  /** entry / exit markers of the last backtest's trades (off by default) */
+  pastTrades: boolean;
 }
 
-export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true, targets: 't1-3' };
+export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true, targets: 't1-3', pastTrades: false };
 
 export const DEFAULT_LADDER: Rung[] = [
   { r: 1.5, frac: 0.2 },
@@ -140,6 +142,7 @@ export function normalizeSettings(raw: unknown): Settings {
       opacity: num(ov.opacity, DEFAULT_OVERLAY.opacity, 0.4, 1),
       draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
       targets: targets.includes(ov.targets as TargetsDrawn) ? (ov.targets as TargetsDrawn) : DEFAULT_OVERLAY.targets,
+      pastTrades: typeof ov.pastTrades === 'boolean' ? ov.pastTrades : DEFAULT_OVERLAY.pastTrades,
     },
   };
 }

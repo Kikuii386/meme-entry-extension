@@ -6,7 +6,8 @@ import type { SavedBacktest } from '../shared/backtestView';
 import { fetchCandles, loadPoolContext } from './api';
 import { KEYS, loadSettings, safeSet } from './storage';
 
-export async function backtestPair(ref: PairRef, tf?: TfKey): Promise<SavedBacktest> {
+/** `save: false` = for the chart's past-trade markers only; the popup keeps the last backtest the user ran */
+export async function backtestPair(ref: PairRef, tf?: TfKey, save = true): Promise<SavedBacktest> {
   const settings = await loadSettings();
   const ctx = await loadPoolContext({ type: 'pair', chain: ref.chain, addr: ref.pair }, 'high');
   const ageH = poolAgeHours(ctx.pair.pairCreatedAt);
@@ -30,6 +31,6 @@ export async function backtestPair(ref: PairRef, tf?: TfKey): Promise<SavedBackt
     report,
   };
   // the result is still returned when storage is full; only the popup copy is lost
-  await safeSet({ [KEYS.backtest]: saved }).catch(() => undefined);
+  if (save) await safeSet({ [KEYS.backtest]: saved }).catch(() => undefined);
   return saved;
 }

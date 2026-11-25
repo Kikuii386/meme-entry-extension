@@ -40,6 +40,7 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
       return o;
     }));
   const drawBox = h('input', { type: 'checkbox', checked: ov.draw, on: { change: (e) => setO({ draw: (e.target as HTMLInputElement).checked }) } });
+  const pastBox = h('input', { type: 'checkbox', checked: ov.pastTrades, on: { change: (e) => setO({ pastTrades: (e.target as HTMLInputElement).checked }) } });
   const opacity = h('input', {
     type: 'range', min: '0.4', max: '1', step: '0.02', value: String(ov.opacity),
     on: { change: (e) => setO({ opacity: Number((e.target as HTMLInputElement).value) }) },
@@ -59,6 +60,7 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
         h('label', { class: 'f' }, h('span', null, drawBox, ' Draw on chart'), h('small', null, 'วาดลูกศรสัญญาณ เส้น Entry / Stop / Target บนกราฟ (เฉพาะตอนสถานะ Entry)')),
         h('label', { class: 'f' }, 'Targets drawn', targetSel, h('small', null, 'วาดเฉพาะ target ที่อยู่เหนือราคาปัจจุบัน')),
         h('label', { class: 'f' }, `ความทึบตาราง (${Math.round(ov.opacity * 100)}%)`, opacity, h('small', null, '40–100%')),
+        h('label', { class: 'f' }, h('span', null, pastBox, ' Past trades on chart'), h('small', null, 'จุดเข้า/ออกของ backtest 20 เทรดล่าสุด (เฉพาะเมื่อ TF ของกราฟตรงกับ backtest) · backtest รันเองเบื้องหลัง 1 ครั้งต่อเหรียญ')),
       ),
     ),
     h('div', { class: 'card' },

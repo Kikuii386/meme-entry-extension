@@ -281,3 +281,28 @@ function watchShapes(r: FullResult, t: number, f: number): ShapeSpec[] {
     overrides: { ...LABEL, linecolor: TOKENS.wait, textcolor: TOKENS.wait, linestyle: 2 },
   }];
 }
+
+export const PAST_TRADES_MAX = 20;
+
+/**
+ * Entry / exit markers of the backtest's trades (latest 20): a gray arrow up at each entry bar, an arrow
+ * down at the exit bar — green when the trade made money net of costs, red when it lost — labelled
+ * with the net result only. Drawn only when the chart shows the backtest's timeframe and its unit is known.
+ */
+export function pastTradeShapes(saved: SavedBacktest | null, chartTf: string | null, factor: number | null | undefined, s: OverlaySettings): ShapeSpec[] {
+  if (!s.pastTrades || !saved || !chartTf || chartTf !== saved.tfKey || !factor || !(factor > 0)) return [];
+  const trades = saved.report.results[0]?.trades ?? [];
+  const out: ShapeSpec[] = [];
+  for (const t of trades.slice(-PAST_TRADES_MAX)) {
+    const last = t.exits[t.exits.length - 1];
+    if (!last || !Number.isFinite(t.ret) || !(t.entryPx > 0)) continue;
+    out.push({ shape: 'arrow_up', time: t.entryT, price: t.entryPx * factor, overrides: { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false } });
+    if (t.open) continue; // still running at the end of the data: no exit yet
+    const tone = t.ret > 0 ? TOKENS.up : TOKENS.down;
+    out.push({
+      shape: 'arrow_down', time: t.exitT, price: last.px * factor, text: fmtSignedPct0(t.ret),
+      overrides: { arrowColor: tone, color: tone, showLabel: true, fontsize: 11 },
+    });
+  }
+  return out;
+}

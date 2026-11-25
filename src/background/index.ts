@@ -99,7 +99,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'wl:clear':
       return clearList();
     case 'backtest:run':
-      return backtestPair(req.ref, req.tf);
+      return backtestPair(req.ref, req.tf, req.save !== false);
     case 'wl:scanNow':
       void scan();
       return { started: true };

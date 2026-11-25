@@ -5,7 +5,7 @@
 export const CHANNEL = 'meme-entry/chart-v1';
 
 export interface ShapeSpec {
-  shape: 'arrow_up' | 'horizontal_ray';
+  shape: 'arrow_up' | 'arrow_down' | 'horizontal_ray';
   /** bar time, unix seconds */
   time: number;
   /** in the chart's unit (price or market cap, USD or quote) */
