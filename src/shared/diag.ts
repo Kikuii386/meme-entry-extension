@@ -1,0 +1,42 @@
+// Shared shapes for the local error log and the diagnostics copy (popup).
+
+export const ERROR_LOG_MAX = 100;
+
+export interface ErrorEntry {
+  /** first time seen */
+  at: number;
+  /** last time seen (repeats are merged) */
+  last: number;
+  source: string;
+  message: string;
+  detail?: string;
+  count: number;
+}
+
+export interface DiagInfo {
+  version: string;
+  schemaVersion: number | null;
+  userAgent: string;
+  settings: unknown;
+  watchlist: { count: number; byChain: Record<string, number>; unsafe: number };
+  meta: unknown;
+  queues: Record<string, { pending: number; waitMs: number }>;
+  cacheEntries: number;
+  errors: ErrorEntry[];
+}
+
+/** Plain-text diagnostics the user can paste into a chat/issue. Contains no wallet or personal data. */
+export function diagText(d: DiagInfo, now = Date.now()): string {
+  const iso = (t: number) => new Date(t).toISOString();
+  const lines = [
+    `Meme Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
+    `UA: ${d.userAgent}`,
+    `settings: ${JSON.stringify(d.settings)}`,
+    `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,
+    `meta: ${JSON.stringify(d.meta)}`,
+    `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
+    `errors (${d.errors.length}):`,
+    ...d.errors.map((e) => `- ${iso(e.last)} [${e.source}] ${e.message}${e.count > 1 ? ` ×${e.count} (ตั้งแต่ ${iso(e.at)})` : ''}${e.detail ? ` · ${e.detail}` : ''}`),
+  ];
+  return lines.join('\n');
+}

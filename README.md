@@ -36,6 +36,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 | Popup → ⭐ Watchlist | วางหลาย CA/ลิงก์ทีเดียว, ตั้งราคาแจ้งเตือน ≥ / ≤ (เด้งครั้งเดียว), เปิด/ปิดแจ้ง setup, เลือก TF ต่อเหรียญ, สแกนตอนนี้, คัดลอกรายชื่อ CA |
 | Popup → 🧪 Backtest | ผล backtest ล่าสุด |
 | Popup → ⚙️ ตั้งค่า | ต้นทุนต่อขา, TF, พารามิเตอร์ทั้งหมดของ Pullback Ladder, latency ของ backtest |
+| Popup → 🩺 วินิจฉัย | error ล่าสุด 100 รายการ (เก็บในเครื่องเท่านั้น) · ปุ่ม **คัดลอกข้อมูลวินิจฉัย** ไว้วางให้คนช่วยดู |
 
 ## กฎโดยย่อ
 
@@ -46,6 +47,13 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - **TF อัตโนมัติ**: 2–24 ชม. → 5m · 1–7 วัน → 15m · > 7 วัน → 1h
 - **เข้าเมื่อครบ 4 ข้อ**: EMA9 > EMA20 และปิดเหนือ EMA20 · low 3 แท่งล่าสุดแตะโซน EMA20/VWAP แล้วยืนได้ · ย่อด้วย volume ต่ำกว่าค่าเฉลี่ย 20 แท่ง · แท่งปิดเขียว
 - **รอก่อน** ถ้า RSI > 80, เขียวติด ≥ 3 แท่งรวม > 20%, ห่าง EMA20 > 15%, ราคาขึ้นแต่ volume หาย, ไส้บนยาว, อยู่ใต้ EMA20 และ VWAP, +500% ใน 24 ชม., Buy/Sell 1h < 0.8
+
+## ความเสถียร (SPEC §9)
+
+- **ข้อมูลไม่ครบ = ไม่มีทางได้ ✅** — ส่วนไหนโหลดไม่ได้หรือรูปแบบผิดขึ้น ❔ และแผงบอกในกล่อง "❔ ข้อมูลที่ขาด" · ท้ายแผงบอกอายุข้อมูลแต่ละแหล่ง
+- ตรวจรูปแบบ response ทุก API · timeout 15 วิ · retry 5xx/network สูงสุด 3 ครั้ง · 429 พักคิวของ API นั้น
+- service worker ถูก kill กลางคันก็ทำต่อได้ (state อยู่ใน storage, handler รันซ้ำได้) · storage มี schema version + migration
+- ถ้ามีอะไรแปลก: popup → 🩺 วินิจฉัย → คัดลอกข้อมูลวินิจฉัย
 
 ## ข้อจำกัดที่ควรรู้
 
@@ -59,21 +67,34 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 ## พัฒนา
 
 ```bash
+npm run check        # lint + typecheck + test + build — ต้องผ่านก่อน commit ทุกครั้ง
 npm test             # vitest (unit + fixture จาก response จริงใน tests/fixtures/)
-npm run typecheck
+npm run lint         # ESLint: ห้าม floating promise / eval / innerHTML / เรียกเครือข่ายนอก http.ts
+npm run check:live   # เรียก API จริง เช็คว่ารูปแบบ response ยังตรง schema (รันเองเป็นครั้งคราว)
 npm run watch        # build ใหม่อัตโนมัติเมื่อแก้ src/ (static/ คัดลอกครั้งเดียวตอนเริ่ม)
-npm run zip          # build แล้วแพ็ก dist/ เป็น meme-entry-extension.zip
 npm run icons        # สร้างไอคอนใน static/icons/ ใหม่
 ```
 
+### ออกเวอร์ชัน
+
+1. เพิ่มหัวข้อ `## [x.y.z] — วันที่` ใน [CHANGELOG.md](CHANGELOG.md) แล้ว commit
+2. `npm run release -- x.y.z` → bump เวอร์ชัน (package.json / lockfile / manifest), รัน `npm run check`, zip `dist/` ไว้ที่ `releases/meme-entry-vx.y.z.zip` (+ `SHA256SUMS`), commit และสร้าง tag `vx.y.z` (ไม่ push ให้)
+3. ลองก่อนได้ด้วย `npm run release -- x.y.z --dry-run`
+
+ย้อนกลับเวอร์ชัน: แตก zip ใน `releases/` แล้ว Load unpacked โฟลเดอร์นั้น
+
 ```
 src/
-  core/        logic ล้วน ไม่แตะ DOM/chrome — indicators, safety, strategy, plan, decide, backtest, settings
-  background/  service worker: API client + คิว rate limit ต่อ host + cache, watchlist scan (chrome.alarms), notifications
+  core/        logic ล้วน ไม่แตะ DOM/chrome — indicators, safety, strategy, plan, decide, backtest, settings,
+               validate + schemas (ตรวจ response), candles (sanitize แท่งเทียน)
+  background/  service worker: http (timeout/retry) + คิว rate limit ต่อ host + cache, storage (schema/migration/quota),
+               errlog, watchlist scan (chrome.alarms), notifications
   content/     แผงบนหน้า Dexscreener (Shadow DOM) — ตรวจ URL ของ SPA ทุก 0.8 วิ
-  popup/       watchlist / backtest / ตั้งค่า
+  popup/       watchlist / backtest / ตั้งค่า / วินิจฉัย
   shared/      message types, DOM helper (ใส่ข้อความด้วย textContent เท่านั้น), ตัว render backtest
 static/        manifest.json, popup.html/css, icons, _locales
+scripts/       build, check-live, release, icons
+releases/      zip ของทุกเวอร์ชันที่ออก (ไว้ย้อนกลับ)
 tests/         vitest + fixtures
 ```
 
@@ -85,4 +106,4 @@ tests/         vitest + fixtures
 
 - รวมกลุ่มกระเป๋าที่เชื่อมกันก่อนคิด holder concentration · เช็คว่าใครถือ position ของ concentrated pool
 - Backtest นอก extension บน universe ที่รวมเหรียญที่ตายแล้ว + walk-forward + Deflated Sharpe / PBO
-- ข้อมูลแท่งเทียนภายในของ Dexscreener (รอคำตอบ — ดู SPEC §10)
+- ข้อมูลแท่งเทียนภายในของ Dexscreener (รอคำตอบ — ดู SPEC §11)

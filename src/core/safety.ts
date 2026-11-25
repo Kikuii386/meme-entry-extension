@@ -91,6 +91,8 @@ export function safetyChecks(
   if (Number.isFinite(ageH)) {
     add('อายุ pool', ageH < MIN_AGE_HOURS ? 'warn' : 'pass',
       ageH < MIN_AGE_HOURS ? `${ageText(ageH)} — ต่ำกว่า 2 ชม. ช่วงที่ rug บ่อยที่สุด` : ageText(ageH));
+  } else {
+    add('อายุ pool', 'unknown', 'Dexscreener ไม่ส่งเวลาสร้าง pool — ถือว่าอาจต่ำกว่า 2 ชม.');
   }
 
   if (!liq) add('สภาพคล่อง', 'fail', 'ไม่มีข้อมูล liquidity (อาจยังอยู่ใน bonding curve หรือ pool มีปัญหา)');
@@ -107,18 +109,24 @@ export function safetyChecks(
       note += ' — เหรียญ MC ใหญ่ ratio ต่ำเป็นเรื่องปกติ';
     }
     add('Liquidity / Market Cap', s, note + (ctx.poolCount > 1 ? ` · รวม ${ctx.poolCount} pool` : ''));
+  } else if (totLiq) {
+    add('Liquidity / Market Cap', 'unknown', 'ไม่มีข้อมูล Market Cap / FDV');
   }
 
 
   const b24 = pair.txns?.h24?.buys || 0;
   const s24 = pair.txns?.h24?.sells || 0;
-  if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot');
+  if (!pair.txns?.h24) add('ขายได้จริงไหม', 'unknown', 'ไม่มีข้อมูลจำนวนซื้อ/ขาย 24 ชม.');
+  else if (b24 > 30 && s24 === 0) add('ขายได้จริงไหม', 'fail', '24 ชม. มีแต่ซื้อ ไม่มีขาย — เสี่ยง honeypot');
   else if (b24 > 30 && s24 < b24 * 0.05) add('ขายได้จริงไหม', 'warn', `ขายน้อยผิดปกติ (${s24} ขาย / ${b24} ซื้อ)`);
   else add('ขายได้จริงไหม', 'pass', `24h: ${b24} ซื้อ / ${s24} ขาย`);
 
   const soc = (pair.info?.socials?.length || 0) + (pair.info?.websites?.length || 0);
   add('โซเชียล / เว็บไซต์', soc ? 'pass' : 'warn',
     soc ? `มี ${soc} ลิงก์ (เข้าไปดูเองว่าคนจริงหรือบอท)` : 'ไม่มีลิงก์โซเชียลบน Dexscreener');
+
+  // inputs of the market "wait" flags (Buy/Sell 1h) — Dexscreener always sends txns, so a gap means broken data
+  if (!pair.txns?.h1) add('ข้อมูลตลาด 1 ชม.', 'unknown', 'ไม่มีจำนวนซื้อ/ขาย 1 ชม. — เช็คแรงขายไม่ได้');
 
   if (pair.chainId === 'solana') solanaChecks(add, pair, rug, ageH);
   else if (CHAIN_TO_HP[pair.chainId]) evmChecks(add, hp);
@@ -138,6 +146,11 @@ function solanaChecks(add: Add, pair: DexPair, rug: RugResult | null, ageH: numb
   if (rug.full) {
     add('Mint authority', d.mintAuthority ? 'fail' : 'pass', d.mintAuthority ? 'ยังเปิด — dev ผลิตเหรียญเพิ่มได้' : 'ปิดแล้ว');
     add('Freeze authority', d.freezeAuthority ? 'fail' : 'pass', d.freezeAuthority ? 'ยังเปิด — dev แช่แข็งกระเป๋าได้' : 'ปิดแล้ว');
+  } else {
+    const why = 'RugCheck ส่งได้แค่ข้อมูลสรุป — เช็คเองใน RugCheck';
+    add('Mint authority', 'unknown', why);
+    add('Freeze authority', 'unknown', why);
+    add('การกระจายของ Holder', 'unknown', why);
   }
   const lp = lpLocked(d, pair.pairAddress);
   if (isConcentrated(pair, lp?.marketType)) {
@@ -176,12 +189,18 @@ function evmChecks(add: Add, hp: HoneypotResult | null): void {
   } else {
     const d = hp.data || {};
     const isHP = d.honeypotResult?.isHoneypot;
-    add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้');
+    if (typeof isHP !== 'boolean' || d.simulationSuccess === false) {
+      add('Honeypot', isHP === true ? 'fail' : 'unknown', isHP === true ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายไม่สำเร็จ — เช็คเองที่ honeypot.is');
+    } else {
+      add('Honeypot', isHP ? 'fail' : 'pass', isHP ? 'จำลองแล้วขายไม่ได้!' : 'จำลองซื้อ-ขายได้');
+    }
     const bt = d.simulationResult?.buyTax;
     const st = d.simulationResult?.sellTax;
-    if (st != null) {
+    if (st != null && Number.isFinite(st)) {
       add('ภาษีซื้อ / ขาย', st > 10 ? 'fail' : st > 5 ? 'warn' : 'pass',
         `ซื้อ ${(Number(bt) || 0).toFixed(1)}% / ขาย ${Number(st).toFixed(1)}%`);
+    } else {
+      add('ภาษีซื้อ / ขาย', 'unknown', 'ไม่มีผลจำลองภาษี');
     }
     if (d.contractCode && d.contractCode.openSource === false) add('Source code', 'warn', 'สัญญาไม่เปิดเผย source code');
   }

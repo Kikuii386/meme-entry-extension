@@ -53,6 +53,7 @@ describe('watchlist (background)', () => {
     await wl.scan();
     expect(env.notifications).toHaveLength(0);
     state.price = '0.0031';
+    (await import('../src/background/api')).cache.clear(); // real scans are ≥ 1 min apart (pair TTL 30 s)
     await wl.scan();
     expect(env.notifications).toHaveLength(1);
     expect(env.notifications[0].title).toContain('ถึง');
@@ -92,5 +93,31 @@ describe('scan budget', () => {
     expect(chartsPerCycle(2)).toBe(17);
     expect(chartsPerCycle(5)).toBe(45);
     expect(chartCycleInfo(50, 50, 2)).toContain('ทุก ~6 นาที');
+  });
+});
+
+describe('watchlist fail-safe', () => {
+  beforeEach(() => vi.resetModules());
+
+  it('a setup shows ✅ only when safety fully passed; otherwise 🟡 (incl. unknown)', async () => {
+    installChromeMock();
+    const cs = pullbackSeries();
+    const shift = Math.floor(Date.now() / 1000) - cs[cs.length - 1].t - 30;
+    for (const c of cs) c.t += shift;
+    mockFetch({ price: '0.002', candles: cs });
+    const wl = await import('../src/background/watchlist');
+    const { DEFAULT_SETTINGS } = await import('../src/core/settings');
+    const { normalizeItem } = await import('../src/shared/watch');
+    const item = (safe: 'pass' | 'warn' | null) =>
+      normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe, created: Date.now() - 10 * 3600_000 })!;
+    expect((await wl.checkChart(item('pass'), DEFAULT_SETTINGS, undefined)).status).toMatch(/^5m: ✅/);
+    for (const safe of ['warn', null] as const) {
+      const r = await wl.checkChart(item(safe), DEFAULT_SETTINGS, undefined);
+      expect(r.status).toMatch(/^5m: 🟡/);
+      expect(r.notify![0]).toMatch(/^🟡/);
+    }
+    // unknown pool age: never scanned on auto TF
+    const noAge = normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe: 'pass', created: null })!;
+    expect((await wl.checkChart(noAge, DEFAULT_SETTINGS, undefined)).status).toContain('ไม่ทราบอายุ pool');
   });
 });

@@ -73,8 +73,10 @@ export class RateQueue {
         try {
           task.resolve(await task.fn());
         } catch (e) {
-          if (this.pauseOn429Ms && e instanceof HttpError && e.status === 429) {
-            this.pauseUntil = this.clock.now() + this.pauseOn429Ms;
+          if (e instanceof HttpError && e.status === 429) {
+            // honour Retry-After when it asks for longer, capped at 5 minutes
+            const ms = Math.min(5 * 60_000, Math.max(this.pauseOn429Ms, e.retryAfterMs ?? 0));
+            this.pauseUntil = Math.max(this.pauseUntil, this.clock.now() + ms);
           }
           task.reject(e);
         }

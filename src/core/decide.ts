@@ -6,14 +6,18 @@ import type { CheckItem, Verdict } from './types';
 /**
  * Verdict priority (SPEC §4–5):
  *  ❌ any safety fail → overrides everything
- *  ⏳ pool < 2h, no/insufficient/stale chart, or any wait flag
- *  ✅ setup and every check passes · 🟡 setup with warnings/unknowns
+ *  ⏳ pool < 2h or of unknown age, no/insufficient/stale chart, or any wait flag
+ *  ✅ setup and every check passes · 🟡 setup with warnings/unknowns (❔) or thin chart data
+ *  Fail-safe: any missing / malformed data is a ❔ item — never ✅.
  *  ⏳ otherwise (no setup yet)
  */
 export function decide(safety: CheckItem[], chart: ChartAnalysis | null, ageH: number, mflags: string[]): Verdict {
   const fails = safety.filter((x) => x.status === 'fail');
   const warns = safety.filter((x) => x.status === 'warn' || x.status === 'unknown');
   if (fails.length) return { cls: 'no', title: '❌ ไม่ควรเข้า', sub: 'ไม่ผ่านเช็คความปลอดภัย: ' + fails.map((f) => f.label).join(', ') };
+  if (!Number.isFinite(ageH)) {
+    return { cls: 'wait', title: '⏳ ไม่ทราบอายุ pool', sub: 'Dexscreener ไม่ส่งเวลาสร้าง pool — ไม่ให้สัญญาณ เพราะอาจเป็น pool อายุ < 2 ชม.' };
+  }
   if (ageH < MIN_AGE_HOURS) {
     return { cls: 'wait', title: '⏳ pool เพิ่งเปิด (< 2 ชม.)', sub: 'rug ส่วนใหญ่เกิดในช่วงนี้ — ยังไม่ให้สัญญาณ รอให้อายุเกิน 2 ชม.' };
   }
@@ -27,10 +31,11 @@ export function decide(safety: CheckItem[], chart: ChartAnalysis | null, ageH: n
   const avoid = [...(chart.signal?.waits ?? []), ...mflags];
   if (avoid.length) return { cls: 'wait', title: '⏳ รอก่อน', sub: avoid.join(' • ') };
   if (chart.setup) {
-    const extra = warns.length ? ' • ข้อควรระวัง: ' + warns.map((w) => w.label).join(', ') : '';
+    const cautions = [...warns.map((w) => w.label), ...(chart.dataWarnings ?? [])];
+    const extra = cautions.length ? ' • ข้อควรระวัง: ' + cautions.join(', ') : '';
     return {
-      cls: warns.length ? 'caution' : 'go',
-      title: warns.length ? '🟡 เข้าได้ — มีข้อควรระวัง' : '✅ เข้าได้ตาม setup',
+      cls: cautions.length ? 'caution' : 'go',
+      title: cautions.length ? '🟡 เข้าได้ — มีข้อควรระวัง' : '✅ เข้าได้ตาม setup',
       sub: `${chart.setup.name}: ${chart.setup.detail}${extra}`,
     };
   }

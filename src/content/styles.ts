@@ -69,4 +69,6 @@ ul.legend { margin:6px 0 0; padding-left:16px; color:var(--muted); font-size:11.
 th, td { text-align:right; padding:3px 3px; border-bottom:1px solid var(--line); white-space:nowrap; }
 th:first-child, td:first-child { text-align:left; }
 th { color:var(--muted); font-weight:500; }
+.missing { border:1px dashed var(--line); border-radius:8px; padding:6px 8px; }
+.missing ul { margin:4px 0 0; padding-left:18px; color:var(--muted); font-size:11.5px; }
 `;

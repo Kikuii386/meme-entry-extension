@@ -39,6 +39,11 @@ export function ladderPlan(
   costPerLegFrac: number,
   p: StrategyParams,
 ): LadderPlan {
+  if (!(entry > 0) || !Number.isFinite(entry)) throw new RangeError(`ladderPlan: entry ต้องเป็นราคา > 0 (ได้ ${entry})`);
+  // numeric guards: a missing/NaN ATR or zone falls back to the fixed-% SL below
+  if (!(atr >= 0) || !Number.isFinite(atr)) atr = 0;
+  if (!(zoneLow > 0) || !Number.isFinite(zoneLow)) zoneLow = entry;
+  if (!(tfSec > 0)) tfSec = 300;
   let sl = Math.min(zoneLow * (1 - p.zoneBuffer), entry - p.slAtrMult * atr);
   if (!(sl < entry) || !(sl > 0)) sl = entry * (1 - Math.min(0.15, p.maxSlFrac)); // degenerate ATR / zone
   const riskFrac = (entry - sl) / entry;

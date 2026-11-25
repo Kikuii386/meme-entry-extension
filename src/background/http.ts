@@ -1,22 +1,106 @@
+// HTTP with a hard timeout, typed errors and retry policy (SPEC "Stability requirements"):
+//  - timeout 15 s per attempt
+//  - retry 5xx / network / timeout with exponential backoff + jitter, at most 3 retries
+//  - 429 is retried too, but only after the per-host queue has paused (see queue.ts)
+//  - 4xx (other than 429) and schema mismatches are never retried
+
+import { SchemaError } from '../core/validate';
+
+export const TIMEOUT_MS = 15_000;
+export const MAX_RETRIES = 3;
+export const BACKOFF_BASE_MS = 1_000;
+
+const host = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
 export class HttpError extends Error {
-  constructor(readonly status: number, url: string) {
-    super(`HTTP ${status} (${new URL(url).host})`);
+  /** from a Retry-After header, when the server sent one */
+  readonly retryAfterMs: number | null;
+  constructor(readonly status: number, url: string, retryAfter?: string | null) {
+    super(`HTTP ${status} (${host(url)})`);
     this.name = 'HttpError';
+    this.retryAfterMs = parseRetryAfter(retryAfter);
+  }
+}
+export class TimeoutError extends Error {
+  constructor(url: string, ms: number) {
+    super(`timeout ${Math.round(ms / 1000)} วิ (${host(url)})`);
+    this.name = 'TimeoutError';
+  }
+}
+export class NetworkError extends Error {
+  constructor(url: string, cause: unknown) {
+    super(`เชื่อมต่อไม่ได้ (${host(url)}): ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = 'NetworkError';
   }
 }
 
-export async function getJSON<T = unknown>(url: string, timeoutMs = 15000): Promise<T> {
+export function parseRetryAfter(v: string | null | undefined, now = Date.now()): number | null {
+  if (!v) return null;
+  const s = Number(v);
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? Math.max(0, t - now) : null;
+}
+
+export async function getJSON(url: string, timeoutMs = TIMEOUT_MS): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' } });
-    if (!r.ok) throw new HttpError(r.status, url);
-    return (await r.json()) as T;
-  } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new Error(`timeout (${new URL(url).host})`);
-    throw e;
+    let r: Response;
+    try {
+      r = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' }, credentials: 'omit' });
+    } catch (e) {
+      if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
+      throw new NetworkError(url, e);
+    }
+    if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'));
+    try {
+      return await r.json();
+    } catch {
+      if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
+      throw new SchemaError(host(url), '', 'JSON', 'ข้อความที่ไม่ใช่ JSON');
+    }
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export function isRetryable(e: unknown): boolean {
+  if (e instanceof HttpError) return e.status === 429 || e.status >= 500;
+  return e instanceof TimeoutError || e instanceof NetworkError;
+}
+
+/** attempt 0, 1, 2 → ~1 s, ~2 s, ~4 s, each scaled by a random 0.5–1.5 (jitter) */
+export function backoffMs(attempt: number, random: () => number = Math.random, base = BACKOFF_BASE_MS): number {
+  return Math.round(base * 2 ** attempt * (0.5 + random()));
+}
+
+export interface RetryOptions {
+  retries?: number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+  onRetry?: (attempt: number, e: unknown, waitMs: number) => void;
+}
+
+export async function withRetry<T>(fn: () => Promise<T>, o: RetryOptions = {}): Promise<T> {
+  const retries = o.retries ?? MAX_RETRIES;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (attempt >= retries || !isRetryable(e)) throw e;
+      // 429: the host queue already paused itself; just add the jittered backoff on top
+      const wait = backoffMs(attempt, o.random);
+      o.onRetry?.(attempt + 1, e, wait);
+      await sleep(wait);
+    }
   }
 }
 

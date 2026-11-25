@@ -2,10 +2,19 @@ import { parsePairPath } from '../core/parse';
 import type { TfKey, TfSetting } from '../core/types';
 import { renderBacktest } from '../shared/backtestView';
 import { h } from '../shared/dom';
-import { send, type PairRef } from '../shared/messages';
-import { Panel } from './panel';
+import { reportError, send, type PairRef } from '../shared/messages';
+import { claimInstance, contextAlive } from './guard';
+import { Panel, PANEL_TAG } from './panel';
+
+// Content script rules (SPEC "Stability requirements"):
+//  - reads only the URL — never Dexscreener's DOM, which can change any day
+//  - the panel lives in a closed Shadow DOM
+//  - SPA navigation: Navigation API events + URL polling as the fallback
+//  - one panel only: a second copy of this script does nothing, and a copy whose
+//    extension was reloaded (context gone) tears itself down
 
 const UI_KEY = 'panelUi';
+
 const REFRESH_MS = 120_000;
 
 let current: PairRef | null = null;
@@ -43,6 +52,18 @@ async function saveUi(): Promise<void> {
   }
 }
 
+let stopped = false;
+const timers: ReturnType<typeof setInterval>[] = [];
+
+/** Extension reloaded / uninstalled: stop everything and remove the panel. */
+function stop(): void {
+  if (stopped) return;
+  stopped = true;
+  timers.forEach(clearInterval);
+  window.removeEventListener('popstate', checkUrl);
+  panel.destroy();
+}
+
 async function load(ref: PairRef): Promise<void> {
   const my = ++seq;
   const tf = panel.state.tf === 'auto' ? undefined : (panel.state.tf as TfKey);
@@ -57,6 +78,7 @@ async function load(ref: PairRef): Promise<void> {
     if (my !== seq) return;
     panel.set({ full, loading: null });
   } catch (e) {
+    if (!contextAlive()) return stop();
     if (my === seq) panel.set({ error: errText(e), loading: null });
   }
 }
@@ -89,6 +111,8 @@ const sameRef = (a: PairRef | null, b: PairRef | null) =>
 
 /** Dexscreener is a SPA: poll the URL instead of relying on page events (isolated world can't hook history). */
 function checkUrl(): void {
+  if (stopped) return;
+  if (!contextAlive()) return stop();
   const ref = parsePairPath(location.pathname);
   if (sameRef(ref, current) || (!ref && !current)) return;
   current = ref;
@@ -102,6 +126,9 @@ function checkUrl(): void {
 }
 
 async function init(): Promise<void> {
+  if (!claimInstance(window as unknown as Record<string, unknown>, () => !stopped && contextAlive())) return;
+  // panels left by an earlier (now dead) copy of the extension
+  for (const el of document.querySelectorAll(PANEL_TAG)) el.remove();
   try {
     const r = await chrome.storage.local.get(UI_KEY);
     const ui = r[UI_KEY] as { collapsed?: boolean; tf?: TfSetting } | undefined;
@@ -110,15 +137,18 @@ async function init(): Promise<void> {
     /* ignore */
   }
   checkUrl();
-  setInterval(checkUrl, 800);
+  timers.push(setInterval(checkUrl, 800));
   window.addEventListener('popstate', checkUrl);
-  // settings (position size, costs, strategy) affect the checklist and plan → re-run
+  // Navigation API (Chrome 102+) fires on SPA route changes; polling stays as the fallback
+  const nav = (window as unknown as { navigation?: EventTarget }).navigation;
+  nav?.addEventListener?.('navigatesuccess', () => setTimeout(checkUrl, 0));
+  // settings (costs, strategy) affect the checklist and plan → re-run
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.settings && current) void load(current);
+    if (!stopped && area === 'local' && changes.settings && current) void load(current);
   });
-  setInterval(() => {
+  timers.push(setInterval(() => {
     if (current && document.visibilityState === 'visible' && !panel.state.collapsed && !panel.state.loading) void load(current);
-  }, REFRESH_MS);
+  }, REFRESH_MS));
 }
 
-void init();
+init().catch((e) => reportError('content: init', e));

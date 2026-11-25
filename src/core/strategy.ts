@@ -1,3 +1,4 @@
+import { MAX_GAP_RATIO, sanitizeCandles, type CandleQuality } from './candles';
 import { TFS } from './chains';
 import { atrArr, emaArr, mean, rsiArr, vwapArr, type Series } from './indicators';
 import { ladderPlan, type LadderPlan } from './plan';
@@ -114,6 +115,10 @@ export function marketFlags(pair: DexPair): string[] {
 export interface ChartAnalysis {
   insufficient?: true;
   bars: number;
+  /** what sanitizeCandles had to fix */
+  quality?: CandleQuality;
+  /** data-quality problems that cap the verdict at 🟡 (❔) */
+  dataWarnings?: string[];
   stale?: boolean;
   staleMin?: number;
   /** open time of the last closed bar (used for alert de-duplication) */
@@ -134,12 +139,17 @@ export interface AnalyzeOptions {
 }
 
 /** Live analysis: decide on the last CLOSED bar (n − 2); the last bar is still forming. */
-export function analyzeChart(cs: Candle[], tfKey: TfKey, opt: AnalyzeOptions): ChartAnalysis {
+export function analyzeChart(raw: Candle[], tfKey: TfKey, opt: AnalyzeOptions): ChartAnalysis {
+  const tfSec = TFS[tfKey].sec;
+  const { candles: cs, quality } = sanitizeCandles(raw, tfSec);
   const n = cs.length;
-  if (n < MIN_BARS) return { insufficient: true, bars: n };
+  if (n < MIN_BARS) return { insufficient: true, bars: n, quality };
   const p = opt.strategy ?? DEFAULT_STRATEGY;
   const nowSec = opt.nowSec ?? Date.now() / 1000;
-  const tfSec = TFS[tfKey].sec;
+  const dataWarnings: string[] = [];
+  if (quality.gapRatio > MAX_GAP_RATIO) {
+    dataWarnings.push(`แท่งเทียนขาดช่วง ${Math.round(quality.gapRatio * 100)}% (ไม่มีการเทรด — เติมเป็นแท่งราคาเดิม)`);
+  }
   const ind = computeIndicators(cs);
   const i = n - 2;
   const sig = evaluateBar(ind, i, p);
@@ -147,6 +157,8 @@ export function analyzeChart(cs: Candle[], tfKey: TfKey, opt: AnalyzeOptions): C
   const atr = ind.atr[i] ?? 0;
   const res: ChartAnalysis = {
     bars: n,
+    quality,
+    dataWarnings,
     staleMin: Math.round((nowSec - cs[n - 1].t) / 60),
     stale: nowSec - cs[n - 1].t > Math.max(4 * tfSec, 1800),
     barTime: cs[i].t,

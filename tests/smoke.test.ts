@@ -14,3 +14,27 @@ describe('manifest', () => {
     ]);
   });
 });
+
+describe('release hygiene', () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  const man = JSON.parse(readFileSync('static/manifest.json', 'utf8'));
+
+  it('one version everywhere (package.json, lockfile, manifest)', () => {
+    expect(man.version).toBe(pkg.version);
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages[''].version).toBe(pkg.version);
+  });
+  it('no runtime dependencies; dev dependencies pinned to exact versions', () => {
+    expect(pkg.dependencies ?? {}).toEqual({});
+    for (const [name, v] of Object.entries(pkg.devDependencies as Record<string, string>)) {
+      expect(`${name}@${v}`).toMatch(/@\d+\.\d+\.\d+$/);
+    }
+  });
+  it('the CHANGELOG has an entry for the current version', () => {
+    expect(readFileSync('CHANGELOG.md', 'utf8')).toContain(`## [${pkg.version}]`);
+  });
+  it('no remote code: CSP allows only bundled scripts', () => {
+    expect(man.content_security_policy.extension_pages).toMatch(/^script-src 'self'; object-src 'self'$/);
+  });
+});

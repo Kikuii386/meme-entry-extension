@@ -1,28 +1,42 @@
 // Minimal in-memory chrome.* for background tests.
 type Listener = (changes: Record<string, { newValue?: unknown; oldValue?: unknown }>, area: string) => void;
 
-export function installChromeMock() {
+export interface ChromeEnv {
+  store: Record<string, unknown>;
+  alarms: Map<string, { name: string; periodInMinutes?: number }>;
+  notifications: { id: string; title: string; message: string }[];
+  /** return an Error to make the next storage.set throw it (e.g. simulate "QUOTA_BYTES quota exceeded") */
+  failSet: ((obj: Record<string, unknown>) => Error | null) | null;
+}
+
+export function installChromeMock(): ChromeEnv {
   const store: Record<string, unknown> = {};
   const listeners: Listener[] = [];
   const alarms = new Map<string, { name: string; periodInMinutes?: number }>();
   const notifications: { id: string; title: string; message: string }[] = [];
   const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+  const env: ChromeEnv = { store, alarms, notifications, failSet: null };
   const chromeMock = {
     storage: {
       local: {
-        async get(keys?: string | string[]) {
+        async get(keys?: string | string[] | null) {
           const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys];
           const out: Record<string, unknown> = {};
           for (const k of ks) if (k in store) out[k] = clone(store[k]);
           return out;
         },
         async set(obj: Record<string, unknown>) {
+          const err = env.failSet?.(obj);
+          if (err) throw err;
           const changes: Record<string, { newValue?: unknown; oldValue?: unknown }> = {};
           for (const [k, v] of Object.entries(obj)) {
             changes[k] = { oldValue: store[k], newValue: v };
             store[k] = clone(v);
           }
           listeners.forEach((l) => l(changes, 'local'));
+        },
+        async remove(keys: string | string[]) {
+          for (const k of Array.isArray(keys) ? keys : [keys]) delete store[k];
         },
       },
       onChanged: { addListener: (l: Listener) => listeners.push(l) },
@@ -34,13 +48,28 @@ export function installChromeMock() {
       onAlarm: { addListener() {} },
     },
     notifications: {
-      async create(id: string, o: { title: string; message: string }) { notifications.push({ id, title: o.title, message: o.message }); return id; },
+      async create(id: string, o: { title: string; message: string }) {
+        const i = notifications.findIndex((n) => n.id === id); // same id replaces (like Chrome)
+        if (i >= 0) notifications.splice(i, 1);
+        notifications.push({ id, title: o.title, message: o.message });
+        return id;
+      },
       async clear() { return true; },
       onClicked: { addListener() {} },
     },
     tabs: { async create() {} },
-    runtime: { async getPlatformInfo() { return {}; } },
+    runtime: {
+      id: 'test-extension',
+      async getPlatformInfo() { return {}; },
+      getManifest() { return { version: '0.0.0-test' }; },
+      async sendMessage() { return { ok: true, data: null }; },
+      onMessage: { addListener() {} },
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+    },
   };
   (globalThis as unknown as { chrome: unknown }).chrome = chromeMock;
-  return { store, alarms, notifications };
+  return env;
 }
+
+export const quotaError = () => new Error('Resource::kQuotaBytes quota exceeded');

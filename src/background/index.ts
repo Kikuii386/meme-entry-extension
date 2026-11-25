@@ -1,13 +1,37 @@
+// Service worker entry. MV3 notes:
+//  - listeners are registered synchronously at top level (the worker can be woken by any of them)
+//  - nothing important is kept only in memory; `ready` migrates storage and recovers
+//    unfinished work every time a new worker instance starts
 import type { ParsedInput } from '../core/parse';
+import { normalizeSettings } from '../core/settings';
+import type { DiagInfo } from '../shared/diag';
 import type { PairRef, Request, Response } from '../shared/messages';
+import { normalizeList, normalizeMeta } from '../shared/watch';
 import { runFull, runSafety } from './analyze';
-import { queues } from './api';
-import { errMsg } from './http';
-import { KEYS, loadSettings } from './storage';
+import { cache, queues } from './api';
 import { backtestPair } from './backtest';
-import { addRef, ALARM, bulkAdd, clearList, onNotificationClick, removeItem, scan, syncAlarm, updateItem } from './watchlist';
+import { clearErrors, logError } from './errlog';
+import { errMsg } from './http';
+import { KEYS, runMigrations } from './storage';
+import {
+  addRef, ALARM, bulkAdd, clearList, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+} from './watchlist';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
+
+// ---- start-up: migrate, then recover; handlers wait for it ----
+const ready: Promise<void> = (async () => {
+  try {
+    await runMigrations();
+  } catch (e) {
+    void logError('migration', e);
+  }
+  try {
+    await recoverAfterRestart();
+  } catch (e) {
+    void logError('startup', e);
+  }
+})();
 
 // ---- keep the MV3 service worker alive while API queues have work ----
 // (a queued GeckoTerminal call can wait tens of seconds; calling an extension API resets the idle timer)
@@ -25,12 +49,33 @@ for (const q of Object.values(queues)) {
   };
 }
 
+async function diagnostics(): Promise<DiagInfo> {
+  const r = await chrome.storage.local.get([KEYS.schema, KEYS.settings, KEYS.watchlist, KEYS.wlMeta, KEYS.errors]);
+  const list = normalizeList(r[KEYS.watchlist]);
+  const byChain: Record<string, number> = {};
+  for (const w of list) byChain[w.chain] = (byChain[w.chain] ?? 0) + 1;
+  const { bulk, ...meta } = normalizeMeta(r[KEYS.wlMeta]);
+  return {
+    version: chrome.runtime.getManifest().version,
+    schemaVersion: typeof r[KEYS.schema] === 'number' ? (r[KEYS.schema] as number) : null,
+    userAgent: navigator.userAgent,
+    settings: normalizeSettings(r[KEYS.settings]),
+    watchlist: { count: list.length, byChain, unsafe: list.filter((w) => w.safe === 'fail').length },
+    meta: { ...meta, bulk: bulk ? { ...bulk, pending: bulk.pending.length } : null },
+    queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
+    cacheEntries: cache.size,
+    errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
+  };
+}
+
 async function handle(req: Request): Promise<unknown> {
+  await ready;
   switch (req.type) {
     case 'analyze:safety':
-      return runSafety(toInput(req.ref), await loadSettings());
+      return runSafety(toInput(req.ref), normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]));
     case 'analyze:full': {
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), await loadSettings(), 'high', req.tf);
+      const settings = normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', req.tf);
       return res;
     }
     case 'wl:add':
@@ -38,7 +83,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'wl:bulkAdd':
       return bulkAdd(req.text);
     case 'wl:update':
-      return updateItem(req.id, req.patch as Parameters<typeof updateItem>[1]);
+      return updateItem(req.id, req.patch);
     case 'wl:remove':
       return removeItem(req.id);
     case 'wl:clear':
@@ -48,6 +93,13 @@ async function handle(req: Request): Promise<unknown> {
     case 'wl:scanNow':
       void scan();
       return { started: true };
+    case 'diag:get':
+      return diagnostics();
+    case 'diag:clear':
+      return clearErrors();
+    case 'diag:log':
+      // errors from the content script / popup (their own code only), kept locally
+      return logError(String(req.source).slice(0, 40), String(req.message).slice(0, 500), req.detail?.slice(0, 300));
     default:
       throw new Error(`unknown message ${(req as { type: string }).type}`);
   }
@@ -56,27 +108,34 @@ async function handle(req: Request): Promise<unknown> {
 chrome.runtime.onMessage.addListener((req: Request, _sender, sendResponse: (r: Response<unknown>) => void) => {
   handle(req).then(
     (data) => sendResponse({ ok: true, data }),
-    (e) => sendResponse({ ok: false, error: errMsg(e) }),
+    (e) => {
+      // diag:* failures are not logged: the popup re-reads the log on every change (would loop)
+      if (!String(req?.type).startsWith('diag:')) void logError(`message ${req?.type}`, e);
+      sendResponse({ ok: false, error: errMsg(e) });
+    },
   );
   return true; // async response
 });
 
-// ---- watchlist scheduling ----
+// ---- watchlist scheduling (alarms survive worker restarts; the handler is idempotent) ----
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === ALARM) void scan();
+  if (a.name !== ALARM) return;
+  void ready.then(() => {
+    void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
+    return scan();
+  });
 });
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes[KEYS.settings]) void syncAlarm();
+  if (area === 'local' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
 });
-async function boot(): Promise<void> {
-  // a worker killed mid-scan leaves the flag set
-  const r = await chrome.storage.local.get(KEYS.wlMeta);
-  const meta = r[KEYS.wlMeta] as { scanning?: boolean; bulk?: { running?: boolean } } | undefined;
-  if (meta?.scanning || meta?.bulk?.running) {
-    await chrome.storage.local.set({ [KEYS.wlMeta]: { ...meta, scanning: false, scanStatus: '', bulk: meta.bulk ? { ...meta.bulk, running: false } : null } });
-  }
-  await syncAlarm();
-}
-chrome.runtime.onInstalled.addListener(() => void boot());
-chrome.runtime.onStartup.addListener(() => void boot());
+chrome.runtime.onInstalled.addListener(() => void ready);
+chrome.runtime.onStartup.addListener(() => void ready);
+
+// ---- anything that escapes a handler ends up in the local error log ----
+const scope = globalThis as unknown as Partial<Pick<EventTarget, 'addEventListener'>>;
+scope.addEventListener?.('unhandledrejection', (ev) => void logError('worker (unhandled)', (ev as PromiseRejectionEvent).reason));
+scope.addEventListener?.('error', (ev) => void logError('worker (error)', (ev as ErrorEvent).error ?? (ev as ErrorEvent).message));
+
+/** for tests: resolves once start-up (migration + recovery) is done */
+export const whenReady = () => ready;

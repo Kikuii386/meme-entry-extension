@@ -207,7 +207,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
     const far = { ...chart, plan: ladderPlan(1, 0.5, 0.05, 300, COST, DEFAULT_STRATEGY) };
     const r: FullResult = {
-      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [],
+      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], missing: [], asOf: {},
       verdict: decide(PASS, chart, 48, []),
     };
     const text = renderSetup(r).textContent ?? '';
@@ -228,7 +228,10 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     walk(join(process.cwd(), 'src'));
     walk(join(process.cwd(), 'static'));
     const offenders = files.filter((f) => {
-      const s = readFileSync(f, 'utf8').replaceAll('ยังไม่รวม slippage ตามขนาดไม้', '');
+      const s = readFileSync(f, 'utf8')
+        .replaceAll('ยังไม่รวม slippage ตามขนาดไม้', '')
+        // the v1 → v2 storage migration has to name the legacy fields it deletes
+        .replace('const { positionUsd: _p, liquidityUsd: _l, ...rest } = bt;', '');
       return /positionUsd|sizeUsd|lossUsd|liquidityUsd|ขนาดไม้|เงินที่เสียถ้า|ไม้เล็ก/.test(s);
     });
     expect(offenders).toEqual([]);

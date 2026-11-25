@@ -58,6 +58,8 @@ export interface PoolContext {
   poolCount: number;
   /** number of other pools returned for the token */
   others: number;
+  /** ms epoch when the Dexscreener data was fetched */
+  fetchedAt?: number;
 }
 
 export interface RugHolder {
@@ -76,8 +78,9 @@ export interface RugMarket {
 }
 
 export interface RugReport {
-  mintAuthority?: string | null;
-  freezeAuthority?: string | null;
+  /** null = revoked; a pubkey string or the authority's account object = still enabled */
+  mintAuthority?: string | Record<string, unknown> | null;
+  freezeAuthority?: string | Record<string, unknown> | null;
   rugged?: boolean;
   risks?: { name: string; level?: string; description?: string }[] | null;
   topHolders?: RugHolder[] | null;
@@ -87,14 +90,15 @@ export interface RugReport {
 }
 
 /** full = /report succeeded; otherwise /report/summary (no authorities/holders). */
-export type RugResult = { full: boolean; data: RugReport } | { error: string };
+export type RugResult = { full: boolean; data: RugReport; at?: number } | { error: string };
 
 export interface HoneypotReport {
+  simulationSuccess?: boolean;
   honeypotResult?: { isHoneypot?: boolean };
   simulationResult?: { buyTax?: number; sellTax?: number };
-  contractCode?: { openSource?: boolean };
+  contractCode?: { openSource?: boolean } | null;
 }
-export type HoneypotResult = { data: HoneypotReport } | { error: string };
+export type HoneypotResult = { data: HoneypotReport; at?: number } | { error: string };
 
 export type VerdictClass = 'no' | 'wait' | 'caution' | 'go';
 export interface Verdict {

@@ -2,6 +2,7 @@ import { parseGtOhlcv } from '../src/core/candles';
 import { pickTF } from '../src/core/chains';
 import { esc, fmtPrice, fmtUsd, safeUrl } from '../src/core/format';
 import { parseInput, parseMany, parsePairPath } from '../src/core/parse';
+import { SchemaError } from '../src/core/validate';
 import { fixture } from './helpers';
 
 describe('parseInput', () => {
@@ -43,7 +44,10 @@ describe('pickTF', () => {
     expect(pickTF(2)).toBe('5m');
     expect(pickTF(30)).toBe('15m');
     expect(pickTF(200)).toBe('1h');
-    expect(pickTF(Infinity)).toBe('1h');
+    expect(pickTF(1e6)).toBe('1h');
+    // unknown age (missing pairCreatedAt) → no auto TF, same as "too young"
+    expect(pickTF(NaN)).toBeNull();
+    expect(pickTF(Infinity)).toBeNull();
   });
 });
 
@@ -54,9 +58,9 @@ describe('parseGtOhlcv', () => {
     for (let i = 1; i < cs.length; i++) expect(cs[i].t).toBeGreaterThan(cs[i - 1].t);
     expect(cs[0].h).toBeGreaterThanOrEqual(cs[0].l);
   });
-  it('handles garbage', () => {
-    expect(parseGtOhlcv(null)).toEqual([]);
-    expect(parseGtOhlcv({ data: { attributes: { ohlcv_list: [[1, 'x']] } } })).toEqual([]);
+  it('rejects malformed responses instead of guessing', () => {
+    expect(() => parseGtOhlcv(null)).toThrow(SchemaError);
+    expect(() => parseGtOhlcv({ data: { attributes: { ohlcv_list: [[1, 'x']] } } })).toThrow(/data.attributes.ohlcv_list\[0\] — ต้องเป็น array\(6\)/);
   });
 });
 

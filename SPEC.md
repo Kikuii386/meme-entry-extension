@@ -174,7 +174,73 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 ---
 
-## 9. ลำดับงาน
+## 9. Stability requirements
+
+ก่อนออกเวอร์ชันใช้จริง **ความเสถียรสำคัญกว่าฟีเจอร์** — ทุกข้อด้านล่างต้องมี test ยืนยัน
+
+### Fail-safe
+- ข้อมูลส่วนไหนโหลดไม่ได้หรือผิดรูปแบบ → รายการนั้นเป็น **❔** และ **ห้ามได้ ✅ ทุกกรณี** (❔ ลด verdict เหลือ 🟡 อย่างดีที่สุด)
+- แผงต้องแสดง **"❔ ข้อมูลที่ขาด"** ว่าขาดส่วนไหน (RugCheck, Honeypot.is, แท่งเทียน, อายุ pool, Market Cap, txns ฯลฯ)
+- กรณีเฉพาะ:
+  - ไม่ทราบอายุ pool (ไม่มี `pairCreatedAt`) → ถือว่าอาจ < 2 ชม. → ⏳ และไม่ดึงกราฟแบบ TF อัตโนมัติ
+  - RugCheck ได้แค่ summary → Mint / Freeze / Holder เป็น ❔
+  - Honeypot.is จำลองไม่สำเร็จ / ไม่มีผลภาษี → ❔
+  - แท่งเทียนขาดช่วง > 25% → ❔ (🟡 อย่างดีที่สุด)
+  - ไม่มี `txns` (Dexscreener ส่งเสมอ ถ้าหายแปลว่าข้อมูลเสีย) → ❔ · `priceChange` ที่ขาดบางช่วงถือว่าปกติ (Dexscreener ไม่ส่งช่วงที่ไม่มีเทรด)
+- Watchlist ใช้กฎเดียวกัน: สถานะ/แจ้งเตือน setup ขึ้น ✅ ได้เฉพาะเมื่อความปลอดภัยผ่านครบและข้อมูลกราฟครบ ไม่งั้นเป็น 🟡
+
+### ตรวจ response
+- ตรวจโครงสร้าง response ของทุก API ด้วย validator ที่เขียนเอง (`src/core/validate.ts`, ไม่เพิ่ม dependency) — schema อยู่ที่ `src/core/schemas.ts` ตรวจเฉพาะ field ที่โค้ดใช้
+- ไม่ตรง = error (`SchemaError` ระบุ API และ path) → ส่วนนั้นเป็น ❔ — ยกเว้น pair ใน list ของ Dexscreener ที่เสียทีละตัว: ตัดตัวนั้นทิ้งและบันทึก log
+- RugCheck `/report` ต้องมี `mintAuthority` / `freezeAuthority` (null = ปิดแล้ว; string หรือ object = ยังเปิด) — object ว่างจึงไม่มีทางอ่านเป็น "ปิดแล้ว"
+
+### Network
+- timeout **15 วิ** ต่อครั้ง
+- retry เฉพาะ 5xx / network error / timeout / 429 แบบเว้นระยะเพิ่มขึ้น + jitter (~1, 2, 4 วิ × 0.5–1.5) **สูงสุด 3 ครั้ง** · 4xx อื่นและ response ผิดรูปแบบไม่ retry
+- **429** → พักคิวของ API นั้น (Dexscreener / RugCheck / Honeypot.is 30 วิ, GeckoTerminal 60 วิ หรือตาม `Retry-After` ถ้านานกว่า สูงสุด 5 นาที) แล้วค่อยลองใหม่
+- cache มี TTL: pair **30 วิ**, แท่งเทียน **ตาม TF** (⅕ แท่ง, 30 วิ – 5 นาที), RugCheck / Honeypot.is **15 นาที** · error ไม่ถูก cache
+- แสดง **อายุข้อมูล** ของแต่ละแหล่งบนแผง
+
+### MV3 service worker
+- ไม่เก็บ state สำคัญในหน่วยความจำ — ทุกอย่างอยู่ใน `chrome.storage.local` (cache และคิวในหน่วยความจำมีได้ เพราะหายแล้วแค่เรียก API ใหม่)
+- ตั้งเวลาด้วย `chrome.alarms` เท่านั้น · listener ลงทะเบียนแบบ synchronous ที่ top level
+- ทุกครั้งที่ worker เริ่ม: migrate storage → เคลียร์ flag "กำลังทำงาน" ที่ค้างจาก worker ที่ถูก kill → ทำงานที่ค้างต่อ (bulk add เก็บรายการที่เหลือไว้ใน storage)
+- handler ทุกตัว **รันซ้ำได้โดยไม่เพี้ยน** (idempotent): เพิ่มเหรียญกันซ้ำด้วย pool id / token, แจ้ง setup กันซ้ำด้วย `setup@candleTime` (บันทึกก่อนแจ้ง), แจ้งราคาเคลียร์ค่าใน write เดียวกับที่สร้างแจ้งเตือน, notification id มาจาก key ของแจ้งเตือน (ซ้ำ = แทนที่)
+
+### Content script
+- อ่านแค่ URL — **ไม่พึ่ง DOM ของ Dexscreener**
+- แผงอยู่ใน Shadow DOM (closed)
+- ตรวจจับการเปลี่ยนหน้าใน SPA: Navigation API + poll URL ทุก 0.8 วิเป็น fallback
+- **กันฉีดแผงซ้ำ**: script ชุดที่สองไม่ทำงานถ้าชุดแรกยังอยู่; ตอน mount ลบแผงอื่นทิ้ง; ถ้า extension ถูก reload (context หาย) script เก่าหยุดและลบแผงตัวเอง
+
+### Storage
+- มี `schemaVersion` + migration ทีละขั้น (pure function `planMigration` + `runMigrations`) — รันซ้ำได้, ข้อมูลจากเวอร์ชันใหม่กว่าไม่แตะ, ทุกค่าที่อ่านจาก storage ผ่าน normalize
+- พื้นที่เต็ม (quota) → ตัด log เหลือ 20 รายการ + ลบผล backtest ที่เก็บไว้ แล้วลองใหม่ 1 ครั้ง · ยังเต็ม → error ภาษาไทยที่บอกวิธีแก้
+
+### Numeric
+- กัน NaN / Infinity / หารศูนย์ / ราคาเล็กมาก (เช่น 1e-12) / แท่งเทียนขาดช่วง
+- แท่งเทียนผ่าน `sanitizeCandles` ก่อนคำนวณเสมอ: ตัดแท่งที่ค่าไม่ใช่ตัวเลข / ราคา ≤ 0 / volume ติดลบ, แก้ high/low, ตัดเวลาซ้ำ, **เติมช่วงที่ขาดด้วยแท่งราคาเดิม volume 0** (GeckoTerminal ไม่ส่งแท่งที่ไม่มีเทรด), เก็บไม่เกิน 600 แท่ง
+- แสดงราคาเล็กกว่า 1e-10 แบบ exponent (ไม่ปัดเป็น 0)
+
+### Error log ในเครื่อง
+- เก็บ error ล่าสุด **100** รายการ (ซ้ำติดกันภายใน 10 นาทีนับรวม) ใน `chrome.storage.local`
+- popup มีแท็บ **🩺 วินิจฉัย** แสดง error + ปุ่ม **"คัดลอกข้อมูลวินิจฉัย"** (เวอร์ชัน, schema, settings, จำนวนเหรียญต่อเชน, สถานะคิว, error — ไม่มีรายชื่อ CA / wallet)
+- **ห้ามส่งข้อมูลออกนอกเครื่อง** — คัดลอกไปวางเองเท่านั้น (lint บังคับให้มีแค่ `src/background/http.ts` ที่เรียกเครือข่ายได้)
+
+### Tests
+- fixture จาก response จริงหลายแบบ: pumpswap, Orca, DLMM, CLMM, CPMM, EVM (Base), เหรียญเสี่ยง rug (mint ยังเปิด, LP ไม่ล็อก), RugCheck summary, not found / 404 · กรณี response ผิดรูปแบบ, 429, timeout ทดสอบด้วย fetch จำลอง
+- `npm run check:live` เรียก API จริงทีละตัว เช็คว่ารูปแบบยังตรง schema (exit 1 = รูปแบบเปลี่ยน, 2 = ติดต่อไม่ได้) — รันเองเป็นครั้งคราว ไม่อยู่ใน `npm test`
+- TypeScript strict (+ `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`) + ESLint (typescript-eslint, ห้าม floating promise, ห้าม `eval` / `innerHTML`, ห้ามเรียกเครือข่ายนอก http.ts)
+- `npm run check` = lint + typecheck + test + build
+
+### Release
+- commit `package-lock.json` · dependency ให้น้อยที่สุด: **ไม่มี runtime dependency**, dev dependency pin เวอร์ชันตรงตัว
+- ทุก release: bump version (package.json / lockfile / manifest ต้องตรงกัน) + `CHANGELOG.md` + git tag `vX.Y.Z` — ใช้ `npm run release -- X.Y.Z`
+- เก็บ zip ของทุกเวอร์ชันที่ออกไว้ใน `releases/` (+ `SHA256SUMS`) สำหรับย้อนกลับ
+
+---
+
+## 10. ลำดับงาน
 
 1. **M1** โครง repo: TS + esbuild + vitest, manifest, โหลดแบบ unpacked ได้
 2. **M2** port logic จาก `reference/` เป็น `src/core/*.ts` + unit test (ใช้ fixture จาก response จริง)
@@ -184,12 +250,13 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 6. **M6** popup: watchlist + bulk add + alarms + notifications
 7. **M7** backtest + ตารางเทียบ baseline
 8. **M8** เก็บงาน: settings, i18n, README, ทดสอบกับเหรียญจริงหลายประเภท (pumpswap, Orca, DLMM, EVM)
+9. **M9 Stability** (ก่อนออกเวอร์ชันใช้จริง): ทำตามข้อ 9 "Stability requirements" ทั้งหมด แล้วออก release แรกด้วย `npm run release`
 
-ทุก milestone: commit แยก, รัน `npm test` และ build ผ่านก่อน commit
+ทุก milestone: commit แยก, รัน `npm run check` (lint + typecheck + test + build) ผ่านก่อน commit
 
 ---
 
-## 10. คำถามที่ยังค้าง
+## 11. คำถามที่ยังค้าง
 
 - จะใช้ข้อมูลแท่งเทียนภายในของ Dexscreener (แบบ extension ของน้อง — ได้ข้อมูลลึกกว่า แต่เป็น API ไม่เปิดเผย อาจพังเมื่อเขาเปลี่ยน) หรือ GeckoTerminal อย่างเดียว → เริ่มด้วย GeckoTerminal
 - ขอใช้โค้ด/ไอเดียจาก extension ของน้องได้แค่ไหน → ถามน้องก่อน

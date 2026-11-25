@@ -113,6 +113,26 @@ describe('safetyChecks (synthetic)', () => {
     expect(status(safetyChecks(ctxOf(pair), null, hp(false, 7), 48), 'ภาษีซื้อ / ขาย')).toBe('warn');
     expect(status(safetyChecks(ctxOf(pair), null, hp(false, 0), 48), 'LP ล็อก / เผา')).toBe('unknown');
   });
+  it('fail-safe: a Honeypot.is answer without a result is ❔, not "pass"', () => {
+    const pair = mkPair({ chainId: 'base', dexId: 'uniswap' });
+    const items = safetyChecks(ctxOf(pair), null, { data: { simulationSuccess: false } }, 48);
+    expect(status(items, 'Honeypot')).toBe('unknown');
+    expect(status(items, 'ภาษีซื้อ / ขาย')).toBe('unknown');
+    expect(status(safetyChecks(ctxOf(pair), null, { data: {} }, 48), 'Honeypot')).toBe('unknown');
+  });
+  it('fail-safe: RugCheck summary only → Mint / Freeze / Holder are ❔ (not silently missing)', () => {
+    const items = safetyChecks(ctxOf(mkPair()), { full: false, data: fixture('rug-bonk-summary.json') }, null, 48);
+    for (const l of ['Mint authority', 'Freeze authority', 'การกระจายของ Holder']) expect(status(items, l)).toBe('unknown');
+  });
+  it('real rug-risk tokens are ❌', () => {
+    const mint = safetyChecks(ctxOf(mkPair()), { full: true, data: fixture('rug-mint-open.json') }, null, 48);
+    expect(status(mint, 'Mint authority')).toBe('fail');
+    expect(status(mint, 'RugCheck: ความเสี่ยงระดับอันตราย')).toBe('fail');
+    const lp = safetyChecks(ctxOf(mkPair()), { full: true, data: fixture('rug-lp-unlocked.json') }, null, 48);
+    expect(lp.find((x) => x.label === 'RugCheck: ความเสี่ยงระดับอันตราย')?.detail).toContain('LP Unlocked');
+    const rugged = safetyChecks(ctxOf(mkPair()), cleanRug({ rugged: true }), null, 48);
+    expect(status(rugged, 'สถานะ Rug')).toBe('fail');
+  });
 });
 
 describe('safetyChecks (real fixtures)', () => {

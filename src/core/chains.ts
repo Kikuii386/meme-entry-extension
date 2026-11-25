@@ -41,7 +41,7 @@ export const MIN_AGE_HOURS = 2;
 
 /** Auto timeframe by pool age. Returns null when the pool is too young to trade. */
 export function pickTF(ageH: number): TfKey | null {
-  if (ageH < MIN_AGE_HOURS) return null;
+  if (!Number.isFinite(ageH) || ageH < MIN_AGE_HOURS) return null; // unknown age → treat as too young
   if (ageH < 24) return '5m';
   if (ageH < 168) return '15m';
   return '1h';

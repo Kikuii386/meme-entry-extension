@@ -1,6 +1,8 @@
 export function fmtPrice(p: unknown): string {
   const n = Number(p);
   if (!Number.isFinite(n) || n <= 0) return '–';
+  if (n < 1e-10) return '$' + n.toPrecision(4); // e.g. $1.234e-12 — fixed decimals would round to zero
+  if (n >= 1e9) return '$' + n.toPrecision(4);
   const dec = n >= 1 ? 4 : Math.min(14, Math.ceil(-Math.log10(n)) + 3);
   return '$' + n.toFixed(dec);
 }

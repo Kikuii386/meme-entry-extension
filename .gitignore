@@ -3,3 +3,6 @@ dist/
 *.zip
 .DS_Store
 .env
+
+# release zips are kept for rollback (npm run release)
+!releases/*.zip

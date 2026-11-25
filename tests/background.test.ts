@@ -69,17 +69,17 @@ describe('TtlCache', () => {
     const c = new TtlCache(10, () => t);
     let calls = 0;
     const load = async () => ++calls;
-    expect(await Promise.all([c.get('k', 1000, load), c.get('k', 1000, load)])).toEqual([1, 1]);
+    expect(await Promise.all([c.get('k', 1000, load), c.get('k', 1000, load)])).toEqual([{ value: 1, at: 0 }, { value: 1, at: 0 }]);
     t = 999;
-    expect(await c.get('k', 1000, load)).toBe(1);
+    expect(await c.get('k', 1000, load)).toEqual({ value: 1, at: 0 }); // `at` = when it was fetched → data age
     t = 1000;
-    expect(await c.get('k', 1000, load)).toBe(2);
+    expect(await c.get('k', 1000, load)).toEqual({ value: 2, at: 1000 });
   });
   it('does not cache failures', async () => {
     const c = new TtlCache();
     await expect(c.get('k', 1e6, async () => Promise.reject(new Error('x')))).rejects.toThrow();
     await new Promise((r) => setTimeout(r, 0));
-    expect(await c.get('k', 1e6, async () => 5)).toBe(5);
+    expect((await c.get('k', 1e6, async () => 5)).value).toBe(5);
   });
 });
 

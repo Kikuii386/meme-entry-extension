@@ -11,6 +11,7 @@
 //  - one position at a time; a fixed cost per leg (fee + base slippage) — no
 //    size-dependent slippage, so results are in % / R only
 
+import { sanitizeCandles } from './candles';
 import { mean } from './indicators';
 import { ladderPlan } from './plan';
 import type { StrategyParams } from './settings';
@@ -110,7 +111,8 @@ export function rng(seed: number): () => number {
   };
 }
 
-export function stats(trades: Trade[]): BtStats {
+export function stats(all: Trade[]): BtStats {
+  const trades = all.filter((t) => Number.isFinite(t.ret) && Number.isFinite(t.r)); // numeric guard
   const rets = trades.map((t) => t.ret * 100);
   const n = rets.length;
   if (!n) return { trades: 0, avgPct: 0, medianPct: 0, avgR: 0, winRate: 0, profitFactor: null, maxDDPct: 0, totalPct: 0 };
@@ -244,7 +246,8 @@ function walk(ind: Indicators, cfg: BtConfig, signal: SignalFn, exit: ExitFn): T
 
 const zoneLowAt = (ind: Indicators, i: number) => Math.min(...ind.l.slice(Math.max(0, i - 2), i + 1));
 
-export function runBacktest(cs: Candle[], cfg: BtConfig): BacktestReport {
+export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
+  const { candles: cs, quality } = sanitizeCandles(raw, cfg.tfSec);
   const ind = computeIndicators(cs);
   const n = cs.length;
   const c = cfg.costPerLegFrac;
@@ -293,6 +296,8 @@ export function runBacktest(cs: Candle[], cfg: BtConfig): BacktestReport {
     `ข้อมูล ${n} แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุปทางสถิติ — ใช้ดูพฤติกรรมของกฎเท่านั้น`,
     'ต้นทุนคงที่ % ต่อขา — ยังไม่รวม slippage ตามขนาดไม้ · ไม่รวม MEV / ค่า priority fee',
   ];
+  if (quality.filled) warnings.push(`เติมแท่งที่ขาด (ไม่มีการเทรด) ${quality.filled} แท่ง เป็นแท่งราคาเดิม volume 0`);
+  if (quality.dropped) warnings.push(`ตัดแท่งที่ข้อมูลผิด ${quality.dropped} แท่ง`);
   const L = results[0].stats;
   let verdict: string;
   if (L.trades === 0) verdict = 'ไม่มีสัญญาณในช่วงข้อมูลนี้ — สรุปอะไรไม่ได้';

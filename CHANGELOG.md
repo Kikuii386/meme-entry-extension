@@ -1,0 +1,29 @@
+# Changelog
+
+รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
+ออกเวอร์ชันด้วย `npm run release -- x.y.z` (ดู README → ออกเวอร์ชัน) · zip ของทุกเวอร์ชันอยู่ใน `releases/`
+
+## [0.1.0] — 2026-11-24
+
+เวอร์ชันแรกที่ใช้จริง (M1–M9 ใน SPEC)
+
+### ฟีเจอร์
+- แผงลอยบนหน้า pair ของ Dexscreener: verdict ❌ / ⏳ / 🟡 / ✅ พร้อมเหตุผล, checklist ความปลอดภัย, ข้อมูลตลาด, ลิงก์เช็คต่อ
+- Checklist ความปลอดภัย: liquidity ≥ $5K, Liq/MC, ขายได้จริง, mint / freeze, LP ล็อก, holder, RugCheck (Solana), Honeypot.is (ETH/BSC/Base)
+- Pullback Ladder: เงื่อนไขเข้า 4 ข้อบนแท่งที่ปิดแล้ว + สัญญาณให้รอ · TF อัตโนมัติตามอายุ pool (< 2 ชม. ไม่เทรด)
+- แผน SL / TP แบบบันได: ขั้น 1 ที่ 1.5R สุทธิหลังหักต้นทุน → ย้าย SL ไปทุน + ต้นทุน, ขั้น 2 ที่ +30%, trailing 3×ATR, time stop 24 ชม. · แสดงเป็น % และ R เท่านั้น (ไม่มีขนาดไม้)
+- Watchlist ≤ 50 เหรียญ: เพิ่มหลายเหรียญทีเดียว, สแกนเบื้องหลังด้วย chrome.alarms, แจ้งเตือนราคา (ครั้งเดียว) และ setup ใหม่ (กันซ้ำต่อแท่ง)
+- Backtest บนเหรียญที่เปิดดู เทียบ TP คงที่, Breakout และ Random entry 200 รอบ (seed คงที่) · ต้นทุนคงที่ % ต่อขา
+- test ล็อกกฎที่ตกลงกัน (`tests/rules.test.ts`)
+
+### ความเสถียร (SPEC §9)
+- Fail-safe: ข้อมูลส่วนไหนโหลดไม่ได้หรือผิดรูปแบบ → ❔ ไม่มีทางได้ ✅ · แผงแสดง "❔ ข้อมูลที่ขาด" และอายุข้อมูลแต่ละแหล่ง
+- ไม่ทราบอายุ pool → ⏳ (เดิม TF อัตโนมัติจะเลือก 1h และข้ามกฎ 2 ชม.) · RugCheck ได้แค่ summary → Mint/Freeze/Holder เป็น ❔ (เดิมไม่แสดงเลย) · Honeypot.is จำลองไม่สำเร็จ → ❔ (เดิมนับเป็นผ่าน)
+- ตรวจโครงสร้าง response ทุก API ด้วย validator ที่เขียนเอง (ไม่มี dependency เพิ่ม)
+- Network: timeout 15 วิ, retry 5xx/network/timeout สูงสุด 3 ครั้งแบบ backoff + jitter, 429 พักคิวของ API นั้น (เคารพ `Retry-After`), cache TTL: pair 30 วิ / แท่งเทียนตาม TF / RugCheck 15 นาที
+- MV3: state ทั้งหมดอยู่ใน storage, bulk add ทำต่อได้หลัง worker ถูก kill, handler รันซ้ำได้, notification id มาจาก key ของแจ้งเตือน
+- Content script: อ่านแค่ URL, Shadow DOM, Navigation API + poll URL, กันแผงซ้ำ, หยุดตัวเองเมื่อ extension ถูก reload
+- Storage: schema version 2 + migration จากข้อมูลเดิม (ลบ field ขนาดไม้, ซ่อมรายการเสีย/ซ้ำ), จัดการพื้นที่เต็ม
+- Numeric: sanitize แท่งเทียน (ค่าผิด, ราคา ≤ 0, เวลาซ้ำ, เติมช่วงที่ขาด), กัน NaN ในแผนและ backtest, แสดงราคาเล็กมากแบบ exponent
+- Error log ในเครื่อง 100 รายการ + แท็บ 🩺 วินิจฉัย + ปุ่มคัดลอก (ไม่ส่งออกนอกเครื่อง)
+- Tooling: ESLint (ห้าม floating promise / eval / innerHTML / เรียกเครือข่ายนอก http.ts), TypeScript เข้มขึ้น, `npm run check`, `npm run check:live`, `npm run release`

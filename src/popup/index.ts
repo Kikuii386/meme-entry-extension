@@ -2,12 +2,14 @@ import { fmtPrice } from '../core/format';
 import { normalizeSettings, type Settings } from '../core/settings';
 import type { TfSetting } from '../core/types';
 import { h, replaceChildren, type Child } from '../shared/dom';
-import { send } from '../shared/messages';
-import { chartCycleInfo, MAX_WL, type AlertLogEntry, type WatchItem, type WlMeta } from '../shared/watch';
+import { reportError, send } from '../shared/messages';
+import { chartCycleInfo, MAX_WL, normalizeList, normalizeMeta, type AlertLogEntry, type WatchItem, type WlMeta } from '../shared/watch';
 import { renderBacktestTab } from './backtestTab';
+import { diagText, renderDiagTab, type DiagState } from './diagTab';
 import { renderSettingsTab } from './settingsTab';
 
-type Tab = 'watch' | 'backtest' | 'settings';
+type Tab = 'watch' | 'backtest' | 'settings' | 'diag';
+const TABS: Tab[] = ['watch', 'backtest', 'settings', 'diag'];
 
 const S = {
   tab: 'watch' as Tab,
@@ -20,6 +22,7 @@ const S = {
   msg: '' as string,
   msgIsBulk: false,
   clearArmed: false,
+  diag: { info: null, error: '', msg: '' } as DiagState,
 };
 
 const app = document.getElementById('app')!;
@@ -27,20 +30,50 @@ const app = document.getElementById('app')!;
 async function loadAll(): Promise<void> {
   const r = await chrome.storage.local.get(['settings', 'watchlist', 'watchlistMeta', 'alertLog', 'lastBacktest', 'popupTab']);
   S.settings = normalizeSettings(r.settings);
-  S.list = Array.isArray(r.watchlist) ? r.watchlist : [];
-  S.meta = (r.watchlistMeta as WlMeta) ?? null;
+  S.list = normalizeList(r.watchlist);
+  S.meta = r.watchlistMeta ? normalizeMeta(r.watchlistMeta) : null;
   S.log = Array.isArray(r.alertLog) ? r.alertLog : [];
   S.backtest = r.lastBacktest ?? null;
-  if (r.popupTab) S.tab = r.popupTab as Tab;
+  if (TABS.includes(r.popupTab as Tab)) S.tab = r.popupTab as Tab;
+  if (S.tab === 'diag') await loadDiag();
   if (S.msgIsBulk && S.meta?.bulk && !S.meta.bulk.running) {
     S.msg = ''; // the progress line now shows the final result
     S.msgIsBulk = false;
   }
 }
 
+async function loadDiag(): Promise<void> {
+  try {
+    S.diag.info = await send({ type: 'diag:get' });
+    S.diag.error = '';
+  } catch (e) {
+    S.diag.error = `โหลดข้อมูลวินิจฉัยไม่ได้: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+async function copyDiag(): Promise<void> {
+  await loadDiag();
+  if (!S.diag.info) return render();
+  const txt = diagText(S.diag.info);
+  try {
+    await navigator.clipboard.writeText(txt);
+    S.diag.msg = 'คัดลอกแล้ว — วางในแชท/issue ได้เลย';
+  } catch {
+    S.bulkText = txt;
+    S.diag.msg = 'คัดลอกอัตโนมัติไม่ได้ — ใส่ไว้ในช่อง "เพิ่มหลายเหรียญ" ของแท็บ Watchlist แล้ว';
+  }
+  render();
+}
+
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   S.settings = normalizeSettings({ ...S.settings, ...patch });
-  await chrome.storage.local.set({ settings: S.settings });
+  try {
+    await chrome.storage.local.set({ settings: S.settings });
+  } catch (e) {
+    S.msg = `บันทึกการตั้งค่าไม่ได้: ${e instanceof Error ? e.message : String(e)}`;
+    reportError('popup: settings', e);
+    render();
+  }
 }
 
 // Re-render on storage changes, but never while the user is typing (it would steal focus).
@@ -62,16 +95,32 @@ chrome.storage.onChanged.addListener((_c, area) => {
 
 function render(): void {
   const tabBtn = (t: Tab, label: string) =>
-    h('button', { class: S.tab === t ? 'on' : '', on: { click: () => { S.tab = t; void chrome.storage.local.set({ popupTab: t }); render(); } } }, label);
+    h('button', {
+      class: S.tab === t ? 'on' : '',
+      on: {
+        click: () => {
+          S.tab = t;
+          void chrome.storage.local.set({ popupTab: t }).catch(() => undefined);
+          if (t === 'diag') void loadDiag().then(render);
+          render();
+        },
+      },
+    }, label);
   let body: Child;
   if (S.tab === 'watch') body = renderWatch();
   else if (S.tab === 'backtest') body = renderBacktestTab(S.backtest);
-  else body = renderSettingsTab(S.settings, saveSettings);
+  else if (S.tab === 'diag') {
+    body = renderDiagTab(S.diag, {
+      copy: () => void copyDiag(),
+      clear: () => void send({ type: 'diag:clear' }).then(loadDiag).then(render),
+      reload: () => void loadDiag().then(render),
+    });
+  } else body = renderSettingsTab(S.settings, saveSettings);
   replaceChildren(app,
     h('header', null,
       Object.assign(h('img'), { src: 'icons/icon32.png', alt: '' }),
       h('b', null, 'Meme ', h('span', null, 'Entry')),
-      h('nav', null, tabBtn('watch', '⭐ Watchlist'), tabBtn('backtest', '🧪 Backtest'), tabBtn('settings', '⚙️ ตั้งค่า')),
+      h('nav', null, tabBtn('watch', '⭐ Watchlist'), tabBtn('backtest', '🧪 Backtest'), tabBtn('settings', '⚙️ ตั้งค่า'), tabBtn('diag', '🩺 วินิจฉัย')),
     ),
     h('main', null, body, h('div', { class: 'note' }, '⚠️ ไม่ใช่คำแนะนำทางการเงิน — ใช้เงินที่เสียได้เท่านั้น')),
   );
@@ -214,4 +263,9 @@ async function clearAll(): Promise<void> {
   await send({ type: 'wl:clear' });
 }
 
-void loadAll().then(render);
+window.addEventListener('error', (ev) => reportError('popup', ev.error ?? ev.message));
+window.addEventListener('unhandledrejection', (ev) => reportError('popup (unhandled)', ev.reason));
+void loadAll().then(render, (e) => {
+  reportError('popup: load', e);
+  render();
+});
