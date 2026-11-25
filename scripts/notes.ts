@@ -1,6 +1,6 @@
 // node scripts/run-ts.mjs scripts/notes.ts <version> → GitHub Release description (stdout)
 import { readFileSync } from 'node:fs';
-import { changelogSection, EXT_FOLDER, zipName } from './lib';
+import { changelogSection, EXT_FOLDER, zipLabel, zipName } from './lib';
 
 const version = process.argv[2]?.replace(/^v/, '');
 if (!version) {
@@ -14,7 +14,7 @@ if (!section) {
 }
 console.log(`## ติดตั้ง
 
-ดาวน์โหลด **\`${zipName(version)}\`** ด้านล่าง (ใต้ Assets) → แตกไฟล์ → \`chrome://extensions\` → Developer mode → **Load unpacked** → เลือกโฟลเดอร์ \`${EXT_FOLDER}\` (รายละเอียดใน \`วิธีติดตั้ง.txt\` ในไฟล์ zip)
+ดาวน์โหลด **\`${zipLabel(version)}\`** ด้านล่าง (ใต้ Assets — ไฟล์ที่ได้จะชื่อ \`${zipName(version)}\`) → แตกไฟล์ → \`chrome://extensions\` → Developer mode → **Load unpacked** → เลือกโฟลเดอร์ \`${EXT_FOLDER}\` (รายละเอียดใน \`วิธีติดตั้ง.txt\` ในไฟล์ zip)
 
 > [!CAUTION]
 > **อย่ากด "Source code (zip)" / "Source code (tar.gz)"** — เป็นซอร์สโค้ดที่ยังไม่ได้ build โหลดเข้า Chrome ไม่ได้

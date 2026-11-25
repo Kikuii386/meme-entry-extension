@@ -100,7 +100,10 @@ export function buildZip(entries: ZipEntry[], mtime = new Date(Date.UTC(2026, 0,
 
 export const EXT_FOLDER = 'meme-entry-extension';
 export const INSTALL_TXT = 'วิธีติดตั้ง.txt';
-export const zipName = (version: string) => `meme-entry-v${version}-ติดตั้งไฟล์นี้.zip`;
+/** file name — ASCII only: GitHub strips non-ASCII characters from release asset names */
+export const zipName = (version: string) => `meme-entry-v${version}-install.zip`;
+/** what the Release page shows for that file (asset labels may be Thai) */
+export const zipLabel = (version: string) => `meme-entry-v${version}-ติดตั้งไฟล์นี้.zip`;
 
 /** Thai install note. UTF-8 with BOM + CRLF so Notepad / TextEdit open it correctly. */
 export function installText(version: string): Buffer {

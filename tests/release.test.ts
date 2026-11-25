@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { buildZip, changelogSection, crc32, EXT_FOLDER, INSTALL_TXT, installText, zipName } from '../scripts/lib';
+import { buildZip, changelogSection, crc32, EXT_FOLDER, INSTALL_TXT, installText, zipLabel, zipName } from '../scripts/lib';
 
 /** minimal reader: central directory → { name, flags, data } */
 function readZip(buf: Buffer) {
@@ -73,7 +73,13 @@ describe('zip for the team', () => {
     }
   });
 
-  it('asset name', () => expect(zipName('0.1.1')).toBe('meme-entry-v0.1.1-ติดตั้งไฟล์นี้.zip'));
+  it('asset name is ASCII (GitHub strips Thai); the Thai name is the display label used by the workflow', () => {
+    expect(zipName('0.1.1')).toBe('meme-entry-v0.1.1-install.zip');
+    expect(zipName('0.1.1')).toMatch(/^[\x20-\x7e]+$/);
+    expect(zipLabel('0.1.1')).toBe('meme-entry-v0.1.1-ติดตั้งไฟล์นี้.zip');
+    const wf = readFileSync('.github/workflows/release.yml', 'utf8');
+    expect(wf).toContain('"artifacts/meme-entry-v${VERSION}-install.zip#meme-entry-v${VERSION}-ติดตั้งไฟล์นี้.zip"');
+  });
 });
 
 describe('release notes from CHANGELOG', () => {

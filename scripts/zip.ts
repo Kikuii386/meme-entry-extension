@@ -1,4 +1,5 @@
-// `npm run zip` (after build): dist/ → artifacts/meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip + artifacts/SHA256SUMS
+// `npm run zip` (after build): dist/ → artifacts/meme-entry-vX.Y.Z-install.zip + artifacts/SHA256SUMS
+// (the Release shows it as meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip — see zipLabel)
 // Layout inside the zip:
 //   meme-entry-extension/   ← the folder to pick in "Load unpacked"
 //   วิธีติดตั้ง.txt

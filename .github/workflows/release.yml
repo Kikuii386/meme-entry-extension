@@ -50,7 +50,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" artifacts/*.zip artifacts/SHA256SUMS \
+          # asset names must be ASCII (GitHub strips Thai); the Thai name goes in the display label
+          gh release create "$GITHUB_REF_NAME" \
+            "artifacts/meme-entry-v${VERSION}-install.zip#meme-entry-v${VERSION}-ติดตั้งไฟล์นี้.zip" \
+            artifacts/SHA256SUMS \
             --verify-tag \
             --title "Meme Entry $GITHUB_REF_NAME" \
             --notes-file release-notes.md
