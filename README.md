@@ -1,5 +1,29 @@
 # Meme Entry — Chrome extension สำหรับ Dexscreener
 
+## ติดตั้ง
+
+1. ไปที่ **[หน้า Releases ล่าสุด](https://github.com/Kikuii386/meme-entry-extension/releases/latest)**
+2. ใต้หัวข้อ **Assets** ดาวน์โหลดไฟล์ **`meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip`**
+
+> [!CAUTION]
+> # ⛔ อย่ากดปุ่ม "Source code (zip)" หรือ "Source code (tar.gz)"
+> **สองไฟล์นั้นเป็นซอร์สโค้ดที่ยังไม่ได้ build — เอาไป Load unpacked ไม่ได้** ให้โหลดไฟล์ที่ชื่อลงท้ายว่า `ติดตั้งไฟล์นี้.zip` เท่านั้น
+
+3. แตกไฟล์ zip → ได้โฟลเดอร์ **`meme-entry-extension`** (ย้ายไปไว้ที่ที่จะไม่ลบ เช่น Documents — Chrome อ่านจากโฟลเดอร์นี้ตลอด)
+4. เปิด `chrome://extensions` → เปิด **Developer mode** (มุมขวาบน)
+5. กด **Load unpacked** → เลือกโฟลเดอร์ **`meme-entry-extension`**
+6. เปิดหน้า pair บน dexscreener.com เช่น `https://dexscreener.com/solana/<pairAddress>` → แผงจะขึ้นมุมขวาบน
+
+**อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
+- ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
+- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Meme Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่)
+
+ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
+
+macOS: ถ้าไม่เห็นแจ้งเตือน ให้เปิดสิทธิ์แจ้งเตือนของ Google Chrome ใน System Settings → Notifications
+
+## Meme Entry ทำอะไร
+
 แผงลอยบนหน้า pair ของ Dexscreener ที่ทำ 4 อย่าง:
 
 1. **เช็คความปลอดภัย** ของเหรียญ (liquidity, Liq/MC, ขายได้จริง, mint/freeze, LP, holder, RugCheck, Honeypot.is) — ไม่ผ่านข้อไหนขึ้น ❌ ทับทุกสัญญาณ
@@ -10,23 +34,6 @@
 ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ไม่โหลดโค้ดจากภายนอก — ข้อมูลทั้งหมดอยู่ใน `chrome.storage.local` ของเครื่องคุณ
 
 > ⚠️ ไม่ใช่คำแนะนำทางการเงิน เครื่องมือนี้คัดกรองตามกฎ ไม่รับประกันกำไร
-
-## ติดตั้ง (โหมดนักพัฒนา)
-
-ต้องมี Node.js 20+
-
-```bash
-npm ci
-npm run build          # ได้โฟลเดอร์ dist/
-```
-
-1. เปิด `chrome://extensions` → เปิด **Developer mode**
-2. กด **Load unpacked** → เลือกโฟลเดอร์ `dist/`
-3. เปิดหน้า pair เช่น `https://dexscreener.com/solana/<pairAddress>` → แผงจะขึ้นมุมขวาบน
-
-ถ้าแก้โค้ดแล้ว build ใหม่ ให้กด ⟳ ที่การ์ด extension ใน `chrome://extensions` แล้วรีเฟรชหน้า Dexscreener
-
-macOS: ถ้าไม่เห็นแจ้งเตือน ให้เปิดสิทธิ์แจ้งเตือนของ Google Chrome ใน System Settings → Notifications
 
 ## ใช้งาน
 
@@ -66,11 +73,16 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 ## พัฒนา
 
+ต้องมี Node.js 20+ — build จากซอร์สแล้ว Load unpacked โฟลเดอร์ `dist/`:
+
 ```bash
+npm ci
+npm run build        # ได้โฟลเดอร์ dist/ · แก้โค้ดแล้ว build ใหม่ → กด ⟳ ที่การ์ด extension แล้วรีเฟรชหน้า Dexscreener
 npm run check        # lint + typecheck + test + build — ต้องผ่านก่อน commit ทุกครั้ง
 npm test             # vitest (unit + fixture จาก response จริงใน tests/fixtures/)
 npm run lint         # ESLint: ห้าม floating promise / eval / innerHTML / เรียกเครือข่ายนอก http.ts
 npm run check:live   # เรียก API จริง เช็คว่ารูปแบบ response ยังตรง schema (รันเองเป็นครั้งคราว)
+npm run zip          # build + แพ็กไฟล์ติดตั้ง → artifacts/meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip (+ SHA256SUMS)
 npm run watch        # build ใหม่อัตโนมัติเมื่อแก้ src/ (static/ คัดลอกครั้งเดียวตอนเริ่ม)
 npm run icons        # สร้างไอคอนใน static/icons/ ใหม่
 ```
@@ -78,10 +90,10 @@ npm run icons        # สร้างไอคอนใน static/icons/ ให
 ### ออกเวอร์ชัน
 
 1. เพิ่มหัวข้อ `## [x.y.z] — วันที่` ใน [CHANGELOG.md](CHANGELOG.md) แล้ว commit
-2. `npm run release -- x.y.z` → bump เวอร์ชัน (package.json / lockfile / manifest), รัน `npm run check`, zip `dist/` ไว้ที่ `releases/meme-entry-vx.y.z.zip` (+ `SHA256SUMS`), commit และสร้าง tag `vx.y.z` (ไม่ push ให้)
-3. ลองก่อนได้ด้วย `npm run release -- x.y.z --dry-run`
+2. `npm run release -- x.y.z` → bump เวอร์ชัน (package.json / lockfile / manifest), รัน `npm run check` + `npm run zip`, commit และสร้าง tag `vx.y.z` (ลองก่อนได้ด้วย `--dry-run`)
+3. `git push && git push origin vx.y.z` → GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) รัน typecheck + lint + test + build + zip แล้วสร้าง GitHub Release แนบ `meme-entry-vx.y.z-ติดตั้งไฟล์นี้.zip` กับ `SHA256SUMS` พร้อมคำอธิบายจาก CHANGELOG ของเวอร์ชันนั้น
 
-ย้อนกลับเวอร์ชัน: แตก zip ใน `releases/` แล้ว Load unpacked โฟลเดอร์นั้น
+ย้อนกลับเวอร์ชัน: ดาวน์โหลด zip ของเวอร์ชันเก่าจาก [หน้า Releases](https://github.com/Kikuii386/meme-entry-extension/releases) แล้วติดตั้งทับ
 
 ```
 src/
@@ -93,8 +105,8 @@ src/
   popup/       watchlist / backtest / ตั้งค่า / วินิจฉัย
   shared/      message types, DOM helper (ใส่ข้อความด้วย textContent เท่านั้น), ตัว render backtest
 static/        manifest.json, popup.html/css, icons, _locales
-scripts/       build, check-live, release, icons
-releases/      zip ของทุกเวอร์ชันที่ออก (ไว้ย้อนกลับ)
+scripts/       build, zip, release, live-check, icons (ไฟล์ .ts รันผ่าน scripts/run-ts.mjs)
+.github/       workflow ออก GitHub Release เมื่อ push tag v*
 tests/         vitest + fixtures
 ```
 

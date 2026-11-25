@@ -236,7 +236,10 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 ### Release
 - commit `package-lock.json` · dependency ให้น้อยที่สุด: **ไม่มี runtime dependency**, dev dependency pin เวอร์ชันตรงตัว
 - ทุก release: bump version (package.json / lockfile / manifest ต้องตรงกัน) + `CHANGELOG.md` + git tag `vX.Y.Z` — ใช้ `npm run release -- X.Y.Z`
-- เก็บ zip ของทุกเวอร์ชันที่ออกไว้ใน `releases/` (+ `SHA256SUMS`) สำหรับย้อนกลับ
+- push tag `v*` → GitHub Actions รัน typecheck + lint + test + build + zip แล้วสร้าง **GitHub Release** แนบ `meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip` + `SHA256SUMS` และใช้ CHANGELOG ของเวอร์ชันนั้นเป็นคำอธิบาย — tag ต้องตรงกับ package.json ไม่งั้น workflow ล้ม
+- zip สำหรับทีม (`npm run zip`): ไฟล์ทั้งหมดอยู่ในโฟลเดอร์ `meme-entry-extension/` + `วิธีติดตั้ง.txt` (ไทย, UTF-8 BOM) → แตกไฟล์แล้ว Load unpacked โฟลเดอร์นั้นได้ทันที · ชื่อไฟล์ใน zip ตั้ง flag UTF-8 ให้ Windows / macOS อ่านชื่อไทยถูก
+- zip ไม่เก็บใน repo (`releases/`, `artifacts/` อยู่ใน .gitignore) — ย้อนกลับเวอร์ชันได้จากหน้า GitHub Releases
+- README หัวข้อแรกคือ "ติดตั้ง" ลิงก์ไป `releases/latest` และเตือนว่าอย่ากดปุ่ม Source code
 
 ---
 

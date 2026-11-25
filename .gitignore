@@ -4,5 +4,7 @@ dist/
 .DS_Store
 .env
 
-# release zips are kept for rollback (npm run release)
-!releases/*.zip
+# build outputs: zips are published as GitHub Releases, not committed
+artifacts/
+releases/
+release-notes.md

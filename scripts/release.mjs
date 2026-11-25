@@ -2,17 +2,16 @@
 //
 // 1. checks: clean git tree, valid semver ≥ current, tag not taken, CHANGELOG.md has "## [<version>]"
 // 2. writes the version into package.json, package-lock.json and static/manifest.json
-// 3. runs `npm run check` (lint, typecheck, tests, build) and verifies dist/manifest.json
-// 4. zips dist/ → releases/meme-entry-v<version>.zip (+ SHA256SUMS) — kept in git for rollback
-// 5. commits "Release v<version>" and creates the annotated tag v<version> (nothing is pushed)
+// 3. runs `npm run check` (lint, typecheck, tests, build) and `npm run zip` as a local sanity check
+// 4. commits "Release v<version>" and creates the annotated tag v<version> (nothing is pushed)
 //
-// --dry-run: only steps 1 (minus the clean-tree check) and 3, zip into a temp dir, no file changes.
+// Pushing the tag (git push origin v<version>) starts .github/workflows/release.yml, which builds
+// the zip again on GitHub and publishes it as a GitHub Release — that is where installs come from.
+//
+// --dry-run: only steps 1 (minus the clean-tree check) and 3, no file changes.
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const dry = args.includes('--dry-run');
@@ -64,27 +63,17 @@ execFileSync('npm', ['run', 'check'], { stdio: 'inherit' });
 const built = readJson('dist/manifest.json');
 if (!dry && built.version !== version) die(`dist/manifest.json มีเวอร์ชัน ${built.version} ไม่ใช่ ${version}`);
 
-const outDir = dry ? mkdtempSync(join(tmpdir(), 'meme-entry-release-')) : 'releases';
-mkdirSync(outDir, { recursive: true });
-const zipName = `meme-entry-${tag}.zip`;
-const zipPath = resolve(outDir, zipName);
-rmSync(zipPath, { force: true });
-sh('zip', ['-q', '-X', '-r', zipPath, '.'], { cwd: 'dist' });
-const sum = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
-console.log(`✔ ${zipPath}\n  sha256 ${sum}`);
+console.log('▶ npm run zip');
+execFileSync('npm', ['run', 'zip'], { stdio: 'inherit' });
 
 if (dry) {
-  rmSync(outDir, { recursive: true, force: true });
-  console.log('✔ dry run ผ่าน — ไม่มีการเปลี่ยนไฟล์ / commit / tag');
+  console.log('✔ dry run ผ่าน — ไม่มีการเปลี่ยนไฟล์ / commit / tag (zip อยู่ใน artifacts/ ซึ่งไม่เข้า git)');
   process.exit(0);
 }
 
-const sums = existsSync('releases/SHA256SUMS') ? readFileSync('releases/SHA256SUMS', 'utf8').split('\n').filter((l) => l && !l.endsWith(`  ${zipName}`)) : [];
-writeFileSync('releases/SHA256SUMS', [...sums, `${sum}  ${zipName}`].join('\n') + '\n');
-
-sh('git', ['add', 'package.json', 'package-lock.json', 'static/manifest.json', 'CHANGELOG.md', 'releases']);
-const msg = [`Release ${tag}`, '', `See CHANGELOG.md. Zip: releases/${zipName} (sha256 ${sum.slice(0, 16)}…)`];
+sh('git', ['add', 'package.json', 'package-lock.json', 'static/manifest.json', 'CHANGELOG.md']);
+const msg = [`Release ${tag}`, '', 'See CHANGELOG.md. The installable zip is built by GitHub Actions when the tag is pushed.'];
 if (trailer) msg.push('', trailer);
 sh('git', ['commit', '-q', '-m', msg.join('\n')]);
 sh('git', ['tag', '-a', tag, '-m', `Meme Entry ${tag}`]);
-console.log(`✔ commit + tag ${tag} (ยังไม่ได้ push — ใช้ git push --follow-tags เมื่อพร้อม)`);
+console.log(`✔ commit + tag ${tag} (ยังไม่ได้ push)\n  ขั้นต่อไป: git push && git push origin ${tag}  → GitHub Actions สร้าง Release ให้`);

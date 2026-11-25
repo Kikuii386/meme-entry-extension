@@ -1,7 +1,17 @@
 # Changelog
 
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
-ออกเวอร์ชันด้วย `npm run release -- x.y.z` (ดู README → ออกเวอร์ชัน) · zip ของทุกเวอร์ชันอยู่ใน `releases/`
+ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
+
+## [0.1.1] — 2026-11-25
+
+แจกให้ทีมติดตั้งง่ายขึ้น — ไม่มีการเปลี่ยนแปลงใน extension เอง
+
+### เปลี่ยน
+- ไฟล์ติดตั้ง `meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip`: แตกไฟล์แล้วได้โฟลเดอร์ `meme-entry-extension` ที่ Load unpacked ได้ทันที พร้อม `วิธีติดตั้ง.txt` ภาษาไทย (ติดตั้ง + วิธีอัปเดต)
+- push tag `v*` → GitHub Actions ตรวจ (typecheck, lint, test, build) แล้วสร้าง GitHub Release แนบไฟล์ติดตั้ง + `SHA256SUMS` และใส่ CHANGELOG ของเวอร์ชันนั้นในคำอธิบาย
+- README หัวข้อแรกเป็น "ติดตั้ง" ลิงก์ไปหน้า Releases ล่าสุด พร้อมคำเตือนว่าอย่ากดปุ่ม Source code
+- เลิกเก็บ zip ไว้ใน repo (`releases/`) — ดาวน์โหลดเวอร์ชันเก่าได้จากหน้า Releases แทน
 
 ## [0.1.0] — 2026-11-25
 

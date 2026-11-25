@@ -12,7 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
-    "check:live": "node scripts/check-live.mjs",
+    "check:live": "node scripts/run-ts.mjs scripts/live-check.ts",
+    "zip": "npm run build && node scripts/run-ts.mjs scripts/zip.ts",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
