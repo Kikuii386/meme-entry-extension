@@ -1,4 +1,4 @@
-import type { BacktestReport, BtStats } from '../core/backtest';
+import { MIN_TRADES, type BacktestReport, type BtStats } from '../core/backtest';
 import type { TfKey } from '../core/types';
 import { h } from './dom';
 
@@ -15,7 +15,7 @@ export interface SavedBacktest {
 const sgn = (x: number, d = 2) => `${x >= 0 ? '+' : ''}${x.toFixed(d)}`;
 const cls = (x: number) => (x > 0 ? 'pos' : x < 0 ? 'neg' : '');
 const REASON: Record<string, string> = {
-  stop: 'SL', gap: 'gap ทะลุ SL', stage1: 'ขั้น 1', stage2: 'ขั้น 2', tp1: 'TP1', tp2: 'TP2',
+  stop: 'SL', gap: 'gap ทะลุ SL', target: 'T', moonbag: 'moonbag', stage1: 'ขั้น 1', stage2: 'ขั้น 2', tp1: 'TP1', tp2: 'TP2',
   trail: 'trailing', breakeven: 'SL ทุน', time: 'time stop', eod: 'ยังถืออยู่',
 };
 
@@ -37,7 +37,7 @@ export function renderBacktest(b: SavedBacktest, opts: { showTrades?: boolean } 
   const L = r.results[0].stats;
   const from = new Date(r.from * 1000).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
   const to = new Date(r.to * 1000).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
-  const good = L.trades >= 10 && L.avgPct > 0 && (!r.random || (r.random.beatShare ?? 1) <= 0.1);
+  const good = L.trades >= MIN_TRADES && L.avgPct > 0 && (!r.random || (r.random.beatShare ?? 1) <= 0.1);
 
   const table = h('table', null,
     h('thead', null, h('tr', null,
@@ -56,7 +56,7 @@ export function renderBacktest(b: SavedBacktest, opts: { showTrades?: boolean } 
 
   const wrap = h('div', { class: 'sec' },
     h('h3', null, `🧪 Backtest ${b.symbol}`, h('span', { class: 'pill' }, `TF ${b.tfKey} · ${r.bars} แท่ง`)),
-    h('div', { class: good ? 'good' : L.trades >= 10 && L.avgPct <= 0 ? 'bad' : 'warnc', style: 'margin-bottom:6px' }, r.verdict),
+    h('div', { class: good ? 'good' : L.trades >= MIN_TRADES && L.avgPct <= 0 ? 'bad' : 'warnc', style: 'margin-bottom:6px' }, r.verdict),
     h('div', { style: 'overflow-x:auto' }, table),
     h('ul', { class: 'legend' },
       r.results.map((x) => h('li', null, h('b', null, x.short), ` — ${x.name}`)),
@@ -79,7 +79,7 @@ export function renderBacktest(b: SavedBacktest, opts: { showTrades?: boolean } 
         h('thead', null, h('tr', null, h('th', null, 'เข้า'), h('th', null, 'ออก'), h('th', null, 'ผล'), h('th', null, 'R'))),
         h('tbody', null, trades.slice(-40).reverse().map((t) => h('tr', null,
           h('td', null, new Date(t.entryT * 1000).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })),
-          h('td', null, t.exits.map((x) => REASON[x.reason] ?? x.reason).join(' → ')),
+          h('td', null, t.exits.map((x) => (x.reason === 'target' ? `T${x.n}` : REASON[x.reason] ?? x.reason)).join(' → ')),
           h('td', { class: cls(t.ret) }, `${sgn(t.ret * 100, 1)}%`),
           h('td', { class: cls(t.r) }, sgn(t.r))))))));
   }

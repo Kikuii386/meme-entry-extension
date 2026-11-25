@@ -8,12 +8,14 @@
 //  - targets fill at the target, or at the open when the bar gaps above it
 //  - within one bar the stop is checked before targets (conservative); a stop
 //    raised by a fill (breakeven) or by the trail applies from the next bar
+//  - main exits: 9-piece R ladder (T1…T8 + moonbag); the old 3-stage ladder is
+//    kept as a baseline with its original fixed parameters
 //  - one position at a time; a fixed cost per leg (fee + base slippage) — no
 //    size-dependent slippage, so results are in % / R only
 
 import { sanitizeCandles } from './candles';
 import { mean } from './indicators';
-import { ladderPlan } from './plan';
+import { ladderPlan, targetGain, trailK } from './plan';
 import type { StrategyParams } from './settings';
 import { computeIndicators, evaluateBar, MIN_BARS, type Indicators } from './strategy';
 import type { Candle } from './types';
@@ -27,7 +29,13 @@ export interface BtConfig {
   seed?: number;
 }
 
-export type ExitReason = 'stop' | 'gap' | 'stage1' | 'stage2' | 'tp1' | 'tp2' | 'trail' | 'breakeven' | 'time' | 'eod';
+export type ExitReason = 'stop' | 'gap' | 'target' | 'moonbag' | 'stage1' | 'stage2' | 'tp1' | 'tp2' | 'trail' | 'breakeven' | 'time' | 'eod';
+
+/** fewer trades than this → no conclusion */
+export const MIN_TRADES = 30;
+
+/** the 3-stage ladder of v0.1, kept as a backtest baseline (fixed, not user settings) */
+export const LADDER3 = { stage1R: 1.5, stage1Frac: 1 / 3, stage2Gain: 0.3, stage2Frac: 1 / 3, trailAtrMult: 3 } as const;
 
 export interface Trade {
   signalIdx: number;
@@ -41,7 +49,8 @@ export interface Trade {
   ret: number;
   /** ret / initial net risk (incl. round-trip costs) */
   r: number;
-  exits: { idx: number; px: number; frac: number; reason: ExitReason }[];
+  /** n = ladder rung (1…8) for 'target' exits */
+  exits: { idx: number; px: number; frac: number; reason: ExitReason; n?: number }[];
   open: boolean;
 }
 
@@ -60,7 +69,7 @@ export interface BtStats {
 }
 
 export interface BtResult {
-  key: 'ladder' | 'fixedTp' | 'breakout';
+  key: 'ladder' | 'ladder3' | 'fixedTp' | 'breakout';
   short: string;
   name: string;
   stats: BtStats;
@@ -148,14 +157,94 @@ interface Position {
   zoneLow: number;
 }
 
-/** Hybrid ladder: SL → stage 1 (⅓, then SL to breakeven) → stage 2 (⅓) → ATR trail; time stop before stage 1. */
+/**
+ * 9-piece R ladder: SL on everything until T1 → T1…T8 sell their rungs as price reaches them →
+ * after T1 unsold rungs (2–8) trail max(breakeven, highestClose − k × ATR), k = 3 or 2 when RSI(14) > 85;
+ * that stop sells every unsold rung but not the moonbag → moonbag exits at highestClose × (1 − 50%).
+ * Time stop: T1 not reached within timeStopBars → sell everything.
+ */
 function simulateLadder(ind: Indicators, pos: Position, cfg: BtConfig, c: number): Trade {
-  const { o, h, l, c: close, atr } = ind;
+  const { o, h, l, c: close, atr, rsi } = ind;
   const p = cfg.strategy;
   const atr0 = atr[pos.signalIdx] ?? 0;
   const plan = ladderPlan(pos.entryPx, pos.zoneLow, atr0, cfg.tfSec, c, p);
-  const s1 = plan.stage1.price;
-  const s2 = plan.stage2?.price ?? null;
+  const be = plan.breakeven;
+
+  const exits: Trade['exits'] = [];
+  let rungsLeft = plan.targets.reduce((a, t) => a + t.frac, 0); // unsold rungs 1–8
+  let moon = plan.moonbagFrac;
+  let next = 0; // next target index
+  let stop = plan.sl, stopReason: ExitReason = 'stop';
+  let afterT1 = false, hiClose = pos.entryPx, moonStop = 0;
+  let j = pos.entryIdx;
+  const n = close.length;
+  const left = () => rungsLeft + moon;
+  const sellRungs = (px: number, reason: ExitReason) => {
+    if (rungsLeft > 1e-9) exits.push({ idx: j, px, frac: rungsLeft, reason });
+    rungsLeft = 0;
+  };
+  const sellMoon = (px: number, reason: ExitReason) => {
+    if (moon > 1e-9) exits.push({ idx: j, px, frac: moon, reason });
+    moon = 0;
+  };
+  for (; j < n && left() > 1e-9; j++) {
+    if (!afterT1) {
+      // before T1 the SL covers the whole position, moonbag included
+      if (o[j] <= stop) { sellRungs(o[j], j === pos.entryIdx ? 'stop' : 'gap'); sellMoon(o[j], j === pos.entryIdx ? 'stop' : 'gap'); break; }
+      if (l[j] <= stop) { sellRungs(stop, 'stop'); sellMoon(stop, 'stop'); break; }
+    } else {
+      if (rungsLeft > 1e-9) {
+        if (o[j] <= stop) sellRungs(o[j], 'gap');
+        else if (l[j] <= stop) sellRungs(stop, stopReason);
+      }
+      if (moon > 1e-9) {
+        if (o[j] <= moonStop) sellMoon(o[j], 'moonbag');
+        else if (l[j] <= moonStop) sellMoon(moonStop, 'moonbag');
+      }
+    }
+    while (rungsLeft > 1e-9 && next < plan.targets.length && h[j] >= plan.targets[next].price) {
+      const t = plan.targets[next++];
+      if (t.frac > 0) {
+        exits.push({ idx: j, px: Math.max(t.price, o[j]), frac: t.frac, reason: 'target', n: t.n });
+        rungsLeft -= t.frac;
+      }
+      if (!afterT1) {
+        afterT1 = true;
+        if (be > stop) { stop = be; stopReason = 'breakeven'; }
+      }
+    }
+    if (left() <= 1e-9) break;
+    if (afterT1) {
+      // stops move from the next bar
+      hiClose = Math.max(hiClose, close[j]);
+      const trail = hiClose - trailK(plan, rsi[j]) * (atr[j] ?? atr0);
+      if (trail > stop) { stop = trail; stopReason = 'trail'; }
+      moonStop = hiClose * (1 - plan.moonbagDrawdown);
+    } else if (j - pos.entryIdx + 1 >= plan.timeStopBars) {
+      sellRungs(close[j], 'time');
+      sellMoon(close[j], 'time');
+      break;
+    }
+  }
+  const open = left() > 1e-9;
+  if (open) {
+    j = n - 1;
+    sellRungs(close[n - 1], 'eod');
+    sellMoon(close[n - 1], 'eod');
+  }
+  const ret = netReturn(pos.entryPx, exits, c);
+  return { signalIdx: pos.signalIdx, entryIdx: pos.entryIdx, exitIdx: Math.min(j, n - 1), entryT: ind.t[pos.entryIdx], entryPx: pos.entryPx, sl: plan.sl, ret, r: ret / plan.netRiskFrac, exits, open };
+}
+
+/** v0.1 hybrid ladder (baseline): SL → stage 1 (⅓ at 1.5R net, then SL to breakeven) → stage 2 (⅓ at +30%) → 3 × ATR trail. */
+function simulateLadder3(ind: Indicators, pos: Position, cfg: BtConfig, c: number): Trade {
+  const { o, h, l, c: close, atr } = ind;
+  const L = LADDER3;
+  const atr0 = atr[pos.signalIdx] ?? 0;
+  const plan = ladderPlan(pos.entryPx, pos.zoneLow, atr0, cfg.tfSec, c, cfg.strategy); // same SL / 1R / time stop
+  const s1Gain = targetGain(L.stage1R, plan.roundTrip, plan.netRiskFrac);
+  const s1 = pos.entryPx * (1 + s1Gain);
+  const s2 = s1Gain < L.stage2Gain ? pos.entryPx * (1 + L.stage2Gain) : null;
   const be = plan.breakeven;
 
   const exits: Trade['exits'] = [];
@@ -173,18 +262,18 @@ function simulateLadder(ind: Indicators, pos: Position, cfg: BtConfig, c: number
     if (o[j] <= stop) { sell(rem, o[j], j === pos.entryIdx ? 'stop' : 'gap'); break; }
     if (l[j] <= stop) { sell(rem, stop, stopReason); break; }
     if (!stage1 && h[j] >= s1) {
-      sell(p.stage1Frac, Math.max(s1, o[j]), 'stage1');
+      sell(L.stage1Frac, Math.max(s1, o[j]), 'stage1');
       stage1 = true;
       if (be > stop) { stop = be; stopReason = 'breakeven'; }
     }
     if (stage1 && !stage2 && s2 != null && h[j] >= s2) {
-      sell(p.stage2Frac, Math.max(s2, o[j]), 'stage2');
+      sell(L.stage2Frac, Math.max(s2, o[j]), 'stage2');
       stage2 = true;
     }
     if (rem <= 1e-9) break;
     if (stage1) {
       hiClose = Math.max(hiClose, close[j]);
-      const trail = hiClose - p.trailAtrMult * (atr[j] ?? atr0);
+      const trail = hiClose - L.trailAtrMult * (atr[j] ?? atr0);
       if (trail > stop) { stop = trail; stopReason = 'trail'; }
     } else if (j - pos.entryIdx + 1 >= plan.timeStopBars) {
       sell(rem, close[j], 'time');
@@ -263,8 +352,9 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
 
   const ladder = walk(ind, cfg, pullback, ladderExit);
   const results: BtResult[] = [
-    { key: 'ladder', short: 'Ladder ★', name: 'Pullback + ทางออก ladder (กลยุทธ์หลัก)', stats: stats(ladder), trades: ladder },
+    { key: 'ladder', short: 'Ladder 9 ★', name: 'Pullback + ladder 9 ท่อนแบบ R (กลยุทธ์หลัก)', stats: stats(ladder), trades: ladder },
     // baselines keep only their stats (message/storage size)
+    { key: 'ladder3', short: 'Ladder 3', name: 'Pullback + ladder 3 ขั้นแบบเดิม (1.5R ⅓, +30% ⅓, trail 3 ATR)', stats: stats(walk(ind, cfg, pullback, (pos) => simulateLadder3(ind, pos, cfg, c))), trades: [] },
     { key: 'fixedTp', short: 'TP คงที่', name: 'Pullback + TP 1.5R/3R แบบเดิมของแอป', stats: stats(walk(ind, cfg, pullback, (pos) => simulateFixedTp(ind, pos, c))), trades: [] },
     { key: 'breakout', short: 'Breakout', name: 'ปิดเหนือ high 20 แท่ง + Volume ≥ 2.5× (ทางออก ladder)', stats: stats(walk(ind, cfg, breakout, ladderExit)), trades: [] },
   ];
@@ -301,7 +391,7 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const L = results[0].stats;
   let verdict: string;
   if (L.trades === 0) verdict = 'ไม่มีสัญญาณในช่วงข้อมูลนี้ — สรุปอะไรไม่ได้';
-  else if (L.trades < 10) verdict = `มีแค่ ${L.trades} ไม้ — น้อยเกินกว่าจะสรุป`;
+  else if (L.trades < MIN_TRADES) verdict = `มีแค่ ${L.trades} ไม้ (ต้อง ≥ ${MIN_TRADES}) — น้อยเกินกว่าจะสรุป`;
   else if (L.avgPct <= 0) verdict = 'กำไรเฉลี่ยต่อไม้หลังหักต้นทุน ≤ 0 — กลยุทธ์ไม่ทำเงินบนเหรียญนี้';
   else if (random && random.beatShare != null && random.beatShare > 0.1) verdict = 'กำไรเฉลี่ยเป็นบวก แต่ random entry ทำได้ใกล้เคียง — ยังไม่เห็น edge จากจุดเข้า';
   else verdict = 'กำไรเฉลี่ยเป็นบวกและชนะ random entry — ยังต้องยืนยันบนหลายเหรียญรวมเหรียญที่ตายแล้ว';

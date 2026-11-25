@@ -79,23 +79,23 @@ describe('marketFlags', () => {
 });
 
 describe('ladderPlan', () => {
-  it('computes SL, cost-adjusted stage 1, stage 2, breakeven and time stop', () => {
+  it('computes SL, cost-adjusted targets T1…T8, breakeven, moonbag and time stop', () => {
     const p = ladderPlan(1, 0.95, 0.02, 300, 0.015, DEFAULT_STRATEGY);
     expect(p.sl).toBeCloseTo(Math.min(0.95 * 0.99, 1 - 0.03)); // 0.9405
     expect(p.riskFrac).toBeCloseTo(0.0595);
     expect(p.roundTrip).toBeCloseTo(0.03);
     expect(p.netRiskFrac).toBeCloseTo(0.0895);
-    expect(p.stage1.gainFrac).toBeCloseTo(0.03 + 1.5 * 0.0895);
-    expect(p.stage2!.price).toBeCloseTo(1.3);
+    expect(p.targets).toHaveLength(8);
+    expect(p.targets[0].gainFrac).toBeCloseTo(0.03 + 1.5 * 0.0895);
+    expect(p.targets[7].gainFrac).toBeCloseTo(0.03 + 25 * 0.0895);
+    expect(p.targets.every((t, i) => i === 0 || t.price > p.targets[i - 1].price)).toBe(true);
     expect(p.breakeven).toBeCloseTo(1.03);
+    expect(p.moonbagFrac).toBe(0.1);
     expect(p.timeStopBars).toBe(288);
     expect(p.slTooFar).toBe(false);
   });
-  it('skips stage 2 when stage 1 is beyond +30%', () => {
-    const p = ladderPlan(1, 0.8, 0.05, 3600, 0.015, DEFAULT_STRATEGY);
-    expect(p.stage1.gainFrac).toBeGreaterThan(0.3);
-    expect(p.stage2).toBeNull();
-    expect(p.timeStopBars).toBe(24);
+  it('time stop is counted in bars of the timeframe', () => {
+    expect(ladderPlan(1, 0.8, 0.05, 3600, 0.015, DEFAULT_STRATEGY).timeStopBars).toBe(24);
   });
   it('flags a far SL without moving it', () => {
     const p = ladderPlan(1, 0.5, 0.05, 300, 0.015, DEFAULT_STRATEGY);
@@ -135,12 +135,12 @@ describe('decide', () => {
 
 describe('normalizeSettings', () => {
   it('fills defaults and clamps junk', () => {
-    const s = normalizeSettings({ positionUsd: -5, costPerLegPct: -1, tf: 'weird', scanIntervalMin: 3, strategy: { stage1R: '2' } });
+    const s = normalizeSettings({ positionUsd: -5, costPerLegPct: -1, tf: 'weird', scanIntervalMin: 3, strategy: { trailAtrMult: '2' } });
     expect('positionUsd' in s).toBe(false); // dropped from old stored settings
     expect(s.costPerLegPct).toBe(0);
     expect(s.tf).toBe('auto');
     expect(s.scanIntervalMin).toBe(2);
-    expect(s.strategy.stage1R).toBe(2);
-    expect(s.strategy.trailAtrMult).toBe(3);
+    expect(s.strategy.trailAtrMult).toBe(2);
+    expect(s.strategy.ladder).toEqual(DEFAULT_STRATEGY.ladder);
   });
 });

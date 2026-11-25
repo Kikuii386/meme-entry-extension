@@ -40,7 +40,7 @@ describe('table states (exact strings)', () => {
     expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
     expect(L[2]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −${NUM}%$`));
     expect(L[3]).toMatch(new RegExp(`^T1 \\| ${NUM} \\| \\+${NUM}%$`));
-    expect(L[4]).toBe('Next | +30%  Trail 3 ATR');
+    expect(L[4]).toMatch(/^Next \| \+\d+% {2}\+\d+% {2}\+\d+%$/); // T2, T3, T4
     expect(L[5]).toBe('Safety | Passed');
     expect(m.rows[0].labelTone).toBe('up');
     expect(m.badge.map((b) => b.text).join('   ')).toMatch(new RegExp(`^Entry   Pullback 5m   Stop −${NUM}%$`));
@@ -255,14 +255,28 @@ describe('drawings', () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
     const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
-    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray', 'horizontal_ray', 'horizontal_ray', 'horizontal_ray']);
-    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', expect.stringMatching(/^Stop −/), expect.stringMatching(/^T1 \+/), 'T2 +30.0%']);
+    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', ...Array(5).fill('horizontal_ray')]);
+    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', expect.stringMatching(/^Stop −/), ...[1, 2, 3].map((n) => expect.stringMatching(new RegExp(`^T${n} \\+\\d`)))]);
     expect(shapes[1].price).toBeCloseTo(r.chart!.plan!.entry * 1e9, 0);
+    expect(shapes[3].price).toBeCloseTo(r.chart!.plan!.targets[0].price * 1e9, 0);
     expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 't1' })).toHaveLength(4);
+    const all = chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 'all' });
+    expect(all.map((s) => s.text).filter((x) => x?.startsWith('T'))).toHaveLength(8); // T1…T8
     expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]);
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
     expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
+  });
+
+  it('expanded view: all of T1…T8 with R and %, stop after T1, trail stop, moonbag stop', async () => {
+    const r = await result();
+    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null).join(' | '));
+    expect(rows.filter((x) => /^T\d /.test(x))).toHaveLength(8);
+    expect(rows).toContainEqual(expect.stringMatching(/^T1 1\.5R 20% \| \d+\.\d+ \| \+\d+\.\d%$/));
+    expect(rows).toContainEqual(expect.stringMatching(/^T8 25R 10% \| /));
+    expect(rows).toContainEqual(expect.stringMatching(/^Stop after T1 \| /));
+    expect(rows).toContainEqual(expect.stringMatching(/^Trail stop \| 3 ATR \| \u2212/));
+    expect(rows).toContain('Moonbag 10% stop | High | \u221250%');
   });
 
   it('a drawing problem shows as "Chart lines unavailable" in the expanded view', async () => {

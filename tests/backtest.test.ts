@@ -28,7 +28,8 @@ describe('ladder execution', () => {
     const r = runBacktest(cs, cfg());
     const t = r.results[0].trades[0];
     expect(t.entryPx).toBe(E);
-    expect(t.exits).toEqual([{ idx: t.entryIdx + 1, px: E * 0.7, frac: 1, reason: 'gap' }]);
+    expect(t.exits.every((x) => x.idx === t.entryIdx + 1 && x.px === E * 0.7 && x.reason === 'gap')).toBe(true);
+    expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1);
   });
 
   it('stops at the stop price when touched intrabar', () => {
@@ -39,24 +40,27 @@ describe('ladder execution', () => {
     expect(t.r).toBeCloseTo(-1, 1); // a full stop ≈ −1R (cost-inclusive)
   });
 
-  it('takes stage 1, moves the stop to breakeven, then stage 2 and trails the rest', () => {
+  it('sells T1 (20%), moves the stop to breakeven, sells more rungs, trails the rest and keeps the moonbag', () => {
     const cs = scenario([
       bar(E, E * 1.01, E * 0.995, E * 1.005),
-      bar(E * 1.005, E * 1.25, E * 1.0, E * 1.2), // stage 1
-      bar(E * 1.2, E * 1.35, E * 1.15, E * 1.33), // stage 2 (+30%)
+      bar(E * 1.005, E * 1.25, E * 1.0, E * 1.2), // T1 (+ maybe T2)
+      bar(E * 1.2, E * 1.35, E * 1.15, E * 1.33),
       bar(E * 1.33, E * 1.6, E * 1.3, E * 1.58),
-      bar(E * 1.58, E * 1.59, E * 0.9, E * 0.95), // dump → trail stop
+      bar(E * 1.58, E * 1.59, E * 0.9, E * 0.95), // dump → trail stop for the rungs; moonbag stop is 0.79
     ]);
     const t = runBacktest(cs, cfg()).results[0].trades[0];
-    expect(t.exits.map((x) => x.reason)).toEqual(['stage1', 'stage2', 'trail']);
-    expect(t.exits[2].px).toBeGreaterThan(E * 1.03); // trail above breakeven
+    expect(t.exits[0]).toMatchObject({ reason: 'target', n: 1, frac: 0.2 });
+    const trail = t.exits.find((x) => x.reason === 'trail')!;
+    expect(trail.px).toBeGreaterThan(E * 1.03); // trail above breakeven
+    expect(t.exits.at(-1)).toMatchObject({ reason: 'eod' }); // moonbag still open
+    expect(t.exits.at(-1)!.frac).toBeCloseTo(0.1);
     expect(t.ret).toBeGreaterThan(0);
   });
 
   it('exits on the time stop when stage 1 is not reached', () => {
     const flat = Array.from({ length: 300 }, () => bar(E, E * 1.005, E * 0.995, E));
     const t = runBacktest(scenario(flat), cfg()).results[0].trades[0];
-    expect(t.exits[0].reason).toBe('time');
+    expect(t.exits.every((x) => x.reason === 'time')).toBe(true);
     expect(t.exitIdx - t.entryIdx + 1).toBe(288); // 24h of 5m bars
   });
 
@@ -90,7 +94,7 @@ describe('runBacktest on real data', () => {
       const cs = parseGtOhlcv(fixture(f));
       const a = runBacktest(cs, cfg({ tfSec: 3600 }));
       const b = runBacktest(cs, cfg({ tfSec: 3600 }));
-      expect(a.results).toHaveLength(3);
+      expect(a.results).toHaveLength(4);
       for (const r of a.results) {
         expect(Number.isFinite(r.stats.avgPct)).toBe(true);
         for (const t of r.trades) {

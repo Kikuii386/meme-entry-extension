@@ -1,5 +1,11 @@
 import type { TfSetting } from './types';
 
+/** One rung of the exit ladder: sell `frac` of the position at a net gain of `r` × R. */
+export interface Rung {
+  r: number;
+  frac: number;
+}
+
 /** Pullback Ladder parameters. All values are starting points for testing (SPEC §5). */
 export interface StrategyParams {
   /** SL = min(zoneLow × (1 − zoneBuffer), entry − slAtrMult × ATR) */
@@ -7,18 +13,39 @@ export interface StrategyParams {
   zoneBuffer: number;
   /** warn when SL is further than this fraction (the SL itself is never moved) */
   maxSlFrac: number;
-  /** stage 1: sell stage1Frac at stage1R × R, measured after round-trip costs */
-  stage1R: number;
-  stage1Frac: number;
-  /** stage 2: sell stage2Frac at +stage2Frac (skipped if stage 1 is already further) */
-  stage2Gain: number;
-  stage2Frac: number;
-  /** runner trails highestClose − trailAtrMult × ATR */
+  /** T1…T8: R = SL distance + round-trip cost; targets are net gains after costs */
+  ladder: Rung[];
+  /** kept after the ladder stop; exits only on its own stop */
+  moonbagFrac: number;
+  /** moonbag stop = highest close × (1 − moonbagDrawdown) */
+  moonbagDrawdown: number;
+  /** after T1, unsold rungs trail max(breakeven, highestClose − k × ATR) */
   trailAtrMult: number;
-  /** exit if stage 1 is not reached within this many hours (converted to bars) */
+  /** k when RSI(14) > hotRsi */
+  trailAtrMultHot: number;
+  hotRsi: number;
+  /** exit if T1 is not reached within this many hours (converted to bars) */
   timeStopHours: number;
   /** pullback "touch" tolerance above max(EMA20, VWAP) */
   zoneTolerance: number;
+}
+
+export const RUNGS = 8;
+
+/** fractions + moonbag must add up to 100% */
+export function ladderSum(ladder: Rung[], moonbagFrac: number): number {
+  return ladder.reduce((a, x) => a + x.frac, 0) + moonbagFrac;
+}
+
+/** Why a ladder can't be used (null = fine): 8 rungs, R rising, each % ≥ 0, total = 100%. */
+export function ladderProblem(ladder: Rung[], moonbagFrac: number): string | null {
+  if (ladder.length !== RUNGS) return `ต้องมี ${RUNGS} ท่อน`;
+  if (ladder.some((x) => !Number.isFinite(x.r) || !Number.isFinite(x.frac))) return 'มีค่าที่ไม่ใช่ตัวเลข';
+  if (ladder.some((x) => x.frac < 0) || moonbagFrac < 0) return '% ต้องไม่ติดลบ';
+  if (ladder.some((x, i) => x.r <= 0 || (i > 0 && x.r <= ladder[i - 1].r))) return 'เป้า R ต้องมากกว่า 0 และเพิ่มขึ้นทีละท่อน';
+  const sum = ladderSum(ladder, moonbagFrac);
+  if (Math.abs(sum - 1) > 1e-6) return `ผลรวมต้อง = 100% (ตอนนี้ ${+(sum * 100).toFixed(2)}%)`;
+  return null;
 }
 
 export interface Settings {
@@ -44,15 +71,27 @@ export interface OverlaySettings {
 
 export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true, targets: 't1-3' };
 
+export const DEFAULT_LADDER: Rung[] = [
+  { r: 1.5, frac: 0.2 },
+  { r: 2.5, frac: 0.1 },
+  { r: 4, frac: 0.1 },
+  { r: 6, frac: 0.1 },
+  { r: 9, frac: 0.1 },
+  { r: 12, frac: 0.1 },
+  { r: 18, frac: 0.1 },
+  { r: 25, frac: 0.1 },
+];
+
 export const DEFAULT_STRATEGY: StrategyParams = {
   slAtrMult: 1.5,
   zoneBuffer: 0.01,
   maxSlFrac: 0.3,
-  stage1R: 1.5,
-  stage1Frac: 1 / 3,
-  stage2Gain: 0.3,
-  stage2Frac: 1 / 3,
+  ladder: DEFAULT_LADDER,
+  moonbagFrac: 0.1,
+  moonbagDrawdown: 0.5,
   trailAtrMult: 3,
+  trailAtrMultHot: 2,
+  hotRsi: 85,
   timeStopHours: 24,
   zoneTolerance: 0.015,
 };
@@ -89,11 +128,11 @@ export function normalizeSettings(raw: unknown): Settings {
       slAtrMult: num(s.slAtrMult, d.slAtrMult, 0, 20),
       zoneBuffer: num(s.zoneBuffer, d.zoneBuffer, 0, 0.5),
       maxSlFrac: num(s.maxSlFrac, d.maxSlFrac, 0.01, 0.99),
-      stage1R: num(s.stage1R, d.stage1R, 0.1, 50),
-      stage1Frac: num(s.stage1Frac, d.stage1Frac, 0, 1),
-      stage2Gain: num(s.stage2Gain, d.stage2Gain, 0.01, 100),
-      stage2Frac: num(s.stage2Frac, d.stage2Frac, 0, 1),
+      ...normalizeLadder(s.ladder, s.moonbagFrac),
+      moonbagDrawdown: num(s.moonbagDrawdown, d.moonbagDrawdown, 0.05, 0.95),
       trailAtrMult: num(s.trailAtrMult, d.trailAtrMult, 0.1, 50),
+      trailAtrMultHot: num(s.trailAtrMultHot, d.trailAtrMultHot, 0.1, 50),
+      hotRsi: num(s.hotRsi, d.hotRsi, 50, 100),
       timeStopHours: num(s.timeStopHours, d.timeStopHours, 0.1, 24 * 30),
       zoneTolerance: num(s.zoneTolerance, d.zoneTolerance, 0, 0.5),
     },
@@ -103,4 +142,15 @@ export function normalizeSettings(raw: unknown): Settings {
       targets: targets.includes(ov.targets as TargetsDrawn) ? (ov.targets as TargetsDrawn) : DEFAULT_OVERLAY.targets,
     },
   };
+}
+
+/** A stored ladder that isn't valid (wrong length, R not rising, total ≠ 100%) falls back to the default. */
+export function normalizeLadder(raw: unknown, moonbag: unknown): { ladder: Rung[]; moonbagFrac: number } {
+  if (!Array.isArray(raw)) return { ladder: DEFAULT_LADDER, moonbagFrac: DEFAULT_STRATEGY.moonbagFrac };
+  const ladder = raw.map((x) => {
+    const o = (x && typeof x === 'object' ? x : {}) as Partial<Rung>;
+    return { r: Number(o.r), frac: Number(o.frac) };
+  });
+  const mb = Number(moonbag);
+  return ladderProblem(ladder, mb) ? { ladder: DEFAULT_LADDER, moonbagFrac: DEFAULT_STRATEGY.moonbagFrac } : { ladder, moonbagFrac: mb };
 }

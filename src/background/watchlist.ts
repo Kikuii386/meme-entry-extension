@@ -362,7 +362,7 @@ export async function checkChart(w: WatchItem, settings: Settings, pair: DexPair
         setupKey: `${ch.setup.name}@${ch.barTime}`,
         notify: [
           `${icon} ${w.symbol}: เกิด setup ${ch.setup.name} (${tfKey})`,
-          `เข้า ~${fmtPrice(P.entry)} · SL ${fmtPrice(P.sl)} · ขั้น 1 ${fmtPrice(P.stage1.price)}${cautions.length ? ' · ⚠️ ' + cautions.join(', ') : ''}`,
+          `เข้า ~${fmtPrice(P.entry)} · SL ${fmtPrice(P.sl)} · T1 ${fmtPrice(P.targets[0]?.price)}${cautions.length ? ' · ⚠️ ' + cautions.join(', ') : ''}`,
         ],
       };
     }

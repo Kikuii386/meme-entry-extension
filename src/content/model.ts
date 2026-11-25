@@ -3,8 +3,10 @@
 import type { FullResult } from '../background/analyze';
 import { MIN_AGE_HOURS } from '../core/chains';
 import { ageShort, fmtNum, fmtSignedPct, fmtSignedPct0 } from '../core/format';
+import { trailK } from '../core/plan';
 import type { OverlaySettings } from '../core/settings';
 import type { CheckItem } from '../core/types';
+import { MIN_TRADES } from '../core/backtest';
 import type { SavedBacktest } from '../shared/backtestView';
 import type { ShapeSpec } from '../shared/pageProtocol';
 import { TOKENS } from './tokens';
@@ -39,6 +41,7 @@ export const VERDICT: Record<State, { word: string; tone: Tone }> = {
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const pct = (frac: number) => `${+(frac * 100).toFixed(1)}%`;
 
 function safetyRow(items: CheckItem[]): Row {
   const fails = items.filter((x) => x.status === 'fail').length;
@@ -125,11 +128,13 @@ export function tableModel(r: FullResult): TableModel {
   if (sources.length) return make('incomplete', sourcesText(sources), [safety]);
   const P = ch.plan!;
   if (ch.setup) {
-    const next = [P.stage2 ? fmtSignedPct0(P.stage2.gainFrac) : null, `Trail ${P.trailAtrMult} ATR`].filter(Boolean).join('  ');
+    const T1 = P.targets[0];
+    // the next three rungs after T1, as net-of-cost price moves
+    const next = P.targets.slice(1, 4).map((x) => fmtSignedPct0(x.gainFrac)).join('  ');
     return make('entry', `Pullback ${tf}`, [
       { label: 'Entry price', value: fmtNum(P.entry) },
       { label: 'Stop', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' },
-      { label: 'T1', value: fmtNum(P.stage1.price), extra: fmtSignedPct(P.stage1.gainFrac), extraTone: 'up' },
+      { label: 'T1', value: fmtNum(T1.price), extra: fmtSignedPct(T1.gainFrac), extraTone: 'up' },
       { label: 'Next', value: next },
       safety,
     ], { text: `Stop ${fmtSignedPct(-P.riskFrac)}`, tone: 'down' });
@@ -166,11 +171,13 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
     rows.push({ label: 'Stop', value: fmtNum(P.sl), extra: fmtSignedPct(-P.riskFrac), extraTone: 'down' });
     if (P.slTooFar) rows.push({ label: 'Stop distance', value: `Over ${+(P.maxSlFrac * 100).toFixed(2)}%`, valueTone: 'wait' });
     rows.push({ label: '1R with costs', value: fmtSignedPct(-P.netRiskFrac), valueTone: 'down' });
-    rows.push({ label: `T1 sell ${Math.round(P.stage1.frac * 100)}%`, value: fmtNum(P.stage1.price), extra: fmtSignedPct(P.stage1.gainFrac), extraTone: 'up' });
-    if (P.stage2) rows.push({ label: `T2 sell ${Math.round(P.stage2.frac * 100)}%`, value: fmtNum(P.stage2.price), extra: fmtSignedPct(P.stage2.gainFrac), extraTone: 'up' });
-    else rows.push({ label: 'T2', value: 'Skipped', valueTone: 'muted' });
+    for (const t of P.targets) {
+      rows.push({ label: `T${t.n} ${+(t.r.toFixed(2))}R ${pct(t.frac)}`, value: fmtNum(t.price), extra: fmtSignedPct(t.gainFrac), extraTone: 'up' });
+    }
     rows.push({ label: 'Stop after T1', value: fmtNum(P.breakeven), extra: fmtSignedPct(P.roundTrip) });
-    rows.push({ label: 'Runner stop', value: `Trail ${P.trailAtrMult} ATR`, extra: fmtSignedPct(-(P.trailAtrMult * P.atr) / P.entry), extraTone: 'down' });
+    const k = trailK(P, r.chart?.info?.rsi);
+    rows.push({ label: 'Trail stop', value: `${k} ATR${k !== P.trailAtrMult ? ' RSI hot' : ''}`, extra: fmtSignedPct(-(k * P.atr) / P.entry), extraTone: 'down' });
+    rows.push({ label: `Moonbag ${pct(P.moonbagFrac)} stop`, value: 'High', extra: fmtSignedPct(-P.moonbagDrawdown, 0), extraTone: 'down' });
     rows.push({ label: 'Time stop', value: `${P.timeStopBars} bars` });
   }
   const sig = r.chart?.signal;
@@ -214,10 +221,16 @@ export function backtestRows(b: SavedBacktest): Row[] {
   if (!L || !L.trades) return [...rows, { label: 'Trades', value: '0' }];
   const tone = (x: number): Tone | undefined => (x > 0 ? 'up' : x < 0 ? 'down' : undefined);
   const sgn = (x: number, d = 2) => (x === 0 ? (0).toFixed(d) : `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`);
-  rows.push({ label: 'Trades', value: String(L.trades) });
-  rows.push({ label: 'Avg trade', value: `${sgn(L.avgPct)}%`, valueTone: tone(L.avgPct), extra: `${sgn(L.avgR)}R`, extraTone: tone(L.avgR) });
+  rows.push({ label: 'Trades', value: String(L.trades), ...(L.trades < MIN_TRADES ? { extra: 'Too few', extraTone: 'wait' as Tone } : {}) });
   rows.push({ label: 'Win rate', value: `${Math.round(L.winRate * 100)}%` });
+  // average net trade per exit model: 9-piece ladder first, then the baselines
+  const short: Record<string, string> = { ladder: 'Ladder 9', ladder3: 'Ladder 3', fixedTp: 'TP 1.5R / 3R', breakout: 'Breakout' };
+  for (const x of b.report.results) {
+    if (!x.stats.trades) continue;
+    rows.push({ label: short[x.key] ?? x.key, value: `${sgn(x.stats.avgPct)}%`, valueTone: tone(x.stats.avgPct), extra: `${sgn(x.stats.avgR)}R`, extraTone: tone(x.stats.avgR) });
+  }
   const rnd = b.report.random;
+  if (rnd) rows.push({ label: 'Random', value: `${sgn(rnd.meanAvgPct)}%`, valueTone: tone(rnd.meanAvgPct) });
   if (rnd?.beatShare != null) rows.push({ label: 'Random beats it', value: `${Math.round(rnd.beatShare * 100)}%`, valueTone: rnd.beatShare <= 0.1 ? 'up' : 'wait' });
   return rows;
 }
@@ -238,10 +251,9 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings): Sh
   out.push({ shape: 'horizontal_ray', time: t, price: P.entry * f, text: 'Entry', overrides: { ...label, linecolor: TOKENS.muted, textcolor: TOKENS.muted, linestyle: 2 } });
   out.push({ shape: 'horizontal_ray', time: t, price: P.sl * f, text: `Stop ${fmtSignedPct(-P.riskFrac)}`, overrides: { ...label, linecolor: TOKENS.down, textcolor: TOKENS.down, linestyle: 0 } });
   const price = ch.info?.price ?? P.entry;
-  const targets = [P.stage1, P.stage2].filter((x): x is NonNullable<typeof x> => !!x);
-  targets.slice(0, TARGET_LIMIT[s.targets]).forEach((tg, i) => {
-    if (!(tg.price > price)) return;
-    out.push({ shape: 'horizontal_ray', time: t, price: tg.price * f, text: `T${i + 1} ${fmtSignedPct(tg.gainFrac)}`, overrides: { ...label, linecolor: TOKENS.up, textcolor: TOKENS.up, linestyle: 1 } });
-  });
+  for (const tg of P.targets.slice(0, TARGET_LIMIT[s.targets])) {
+    if (!(tg.price > price) || !(tg.frac > 0)) continue;
+    out.push({ shape: 'horizontal_ray', time: t, price: tg.price * f, text: `T${tg.n} ${fmtSignedPct(tg.gainFrac)}`, overrides: { ...label, linecolor: TOKENS.up, textcolor: TOKENS.up, linestyle: 1 } });
+  }
   return out;
 }
