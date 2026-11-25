@@ -128,16 +128,24 @@ EMA 9, EMA 20 (seed ด้วย SMA), RSI 14 (Wilder), ATR 14, VWAP (สะส�
 ### เงื่อนไขให้รอ (มีข้อใดข้อหนึ่ง → ⏳)
 RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close > EMA20 เกิน 15% · ราคาขึ้นแต่ volume 3 แท่งล่าสุด < 60% ของช่วงก่อน · ไส้บนยาว ≥ 2 ใน 3 แท่ง (ไส้ > 2× body และ > 3% ของราคา) · ต่ำกว่าทั้ง EMA20 และ VWAP · +500% ใน 24h · Buy/Sell 1h < 0.8 (เมื่อ txns ≥ 20)
 
-### ทางออก (hybrid ladder)
-| ขั้น | กฎ |
-|---|---|
-| SL แรก | `min(low ของจุดย่อ × 0.99, entry − 1.5 × ATR)` — ถ้า SL ห่าง > 30% แสดงคำเตือน "SL ไกลเกิน 30%" (ไม่ขยับ SL) |
-| ขั้น 1 | ขาย 1/3 ที่ **1.5R หลังหักต้นทุนไปกลับ** แล้วย้าย SL ไปที่ `entry × (1 + ต้นทุนไปกลับ)` |
-| ขั้น 2 | ขาย 1/3 ที่ +30% (ข้ามถ้า 1.5R ไกลกว่า +30%) |
-| ส่วนที่เหลือ | trailing `highestClose − 3 × ATR` **ไม่มีเพดาน** |
-| Time stop | ถ้ายังไม่ถึงขั้น 1 ภายใน ~1 วัน (นับเป็นจำนวนแท่งตาม TF) → ออก |
+### ทางออก: Ladder 9 ท่อนแบบ R (v0.2)
+**R** = ระยะ SL + ต้นทุนไปกลับ (= ขาดทุนจริงถ้าโดน SL) · เป้าแต่ละท่อนวัดเป็น **กำไรสุทธิหลังหักต้นทุน**: ราคาเป้า = `entry × (1 + ต้นทุนไปกลับ + r × R)`
 
-ค่าทั้งหมดเป็น **ค่าเริ่มต้นเพื่อทดสอบ** — ทำให้ปรับได้ใน settings
+| ส่วน | กฎ (ค่าเริ่มต้น) |
+|---|---|
+| SL แรก | `min(low ของจุดย่อ × 0.99, entry − 1.5 × ATR)` คุมทั้งไม้ (รวม moonbag) จนกว่าจะถึง T1 — ถ้า SL ห่าง > 30% แสดงคำเตือน (`Stop distance  Over 30%`) ไม่ขยับ SL |
+| T1 | ขาย **20%** ที่ **1.5R** แล้ว SL ของทุกท่อนที่เหลือ = `entry × (1 + ต้นทุนไปกลับ)` (ทุน + ต้นทุน) |
+| T2…T8 | ขายท่อนละ **10%** ที่ **2.5R, 4R, 6R, 9R, 12R, 18R, 25R** (แท่งเดียวผ่านหลายเป้าได้) |
+| stop ของท่อน 2–8 หลัง T1 | `max(ทุน + ต้นทุน, highestClose − k × ATR)` · **k = 3**, ลดเป็น **2 เมื่อ RSI(14) > 85** · โดน stop → ขาย**ทุกท่อนที่เหลือ ยกเว้น moonbag** |
+| Moonbag | **10%** ที่เหลือ · stop = **−50% จากราคาปิดสูงสุด** (เริ่มหลัง T1) |
+| Time stop | ยังไม่ถึง T1 ภายใน 24 ชม. (นับเป็นจำนวนแท่งตาม TF) → ออกทั้งหมด |
+
+- ต้นทุนไปกลับบวกครั้งเดียว (เหมือน v0.1) — เป้าสูงๆ จึงได้สุทธิต่ำกว่า r × R เล็กน้อย (ต้นทุนของขาออกคิดบนราคาที่สูงขึ้น)
+- settings แก้ R และ % ของแต่ละท่อน + % moonbag ได้ — **บันทึกได้เมื่อผลรวม = 100% และ R เพิ่มขึ้นทีละท่อน** · ค่าที่เก็บไว้ผิดกฎ → ใช้ค่าเริ่มต้น
+- ladder 3 ขั้นแบบเดิม (⅓ ที่ 1.5R สุทธิ → SL ทุน, ⅓ ที่ +30%, ที่เหลือ trail 3 ATR) เก็บไว้เป็น baseline ใน backtest ด้วยค่าเดิมแบบตายตัว
+- stop ที่ขยับขึ้น (ทุน / trail / moonbag) มีผลตั้งแต่แท่งถัดไป · แท่งเดียวแตะทั้ง stop และเป้า → นับ stop ก่อน
+
+ค่าทั้งหมดเป็น **ค่าเริ่มต้นเพื่อทดสอบ** — ปรับได้ใน settings
 
 ---
 
@@ -158,10 +166,8 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 - Fill ที่ **open ของแท่งถัดไป** (+ ตัวเลือก latency); stop/target fill ที่ราคาจริงของแท่งที่แตะ — ถ้าเปิด gap ทะลุ stop ให้ fill ที่ open (ไม่ใช่ราคา stop)
 - ต้นทุน **ต่อขา** ปรับได้, ค่าเริ่มต้น **1.5%** (Pump.fun fee 1.25%/ขา + slippage) เป็นต้นทุนคงที่ทุกไม้ — ไม่คิด slippage ตามขนาดไม้ และแสดงหมายเหตุใน UI ว่ายังไม่รวม
 - ผลลัพธ์: จำนวนไม้, กำไรเฉลี่ยต่อไม้ (% และ R), win rate, profit factor, max drawdown, median vs mean
-- เทียบกับ baseline บนข้อมูลชุดเดียวกัน:
-  1. Pullback + TP ตายตัว 1.5R/3R (แบบเดิมของแอป)
-  2. Breakout (close > high 20 แท่ง + volume ≥ 2.5× avg)
-  3. **Random entry** ภายใต้ตัวกรองเดียวกัน — ถ้าไม่ชนะ random = ไม่มี edge
+- เทียบบนข้อมูลชุดเดียวกัน: **Ladder 9 ท่อน** (หลัก) vs **Ladder 3 ขั้นแบบเดิม** vs **TP ตายตัว 1.5R/3R** vs **Random entry** (ตัวกรองเดียวกัน, ทางออก ladder 9 ท่อน, seed คงที่) — ถ้าไม่ชนะ random = ไม่มี edge · Breakout (close > high 20 แท่ง + volume ≥ 2.5× avg) ยังแสดงด้วย
+- **สรุปผลได้เมื่อ ≥ 30 ไม้** (ต่ำกว่านั้นขึ้น "น้อยเกินกว่าจะสรุป")
 - **ข้อจำกัดที่ต้องแสดงใน UI**: เทสได้เฉพาะเหรียญที่เปิดดู (ส่วนใหญ่ยังไม่ตาย) → ผลดีเกินจริง (survivorship bias); ข้อมูล 300 แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุป
 - v0.2: backtest แยกนอก extension (script) บน universe ที่รวมเหรียญที่ตายแล้ว + walk-forward + Deflated Sharpe / PBO
 
@@ -179,17 +185,20 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 
 - สี/ฟอนต์ตามธีมมืดของ TradingView (`--up #089981`, `--down #F23645`, `--wait #F7A600`, …) · 12/18 px · ตัวเลข tabular · มุม 2 px · ไม่มีเงา / gradient / emoji / ตัวพิมพ์ใหญ่ล้วน / ประโยคอธิบาย · ความทึบพื้นปรับได้ 0.4–1
 - ข้อความในตาราง (ภาษาอังกฤษแบบเทรดเดอร์ — test ล็อกไว้):
-  - **Entry** (6 แถว): `Entry  Pullback 15m` · `Entry price` · `Stop … −3.4%` · `T1 … +11.9%` · `Next  +30%  Trail 3 ATR` · `Safety  Passed / N warnings`
+  - **Entry** (6 แถว): `Entry  Pullback 15m` · `Entry price` · `Stop … −3.4%` · `T1 … +11.9%` · `Next  +18%  +27%  +40%` (T2–T4) · `Safety  Passed / N warnings`
   - **Wait** (≤ 4): `Wait  <เหตุผล ≤ 3 คำ>` (เช่น `RSI 84`, `+48% vs EMA20`, `Vol fading`, `Below VWAP`, `Pool < 2h`, `No pullback`) · `Watch  <ราคา>  EMA20/VWAP` · `Stop if entered  … −x%` · `Safety`
   - **No trade** (2): `No trade  <ข้อแรกที่ไม่ผ่าน>` (เช่น `Mint open`, `LP 32%`, `Top holder 9%`) · `Safety  N checks failed`
   - **Incomplete data**: `Incomplete data  <แหล่งที่ขาด>` (`RugCheck`, `LP lock`, `Candles`, `Pool age`…) — **ไม่แสดง Entry เมื่อข้อมูลไม่ครบ** (เดิม = 🟡 ที่มี ❔)
   - ลำดับ: No trade → (อายุ pool ไม่ทราบ → Incomplete) → Pool < 2h → แท่งเทียนขาด → ไม่มีเทรด → Wait → ข้อมูลขาด → Entry → Wait (ยังไม่มี setup)
-- คลิกตาราง (หรือ Enter) → ขยายในที่: แผนครบ (Entry, Stop, 1R รวมต้นทุน, T1/T2 ขายกี่ %, Stop หลัง T1, Runner trail, Time stop, `Stop distance  Over 30%`), เงื่อนไขเข้า 4 ข้อ + RSI, checklist ความปลอดภัยทั้งหมด, อายุข้อมูล + แหล่งแท่งเทียน, ปุ่มตัวหนังสือ `Add to watchlist` / `Run backtest` / TF · คลิกอีกครั้งหรือ Escape เพื่อย่อ
-- target = ทางออกจริงของ Pullback Ladder (T1 = ขั้น 1, T2 = ขั้น 2, ที่เหลือ trailing) — ไม่แต่ง target เพิ่ม
+- คลิกตาราง (หรือ Enter) → ขยายในที่: แผนครบ (Entry, Stop, 1R รวมต้นทุน, **T1–T8** พร้อม R และ % ที่ขาย, Stop หลัง T1, `Trail stop  3 ATR` (หรือ 2 ATR เมื่อ RSI ร้อน), `Moonbag 10% stop  High −50%`, Time stop, `Stop distance  Over 30%`), เงื่อนไขเข้า 4 ข้อ + RSI, checklist ความปลอดภัยทั้งหมด, อายุข้อมูล + แหล่งแท่งเทียน, ปุ่มตัวหนังสือ `Add to watchlist` / `Run backtest` / TF · คลิกอีกครั้งหรือ Escape เพื่อย่อ
+- target = ทางออกจริงของ ladder 9 ท่อน (T1–T8) · เส้นบนกราฟวาดตาม `Targets drawn` (T1 / T1–T3 / ทั้งหมด) เฉพาะเป้าที่อยู่เหนือราคา
+- **ไม่มี layout shift ตอนกาง/หุบ**: การ์ดกว้างคงที่ 280 px ทั้งตอนหุบและกาง, ขอบบนและขวาอยู่ที่เดิม กางยืดลงล่างอย่างเดียว (จากป้ายสำรอง: ยึดขอบขวาและล่างเดิม กางขึ้นบน) · `table-layout: fixed` คอลัมน์ label / value / % กว้างตายตัว ข้อความยาวตัดด้วย … พร้อม title · `scrollbar-gutter: stable` · แถวปุ่มเป็น grid ไม่ wrap · ไม่มี transition ของขนาดหรือตำแหน่ง
+- **Wait**: วาดเส้น `Watch EMA20` / `Watch VWAP` (horizontal ray เส้นประสี wait) ที่ราคา Watch — เฉพาะเมื่อราคาอยู่เหนือโซน ลบเมื่อสถานะเปลี่ยน
+- **Past trades on chart** (ค่าเริ่มต้นปิด): จุดเข้า (arrow up สีเทา) / ออก (arrow down เขียวถ้ากำไรสุทธิ แดงถ้าขาดทุน ป้ายเฉพาะผลสุทธิ เช่น `+12%`) ของ backtest 20 เทรดล่าสุด เฉพาะเมื่อ TF ของกราฟตรงกับ backtest · backtest รันเองเบื้องหลัง 1 ครั้งต่อเหรียญ+TF โดยไม่ทับผลล่าสุดใน popup
 - ราคาใช้ `fmtPrice` ไม่มี `$` · % มีเครื่องหมายเสมอ ใช้ minus จริง (U+2212)
 - **escape ทุก string จาก API** (ชื่อเหรียญมี HTML ได้) — UI สร้าง DOM ด้วย textContent เท่านั้น
 - คำเตือน "ไม่ใช่คำแนะนำทางการเงิน" และข้อจำกัดของเช็คความปลอดภัยอยู่ใน popup (ตั้งค่า → เกี่ยวกับ) ไม่อยู่บนกราฟ
-- ตั้งค่าใน popup: `Draw on chart` เปิด/ปิด · `Targets drawn` (T1 / T1–T3 / ทั้งหมด) · ความทึบตาราง
+- ตั้งค่าใน popup: `Draw on chart` เปิด/ปิด · `Targets drawn` (T1 / T1–T3 / ทั้งหมด) · ความทึบตาราง · `Past trades on chart`
 
 ### แท่งเทียนจากกราฟ (ตอนอยู่หน้าเหรียญ)
 - อ่านด้วย `exportData({ includeTime, includeSeries })` → ส่ง background → ผ่าน schema → **เทียบหน่วยกับราคาจาก API**: กราฟ Dexscreener เริ่มต้นเป็น Market Cap และสลับ USD / quote ได้ — เลือกหน่วยที่ราคาปิดล่าสุดห่างจาก API ≤ 20% (price-usd, price-native, mcap-usd, mcap-native) ถ้าไม่เข้าหน่วยไหน หรือเข้าหลายหน่วยที่ต่างกัน → ไม่ใช้
@@ -281,7 +290,8 @@ RSI > 80 · เขียว ≥ 3 แท่งติดรวม > 20% · close 
 7. **M7** backtest + ตารางเทียบ baseline
 8. **M8** เก็บงาน: settings, i18n, README, ทดสอบกับเหรียญจริงหลายประเภท (pumpswap, Orca, DLMM, EVM)
 9. **M9 Stability** (ก่อนออกเวอร์ชันใช้จริง): ทำตามข้อ 9 "Stability requirements" ทั้งหมด แล้วออก release แรกด้วย `npm run release`
-10. **M10 Native UI**: ลบแผงลอย → ตารางมุมกราฟ + เส้นผ่าน TradingView API + ป้ายสำรอง ตามสกิล `dexscreener-native-ui`, แท่งเทียนจาก `exportData` ตอนอยู่หน้าเหรียญ, test ตามข้อ 7 ของสกิล, `npm run check:anchors`
+10. **M10 Native UI** (v0.2.0): ลบแผงลอย → ตารางมุมกราฟ + เส้นผ่าน TradingView API + ป้ายสำรอง ตามสกิล `dexscreener-native-ui`, แท่งเทียนจาก `exportData` ตอนอยู่หน้าเหรียญ, test ตามข้อ 7 ของสกิล, `npm run check:anchors`
+11. **M11** (v0.2.0): ไม่มี layout shift ตอนกาง/หุบ, Ladder 9 ท่อนแบบ R (ladder 3 ขั้นเป็น baseline), เส้น Watch ตอน Wait, เทรดในอดีตบนกราฟ
 
 ทุก milestone: commit แยก, รัน `npm run check` (lint + typecheck + test + build) ผ่านก่อน commit
 
