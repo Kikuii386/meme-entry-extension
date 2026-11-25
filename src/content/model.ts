@@ -42,6 +42,8 @@ export const VERDICT: Record<State, { word: string; tone: Tone }> = {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const pct = (frac: number) => `${+(frac * 100).toFixed(1)}%`;
+/** signed % that fits the fixed % column: one decimal below ±100%, none above (+118%) */
+export const fitPct = (frac: number) => fmtSignedPct(frac, Math.abs(frac) >= 1 ? 0 : 1);
 
 function safetyRow(items: CheckItem[]): Row {
   const fails = items.filter((x) => x.status === 'fail').length;
@@ -178,12 +180,12 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
     if (P.slTooFar) rows.push({ label: 'Stop distance', value: `Over ${+(P.maxSlFrac * 100).toFixed(2)}%`, valueTone: 'wait' });
     rows.push({ label: '1R with costs', value: fmtSignedPct(-P.netRiskFrac), valueTone: 'down' });
     for (const t of P.targets) {
-      rows.push({ label: `T${t.n} ${+(t.r.toFixed(2))}R ${pct(t.frac)}`, value: fmtNum(t.price), extra: fmtSignedPct(t.gainFrac), extraTone: 'up' });
+      rows.push({ label: `T${t.n} ${+(t.r.toFixed(2))}R ${pct(t.frac)}`, value: fmtNum(t.price), extra: fitPct(t.gainFrac), extraTone: 'up' });
     }
     rows.push({ label: 'Stop after T1', value: fmtNum(P.breakeven), extra: fmtSignedPct(P.roundTrip) });
     const k = trailK(P, r.chart?.info?.rsi);
     rows.push({ label: 'Trail stop', value: `${k} ATR${k !== P.trailAtrMult ? ' RSI hot' : ''}`, extra: fmtSignedPct(-(k * P.atr) / P.entry), extraTone: 'down' });
-    rows.push({ label: `Moonbag ${pct(P.moonbagFrac)} stop`, value: 'High', extra: fmtSignedPct(-P.moonbagDrawdown, 0), extraTone: 'down' });
+    rows.push({ label: `Moonbag ${pct(P.moonbagFrac)}`, value: 'Stop high', extra: fmtSignedPct(-P.moonbagDrawdown, 0), extraTone: 'down' });
     rows.push({ label: 'Time stop', value: `${P.timeStopBars} bars` });
   }
   const sig = r.chart?.signal;

@@ -298,7 +298,9 @@ describe('drawings', () => {
     expect(rows).toContainEqual(expect.stringMatching(/^T8 25R 10% \| /));
     expect(rows).toContainEqual(expect.stringMatching(/^Stop after T1 \| /));
     expect(rows).toContainEqual(expect.stringMatching(/^Trail stop \| 3 ATR \| \u2212/));
-    expect(rows).toContain('Moonbag 10% stop | High | \u221250%');
+    expect(rows).toContain('Moonbag 10% | Stop high | \u221250%');
+    // the % column is fixed: big targets drop the decimal so nothing is cut (+723%, not +723.…)
+    for (const x of expandedRows(r).filter((x) => /^T\d /.test(x.label))) expect(x.extra!.length).toBeLessThanOrEqual(6);
   });
 
   it('a drawing problem shows as "Chart lines unavailable" in the expanded view', async () => {
