@@ -3,7 +3,7 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` (ดู README → ออกเวอร์ชัน) · zip ของทุกเวอร์ชันอยู่ใน `releases/`
 
-## [0.1.0] — 2026-11-24
+## [0.1.0] — 2026-11-25
 
 เวอร์ชันแรกที่ใช้จริง (M1–M9 ใน SPEC)
 
