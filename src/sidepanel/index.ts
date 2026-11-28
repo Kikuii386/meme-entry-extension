@@ -5,6 +5,7 @@
 // storage changes → reload → shell.update() + view.update(), which touch list containers and text only.
 // The scroll position of `main`, the paste box (text, focus, caret), the open Watching group and the
 // open sub-page all survive. A new view is built only when the user changes page.
+import type { ThemePref } from '../core/settings';
 import { reportError, send } from '../shared/messages';
 import { buildShell, type Shell, type View } from './shell';
 import { activePair, loadAll, pairName, rememberTab, S, samePairRef, saveSettings, type Tab } from './store';
@@ -26,7 +27,7 @@ function makeView(): View {
   if (S.tab === 'holding') return holdingView();
   if (S.tab === 'watching') return watchingView({ refresh });
   if (S.tab === 'backtest') return backtestView({ refresh });
-  return settingsView({ open: openPage, refresh });
+  return settingsView({ open: openPage, refresh, setTheme });
 }
 
 /** build the page for the current tab / sub-page and fade `main` in (opacity only, §6) */
@@ -46,6 +47,13 @@ function mount(): void {
 function refresh(): void {
   shell.update();
   view?.update();
+}
+
+/** Settings → Theme: save the choice and show it now */
+function setTheme(t: ThemePref): void {
+  void saveSettings({ theme: t });
+  applyTheme(resolveTheme(t, currentSystemDark()));
+  refresh();
 }
 
 function pick(t: Tab): void {

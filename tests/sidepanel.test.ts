@@ -8,6 +8,7 @@ import type { BacktestReport } from '../src/core/backtest';
 import { backtestRows, candleDays, chainShortName, costNote, exitBreakdown, fewTradesNote, holdingCards, runStopPct, watchGroups } from '../src/sidepanel/model';
 import { watchingView } from '../src/sidepanel/pages/watching';
 import { backtestView } from '../src/sidepanel/pages/backtest';
+import { parseStopPct, settingsView } from '../src/sidepanel/pages/settings';
 import type { SavedBacktest } from '../src/shared/backtestView';
 import { S } from '../src/sidepanel/store';
 import { installChromeMock } from './chromeMock';
@@ -276,5 +277,79 @@ describe('Backtest view: follows the active tab', () => {
     v.update();
     expect(v.root.querySelector('button.fill')!.textContent).toBe('Running backtest');
     expect(v.root.querySelector('button.fill')!.getAttribute('aria-busy')).toBe('true');
+  });
+});
+
+describe('Settings (spec §5)', () => {
+  const tg = { token: '••••••••3f2a', chatId: '-1003186953408', threadId: 4, ready: true, sendFromHere: true, status: { lastOkAt: null, lastError: null, lastErrorAt: null } };
+  let sent: { type: string }[] = [];
+  beforeEach(() => {
+    const env = installChromeMock();
+    sent = [];
+    (chrome.runtime as unknown as { sendMessage: (m: { type: string }) => Promise<unknown> }).sendMessage = async (m) => {
+      sent.push(m);
+      if (m.type === 'tg:test') return { ok: false, error: 'HTTP 400 (api.telegram.org): Bad Request: message thread not found' };
+      return { ok: true, data: tg };
+    };
+    void env;
+    S.settings = normalizeSettings(undefined);
+    S.tg = tg;
+    S.test = 'idle';
+    S.tgError = '';
+  });
+  const view = () => settingsView({ open() {}, refresh() {}, setTheme() {} });
+
+  it('sections in order, Telegram last; Topic n under the chat id; no card opacity', () => {
+    const v = view();
+    expect([...v.root.querySelectorAll('section > h2')].map((x) => x.textContent)).toEqual(['Trading', 'Chart', 'Appearance', 'Telegram']);
+    expect([...v.root.querySelectorAll('label')].map((x) => x.textContent)).toEqual(['Stop loss', 'Bot token', 'Group chat ID']);
+    expect(v.root.querySelector<HTMLInputElement>('#stop')!.value).toBe('50%');
+    expect(v.root.querySelector<HTMLInputElement>('#token')!.type).toBe('password');
+    expect(v.root.querySelector<HTMLInputElement>('#token')!.value).toBe('');
+    expect(v.root.querySelector<HTMLInputElement>('#token')!.placeholder).toBe('••••••••3f2a');
+    expect(v.root.querySelector('#chat')!.parentElement!.textContent).toContain('Topic 4');
+    expect(v.root.textContent).toContain('Only one computer should send');
+    expect(v.root.textContent).not.toMatch(/opacity/i);
+    expect([...v.root.querySelectorAll('.links button')].map((b) => b.textContent)).toEqual(['Diagnostics', 'About']);
+  });
+  it('switches are role=switch with aria-checked; segmented controls are radiogroups', () => {
+    const v = view();
+    const sw = [...v.root.querySelectorAll('[role="switch"]')];
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Entry signals', 'Sell signals', 'Closed trades', 'Send from this computer']);
+    expect(sw.every((s) => s.getAttribute('aria-checked') === 'true' || s.getAttribute('aria-checked') === 'false')).toBe(true);
+    const groups = [...v.root.querySelectorAll('[role="radiogroup"]')];
+    expect(groups.map((g) => [g.getAttribute('aria-label'), [...g.querySelectorAll('[role="radio"]')].map((r) => `${r.textContent}:${r.getAttribute('aria-checked')}`)])).toEqual([
+      ['Show values as', ['Market cap:true', 'Price:false']],
+      ['Theme', ['System:true', 'Light:false', 'Dark:false']],
+    ]);
+  });
+  it('a data update never overwrites the chat id being typed', () => {
+    const v = view();
+    document.body.replaceChildren(v.root);
+    const chat = v.root.querySelector<HTMLInputElement>('#chat')!;
+    chat.focus();
+    chat.value = '-100999';
+    S.tg = { ...tg, chatId: '-1001' };
+    v.update();
+    expect(chat.value).toBe('-100999');
+  });
+  it('Send test message → Sending test message → the error in clay under it', async () => {
+    const v = settingsView({ open() {}, refresh: () => v.update(), setTheme() {} });
+    const btn = [...v.root.querySelectorAll('button')].find((b) => b.textContent === 'Send test message')!;
+    btn.click();
+    expect(btn.textContent).toBe('Sending test message');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(btn.textContent).toBe('Send test message');
+    const err = v.root.querySelector('.note.clay')!;
+    expect(err.textContent).toBe('HTTP 400 (api.telegram.org): Bad Request: message thread not found');
+    expect((err as HTMLElement).hidden).toBe(false);
+  });
+  it('stop loss input: "45%", "45", out of range clamped', () => {
+    expect(parseStopPct('45%')).toBe(45);
+    expect(parseStopPct(' 45 ')).toBe(45);
+    expect(parseStopPct('5')).toBe(10);
+    expect(parseStopPct('95%')).toBe(90);
+    expect(parseStopPct('abc')).toBeNaN();
+    expect(parseStopPct('')).toBeNaN();
   });
 });
