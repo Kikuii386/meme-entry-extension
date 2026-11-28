@@ -4,8 +4,11 @@ import { readFileSync } from 'node:fs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/core/settings';
 import type { UserTrade } from '../src/shared/trades';
 import type { WatchItem } from '../src/shared/watch';
-import { chainShortName, holdingCards, watchGroups } from '../src/sidepanel/model';
+import type { BacktestReport } from '../src/core/backtest';
+import { backtestRows, candleDays, chainShortName, costNote, exitBreakdown, fewTradesNote, holdingCards, runStopPct, watchGroups } from '../src/sidepanel/model';
 import { watchingView } from '../src/sidepanel/pages/watching';
+import { backtestView } from '../src/sidepanel/pages/backtest';
+import type { SavedBacktest } from '../src/shared/backtestView';
 import { S } from '../src/sidepanel/store';
 import { installChromeMock } from './chromeMock';
 import { applyTheme, bootTheme, flipTheme, followSystem, resolveTheme, THEME_LS_KEY } from '../src/sidepanel/theme';
@@ -197,5 +200,81 @@ describe('Watching (spec §5)', () => {
       await Promise.resolve();
       expect(env.store.watchGroup).toBe('none');
     });
+  });
+});
+
+describe('Backtest (spec §5)', () => {
+  const leg = (reason: string) => ({ idx: 0, px: 1, frac: 0.1, reason });
+  const trade = (reasons: string[]) => ({ entryIdx: 0, exitIdx: 1, entryT: 0, exitT: 1, entryPx: 1, sl: 0.5, ret: 0.01, open: false, exits: [...reasons.map(leg), leg('moonbag')] });
+  const report = (trades: ReturnType<typeof trade>[], over: Record<string, unknown> = {}) => ({
+    bars: 960, from: 0, to: 1, tfSec: 900, legCostPct: 1.5, verdict: '', warnings: [],
+    random: { meanAvgPct: -2.4, runs: 200, beatShare: 0.3 },
+    results: [{ key: 'drop', short: '', name: '', trades, stats: { trades: trades.length, avgPct: 6.2, medianPct: -4.1, winRate: 0.357, avgEx5Pct: 1.8, profitFactor: 1.2, maxDDPct: 0, totalPct: 0 } }],
+    ...over,
+  }) as unknown as BacktestReport;
+  const sample = [
+    trade(['sell', 'sellAll']), trade(['sellAll']), trade(['sell', 'sellAll']),
+    trade(Array(9).fill('sell')), trade(Array(9).fill('sell')),
+    trade(['stop']), trade(['gap']),
+  ];
+
+  it('exit breakdown: the final exit of each trade (before the moonbag) as % of trades', () => {
+    expect(exitBreakdown(report(sample), 50).map((e) => [e.label, e.pct, e.tone])).toEqual([
+      ['Back to entry', 43, 'clay'], ['Sold 9/9', 29, 'moss'], ['Stop −50%', 29, 'clay'], ['Still open', 0, 'muted'],
+    ]);
+    expect(exitBreakdown(report([trade(['sell', 'eod'])]), 40).map((e) => e.pct)).toEqual([0, 0, 0, 100]);
+    expect(runStopPct(report(sample), 40)).toBe(50);
+    expect(runStopPct(report([]), 40)).toBe(40);
+  });
+  it('rows, the few-trades warning, days and the cost note', () => {
+    const r = report(sample);
+    expect(backtestRows(r).map((x) => [x.label, x.value, x.tone])).toEqual([
+      ['Trades', '7', null], ['Winning trades', '36%', null], ['Average per trade', '+6.2%', 'moss'],
+      ['Median trade', '−4.1%', 'clay'], ['Average without best 5', '+1.8%', 'moss'], ['Once a day, no condition', '−2.4%', 'clay'],
+    ]);
+    expect(fewTradesNote(r)).toBe('7 trades. Needs 30 before it means much.');
+    expect(fewTradesNote(report(Array(30).fill(trade(['sellAll']))))).toBeNull();
+    expect(candleDays(r)).toBe('10 days of 15m candles');
+    expect(costNote(r)).toBe('Costs 1.5% per buy or sell. Coins that died are not in the data, so results look better than real trading.');
+  });
+});
+
+describe('Backtest view: follows the active tab', () => {
+  const saved = (pair: string) => ({ at: Date.UTC(2026, 10, 28, 11, 42), symbol: 'FLOAT', chain: 'solana', pair, tfKey: '15m', latencyBars: 0, report: {
+    bars: 960, from: 0, to: 1, tfSec: 900, legCostPct: 1.5, verdict: '', warnings: [], random: null,
+    results: [{ key: 'drop', short: '', name: '', trades: [], stats: { trades: 0, avgPct: 0, medianPct: 0, winRate: 0, avgEx5Pct: null, profitFactor: null, maxDDPct: 0, totalPct: 0 } }],
+  } }) as unknown as SavedBacktest;
+  beforeEach(() => {
+    installChromeMock();
+    S.btRunning = false;
+    S.btError = '';
+  });
+  it('no Dexscreener pair → "Open a pair on Dexscreener", no button', () => {
+    S.pair = null;
+    S.backtest = saved('PAIRAAAAAAAAAAAAAAAAAAAA');
+    const v = backtestView({ refresh() {} });
+    const shown = [...v.root.querySelectorAll<HTMLElement>('*')].filter((e) => !e.closest('[hidden]'));
+    expect(shown.some((e) => e.textContent === 'Open a pair on Dexscreener')).toBe(true);
+    expect(shown.some((e) => e.tagName === 'BUTTON')).toBe(false);
+    expect(v.root.querySelector('.results')!.children.length).toBe(0);
+  });
+  it('the saved result shows only for its own pair; days come from that run', () => {
+    S.pair = { chain: 'solana', pair: 'PAIRAAAAAAAAAAAAAAAAAAAA' };
+    S.pairName = 'FLOAT/SOL';
+    S.backtest = saved('pairaaaaaaaaaaaaaaaaaaaa');
+    const v = backtestView({ refresh() {} });
+    expect(v.root.querySelector('.pc-name')!.textContent).toBe('FLOAT/SOL');
+    expect(v.root.querySelector('.pc-meta')!.textContent).toBe('Solana  10 days of 15m candles');
+    expect(v.root.querySelector('button.fill')!.textContent).toBe('Backtest this pair');
+    expect(v.root.querySelector('.results')!.textContent).toContain('0 trades. Needs 30 before it means much.');
+    S.pair = { chain: 'solana', pair: 'OTHERBBBBBBBBBBBBBBBBBBB' };
+    S.pairName = null;
+    v.update();
+    expect(v.root.querySelector('.pc-meta')!.textContent).toBe('Solana');
+    expect(v.root.querySelector('.results')!.children.length).toBe(0);
+    S.btRunning = true;
+    v.update();
+    expect(v.root.querySelector('button.fill')!.textContent).toBe('Running backtest');
+    expect(v.root.querySelector('button.fill')!.getAttribute('aria-busy')).toBe('true');
   });
 });

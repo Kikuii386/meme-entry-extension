@@ -152,3 +152,31 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .wrow:hover .unwatch, .wrow:focus-within .unwatch { opacity: 1; pointer-events: auto; }
 .wrow:hover .w-right, .wrow:focus-within .w-right { opacity: 0; }
 .unwatch:focus-visible { outline-offset: -2px; }
+
+/* ---------- Backtest (§5) ---------- */
+.pair-card { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--s200); }
+.pc-info { display: flex; flex-direction: column; min-width: 0; }
+.label, .sub-h { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+.pc-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-meta { font-size: 13px; line-height: 20px; color: var(--muted); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pc-none { margin: 0; color: var(--muted); }
+.pair-card .note:empty { display: none; }
+.results { display: flex; flex-direction: column; gap: 16px; }
+.res { display: flex; flex-direction: column; gap: 8px; }
+.sub-h { margin: 0; display: flex; justify-content: space-between; gap: 16px; }
+.warn { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 20px; }
+.rows { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 8px 16px; background: var(--s200); }
+.kv + .kv { border-top: 1px solid var(--line); }
+.kv .k { font-size: 13px; line-height: 20px; color: var(--muted); }
+.kv .v { font-weight: 600; }
+.ends { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.end { display: flex; flex-direction: column; gap: 4px; }
+.end-l { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; line-height: 20px; }
+.track { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.fill-bar { height: 6px; border-radius: 999px; background: var(--muted); transform-origin: left center; transform: scaleX(0); }
+.grown .fill-bar { transform: scaleX(1); }
+.fill-bar.clay { background: var(--clay); }
+.fill-bar.moss { background: var(--moss); }
+.fill-bar.muted { background: var(--muted); }
+.results.busy .res, .results.busy .res-note { opacity: .4; }

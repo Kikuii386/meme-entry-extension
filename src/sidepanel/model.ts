@@ -1,5 +1,6 @@
 // What the side panel shows (side-panel spec §5), as plain data — pure, tested string by string.
 // The numbers come from the same helpers as the card and the alerts (tradeResult, fmtValue, stopPrice).
+import { MIN_TRADES, type BacktestReport } from '../core/backtest';
 import { EXIT, stopPrice } from '../core/exits';
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import type { WatchItem } from '../shared/watch';
@@ -115,3 +116,82 @@ export function watchGroups(list: WatchItem[], unit: DisplayUnit): WGroups {
     no: list.filter(isNoTrade).map((w) => row(w, { text: noTradeReason(w), tone: 'clay' }, '')),
   };
 }
+
+// ---------- Backtest ----------
+
+export interface BtRow {
+  label: string;
+  value: string;
+  tone: Tone;
+}
+
+const pct = (x: number | null | undefined): Txt =>
+  x == null || !Number.isFinite(x) ? { text: '–', tone: null } : { text: fmtSignedPct(x / 100), tone: signTone(x) };
+
+/** the summary rows; with no trades only the count means anything */
+export function backtestRows(r: BacktestReport): BtRow[] {
+  const s = r.results[0].stats;
+  const n = s.trades;
+  const row = (label: string, t: Txt): BtRow => ({ label, value: t.text, tone: t.tone });
+  return [
+    row('Trades', { text: String(n), tone: null }),
+    row('Winning trades', n ? { text: `${Math.round(s.winRate * 100)}%`, tone: null } : { text: '–', tone: null }),
+    row('Average per trade', n ? pct(s.avgPct) : pct(null)),
+    row('Median trade', n ? pct(s.medianPct) : pct(null)),
+    row('Average without best 5', n ? pct(s.avgEx5Pct) : pct(null)),
+    row('Once a day, no condition', pct(r.random?.meanAvgPct)),
+  ];
+}
+
+/** "14 trades. Needs 30 before it means much." — null from 30 trades on */
+export function fewTradesNote(r: BacktestReport): string | null {
+  const n = r.results[0].stats.trades;
+  return n < MIN_TRADES ? `${n} trade${n === 1 ? '' : 's'}. Needs ${MIN_TRADES} before it means much.` : null;
+}
+
+/** the stop the run used, in whole % (from the trades; the setting when there were none) */
+export function runStopPct(r: BacktestReport, fallback: number): number {
+  const t = r.results[0].trades.find((x) => x.entryPx > 0 && x.sl > 0);
+  return t ? Math.round((1 - t.sl / t.entryPx) * 100) : fallback;
+}
+
+export interface EndBar {
+  key: 'sellAll' | 'sold9' | 'stop' | 'eod';
+  label: string;
+  /** whole % of trades */
+  pct: number;
+  tone: Tone;
+}
+
+/**
+ * How trades ended: the final exit of each trade (its last leg before the moonbag) as % of trades —
+ * Back to entry (sellAll) · Sold 9/9 (the ninth sale) · Stop (stop and gap) · Still open (eod).
+ */
+export function exitBreakdown(r: BacktestReport, stopPct: number): EndBar[] {
+  const trades = r.results[0].trades;
+  const count = { sellAll: 0, sold9: 0, stop: 0, eod: 0 };
+  for (const t of trades) {
+    const last = [...t.exits].reverse().find((x) => x.reason !== 'moonbag');
+    if (!last) continue;
+    if (last.reason === 'sellAll') count.sellAll++;
+    else if (last.reason === 'sell') count.sold9++;
+    else if (last.reason === 'stop' || last.reason === 'gap') count.stop++;
+    else if (last.reason === 'eod') count.eod++;
+  }
+  const p = (k: keyof typeof count) => (trades.length ? Math.round((count[k] / trades.length) * 100) : 0);
+  return [
+    { key: 'sellAll', label: 'Back to entry', pct: p('sellAll'), tone: 'clay' },
+    { key: 'sold9', label: `Sold ${EXIT.maxSells}/${EXIT.maxSells}`, pct: p('sold9'), tone: 'moss' },
+    { key: 'stop', label: `Stop −${stopPct}%`, pct: p('stop'), tone: 'clay' },
+    { key: 'eod', label: 'Still open', pct: p('eod'), tone: 'muted' },
+  ];
+}
+
+/** "10 days of 15m candles" */
+export const candleDays = (r: BacktestReport) => `${Math.max(1, Math.round((r.bars * r.tfSec) / 86400))} days of 15m candles`;
+
+/** "Costs 1.5% per buy or sell. …" */
+export const costNote = (r: BacktestReport) =>
+  `Costs ${+r.legCostPct.toFixed(2)}% per buy or sell. Coins that died are not in the data, so results look better than real trading.`;
+
+export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
