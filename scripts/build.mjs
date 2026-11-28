@@ -24,6 +24,7 @@ const options = {
     content: 'src/content/index.ts',
     page: 'src/page/index.ts',
     popup: 'src/popup/index.ts',
+    sidepanel: 'src/sidepanel/index.ts',
   },
   outdir,
   bundle: true,
