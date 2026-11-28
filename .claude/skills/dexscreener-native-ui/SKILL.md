@@ -13,7 +13,7 @@ The trader wants three things, in this order: **the verdict, the prices to act o
 
 | Surface | When | Contents |
 |---|---|---|
-| **Chart-corner table** (primary) | Chart iframe found and ≥ 300×200 px | Max 6 rows + one shortcut button row, see §3 |
+| **Chart-corner table** (primary) | Chart iframe found and ≥ 300×200 px | Max 6 rows + one button row under Safety, see §3 |
 | **Drawings on the chart** | TradingView API found | Buy below / entry / stop / breakeven lines, the user's trade arrows, switchable signal arrows, see §4 |
 | **Fallback badge** | Chart not found, or table can't be placed | One line: verdict + reason, bottom-right of the viewport |
 
@@ -45,18 +45,18 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 
 Two columns, labels left (`--muted`), values right-aligned (`--text`), a third column for % when present. Sentence case everywhere. One row per fact.
 
-States follow docs/v0.3-spec.md §5. The shortcut button sits on the bottom row and does not count toward the row limit.
+States follow docs/v0.3-spec.md §5. The button row sits under Safety and does not count toward the row limit. Wait and Entry show `Watch` / `Entered` / `Backtest` there, visible before the card expands. Holding keeps one shortcut on that row.
 
-**Wait (≤ 4 rows + button):**
+**Wait (≤ 4 rows + the button row):**
 ```
 Wait                 24h −4.2%
 Buy below            0.000745   −6.1%
 3d / 24h             −9.8%   −4.2%
 Safety               Passed
-                     Watch
+         Watch    Entered    Backtest
 ```
 
-**Entry (≤ 6 rows + button):**
+**Entry (≤ 6 rows + the button row):**
 ```
 Entry                Drop 15m
 Entry price          0.000731
@@ -64,7 +64,7 @@ Entry price          0.000731
 Stop                 0.000366   −50%
 Sell 1/10            RSI > 80   now 41
 Safety               Passed
-                     Entered
+         Watch    Entered    Backtest
 ```
 
 **Holding (a trade the user pressed `Entered` on):**
@@ -92,8 +92,8 @@ Rules:
 - Reasons are **≤ 3 words**: `Drop 15m`, `24h −4.2%`, `Pool < 4d`, `Liq < $5K`, `Liq/MC 3%`, `Quote JUP`, `No sells 24h`, `Stablecoin`, `No trades 40m`.
 - Prices use `fmtNum` (3 significant digits, no `$`: `0.000731`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
 - Never write sentences, explanations, advice or disclaimers in the table.
-- **One shortcut button** on the bottom row: text in `--muted` that turns `--text` on hover, never a filled button. Pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
-- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, the state's buttons (`Watch`/`Unwatch`, `Entered`, `Sold 1/10`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
+- **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 1/10` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
+- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 1/10`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
 - The card has one fixed width (280 px) collapsed and expanded; it never sizes itself to its content.

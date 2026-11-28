@@ -110,7 +110,7 @@ function renderPage(p: NonNullable<Page>): Child {
   const back = h('nav', null, h('button', { on: { click: () => { S.page = null; render(); } } }, 'Back'), h('span', { class: 'muted' }, p === 'backtest' ? 'Backtest' : p === 'diag' ? 'Diagnostics' : 'About'));
   let body: Child;
   if (p === 'backtest') {
-    body = S.backtest ? h('div', { class: 'bt' }, renderBacktest(S.backtest)) : h('p', { class: 'note' }, 'No backtest yet — open a pair on Dexscreener, expand the card, press Run backtest');
+    body = S.backtest ? h('div', { class: 'bt' }, renderBacktest(S.backtest)) : h('p', { class: 'note' }, 'No backtest yet — open a pair on Dexscreener and press Backtest on the card');
   } else if (p === 'diag') {
     const d = S.diag;
     body = [

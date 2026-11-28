@@ -39,7 +39,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 | ที่ | ทำอะไร |
 |---|---|
-| ตารางมุมกราฟ (หน้า pair) | `Wait` / `Entry` / `Holding` / `No trade` / `Incomplete data` ไม่เกิน 6 แถว + ปุ่มลัด 1 ปุ่มแถวล่าง (`Watch` / `Entered` / `Sold 1/10` / `Closed`) · **คลิก** (หรือ Enter) เพื่อขยาย: ประวัติการกดของไม้, ผลกรอง 6 ข้อ, อายุข้อมูล, ปุ่ม `Watch`/`Unwatch` · `Entered` · `Sold 1/10` · `Closed` · `Edit entry` · `Undo` · `Run backtest` และสวิตช์ลูกศร · Escape เพื่อย่อ |
+| ตารางมุมกราฟ (หน้า pair) | `Wait` / `Entry` / `Holding` / `No trade` / `Incomplete data` ไม่เกิน 6 แถว · ใต้ Safety: Wait/Entry มี `Watch` · `Entered` · `Backtest` เห็นก่อนกาง · Holding มี `Sold 1/10` / `Closed` · **คลิก** (หรือ Enter) เพื่อขยาย: ประวัติการกดของไม้, ผลกรอง 6 ข้อ, อายุข้อมูล, ปุ่ม `Sold 1/10` · `Closed` · `Edit entry` · `Undo` และสวิตช์ลูกศร · Escape เพื่อย่อ |
 | ป้ายมุมขวาล่าง | ขึ้นแทนตารางเมื่อหากราฟไม่เจอ กราฟเล็กเกิน หรือเลื่อนกราฟออกจอ |
 | บนกราฟ | เส้น `Buy below` (Wait) · Entry / `Stop −50%` (Entry, Holding) · `Breakeven` (Holding หลังขาย ≥ 1) · ลูกศรไม้ของคุณ (Holding เสมอ) · สวิตช์ในส่วนขยายของการ์ด: `Entry signals` / `Sell signals` / `Closed trades` (ค่าเริ่มต้น Off ใช้กับทุกเหรียญ) |
 | Popup → `Holding` (เปิดมาเจอก่อน) | ไม้ที่ถือ: `RINGS/SOL  Sol  Sold 3/9  +18.2%` (% = ผลถ้าปิดตอนนี้ สุทธิ) · คำสั่งที่รอ (`Sell 1/10` / `Sell all` / `Stop hit`) แทน `Sold n/9` · กดแถว = เปิดหน้า pair · `Last scan 14:15` |

@@ -38,6 +38,7 @@ tr.head td.l { color: var(--text); }
 .acts { display: grid; gap: 0 8px; padding: 2px 8px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
 .acts.one { grid-template-columns: 1fr; justify-items: end; }
 .acts.three { grid-template-columns: repeat(3, 1fr); }
+.acts.end { display: flex; justify-content: space-between; }
 .acts.edit { grid-template-columns: 1fr auto auto; }
 .acts.sw { grid-template-columns: 1fr auto; }
 .acts.sw + .acts.sw { border-top: 0; }

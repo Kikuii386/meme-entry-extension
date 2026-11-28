@@ -5,7 +5,7 @@ import type { FullResult } from '../background/analyze';
 import { h, replaceChildren, type Child } from '../shared/dom';
 import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
-import { ACTION_LABEL, expandedActions, expandedRows, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
+import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
 import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
@@ -276,45 +276,53 @@ export class Overlay {
       this.set({ editing: { kind: a, value: px && px > 0 ? String(+px.toPrecision(6)) : '' } });
       return;
     }
+    // the result is drawn in the expanded section
+    if (a === 'backtest') this.set({ expanded: true });
     this.cb.onAction(a);
   }
 
-  /** the bottom row of the card: one shortcut button, or the entry-price box while editing */
+  /** the row under Safety: Wait/Entry show Watch, Entered, Backtest; Holding shows one shortcut */
   private renderShortcut(): HTMLElement | null {
     const s = this.state;
+    if ((s.model?.state === 'wait' || s.model?.state === 'entry') && s.full) {
+      if (s.editing?.kind === 'entered') return this.priceBox();
+      return h('div', { class: 'acts end' }, topActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled)));
+    }
     if (s.editing?.kind === 'confirm-close') {
       return h('div', { class: 'acts edit' },
         h('span', { class: 'muted' }, 'Watching full'),
         h('button', { on: { click: () => { this.set({ editing: null }); this.cb.onAction('closeDrop'); } } }, ACTION_LABEL.closeDrop),
         h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
     }
-    if (s.editing) {
-      const ed = s.editing;
-      const input = h('input', { type: 'text', value: ed.value, title: 'Entry price' });
-      input.inputMode = 'decimal';
-      const confirm = () => {
-        const v = Number(input.value.trim());
-        if (!(v > 0) || !Number.isFinite(v)) {
-          input.classList.add('bad');
-          return;
-        }
-        this.set({ editing: null });
-        this.cb.onAction(ed.kind as 'entered' | 'edit', v);
-      };
-      input.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') confirm();
-        if (e.key === 'Escape') this.set({ editing: null });
-      });
-      setTimeout(() => input.focus(), 0);
-      return h('div', { class: 'acts edit' },
-        input,
-        h('button', { on: { click: confirm } }, 'Confirm'),
-        h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
-    }
+    if (s.editing) return this.priceBox();
     const a = s.model?.shortcut;
     if (!a || !s.full) return null;
     return h('div', { class: 'acts one' }, this.button(a));
+  }
+
+  private priceBox(): HTMLElement {
+    const ed = this.state.editing!;
+    const input = h('input', { type: 'text', value: ed.value, title: 'Entry price' });
+    input.inputMode = 'decimal';
+    const confirm = () => {
+      const v = Number(input.value.trim());
+      if (!(v > 0) || !Number.isFinite(v)) {
+        input.classList.add('bad');
+        return;
+      }
+      this.set({ editing: null });
+      this.cb.onAction(ed.kind as 'entered' | 'edit', v);
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') confirm();
+      if (e.key === 'Escape') this.set({ editing: null });
+    });
+    setTimeout(() => input.focus(), 0);
+    return h('div', { class: 'acts edit' },
+      input,
+      h('button', { on: { click: confirm } }, 'Confirm'),
+      h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
   }
 
   private renderMore(): HTMLElement {
@@ -322,8 +330,8 @@ export class Overlay {
     const parts: Child[] = [];
     if (s.full && s.model) {
       parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
-      // fixed grid of three: the buttons never wrap or move
-      parts.push(h('div', { class: 'acts three' }, expandedActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled))));
+      const more = expandedActions(s.full, s.model.state);
+      if (more.length) parts.push(h('div', { class: 'acts three' }, more.map((x) => this.button(x.action, x.disabled))));
     }
     // arrow switches: label + On / Off as text, pressed = switched at once
     for (const [k, label] of TOGGLE_ROWS) {

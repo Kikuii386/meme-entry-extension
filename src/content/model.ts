@@ -18,7 +18,7 @@ export type State = 'entry' | 'wait' | 'holding' | 'no-trade' | 'incomplete';
 /** buttons on the card (v0.3 spec §5) — text only, `--muted` → `--text` on hover */
 export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'undo' | 'backtest';
 export const ACTION_LABEL: Record<Action, string> = {
-  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 1/10', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Run backtest',
+  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 1/10', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Backtest',
 };
 
 export interface Row {
@@ -169,7 +169,16 @@ function holdingModel(r: FullResult): TableModel {
   return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut };
 }
 
-/** buttons in the expanded view, per state (v0.3 spec §5 table) */
+/**
+ * Wait / Entry: Watch, Entered and Backtest on the row under Safety, before the card expands.
+ * Holding keeps one shortcut on that same row (Sold 1/10 / Closed).
+ */
+export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
+  if (state !== 'wait' && state !== 'entry') return [];
+  return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }, { action: 'backtest' }];
+}
+
+/** buttons still inside the expanded view (Holding, and Backtest when the card has no shortcut row) */
 export function expandedActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
   if (state === 'holding' && r.trade) {
     return [
@@ -179,9 +188,7 @@ export function expandedActions(r: FullResult, state: State): { action: Action; 
       { action: 'undo', disabled: !r.trade.undo },
     ];
   }
-  if (state === 'wait' || state === 'entry') {
-    return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }, { action: 'backtest' }];
-  }
+  if (state === 'wait' || state === 'entry') return [];
   return [{ action: 'backtest' }];
 }
 

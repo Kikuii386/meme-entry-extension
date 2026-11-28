@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
 import { LAYOUT } from '../src/content/anchors';
-import { chartShapes, errorModel, expandedActions, expandedRows, tableModel, type TableModel } from '../src/content/model';
+import { chartShapes, errorModel, expandedActions, expandedRows, tableModel, topActions, type TableModel } from '../src/content/model';
 import type { UserTrade } from '../src/shared/trades';
 import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
 import { OVERLAY_CSS } from '../src/content/styles';
@@ -371,7 +371,33 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(rows).toContainEqual(expect.stringMatching(/^Sold 1 \| 0\.9\d* \| \d{2}:\d{2}$/));
     vi.resetModules();
     const wait = await result((w) => { w.candles = liveCandles(null); });
-    expect(expandedActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered', 'backtest']);
+    expect(topActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered', 'backtest']);
+    expect(expandedActions(wait, 'wait')).toEqual([]);
+    expect(topActions({ ...wait, watchId: 'solana:P' }, 'wait')[0].action).toBe('unwatch');
+  });
+
+  it('Wait and Entry: Watch, Entered and Backtest sit under Safety, before the card expands', async () => {
+    const wait = await result((w) => { w.candles = liveCandles(null); });
+    const pressed: string[] = [];
+    const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    iframe.getBoundingClientRect = () => ({ top: 46, right: 1100, bottom: 585, width: 890, height: 539, left: 210, x: 210, y: 46, toJSON() {} }) as DOMRect;
+    Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+    ov.set({ model: tableModel(wait), full: wait, anchor: iframe, expanded: false });
+    const card = ov.element.querySelector<HTMLElement>('.tbl')!;
+    expect(card.classList.contains('expanded')).toBe(false);
+    const row = card.querySelector<HTMLElement>('.acts.end')!;
+    expect(card.lastElementChild).toBe(row);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Watch', 'Entered', 'Backtest']);
+    row.querySelector('button')!.click();
+    expect(pressed).toEqual(['watch']);
+    expect(ov.state.expanded).toBe(false);
+    row.querySelector<HTMLButtonElement>('button:last-child')!.click();
+    expect(pressed).toEqual(['watch', 'backtest']);
+    expect(ov.state.expanded).toBe(true);
+    ov.destroy();
+    iframe.remove();
   });
 
   it('the shortcut sits on the bottom row; pressing it does not expand the card', async () => {
