@@ -39,6 +39,8 @@ tr.head td.l { color: var(--text); }
 .acts.one { grid-template-columns: 1fr; justify-items: end; }
 .acts.three { grid-template-columns: repeat(3, 1fr); }
 .acts.edit { grid-template-columns: 1fr auto auto; }
+.acts.sw { grid-template-columns: 1fr auto; }
+.acts.sw + .acts.sw { border-top: 0; }
 .acts input { all: unset; font: inherit; line-height: 17px; color: var(--text); text-align: right; border-bottom: 1px solid var(--line); }
 .acts input.bad { border-bottom-color: var(--down); }
 .acts.note { overflow: hidden; text-overflow: ellipsis; }

@@ -7,6 +7,7 @@ import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
 import { ACTION_LABEL, expandedActions, expandedRows, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
+import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
 /** The card is this wide collapsed and expanded — it never resizes to its content (no layout shift). */
@@ -17,7 +18,12 @@ export const BADGE_INSET = 16;
 export interface OverlayCallbacks {
   /** a button was pressed; `value` = the price typed for Entered / Edit entry */
   onAction(action: Action, value?: number): void;
+  /** an arrow switch in the expanded card was pressed */
+  onToggle(kind: keyof ArrowToggles): void;
 }
+
+/** the three arrow switches (v0.3 spec §5–6), in this order */
+export const TOGGLE_ROWS: [keyof ArrowToggles, string][] = [['entry', 'Entry signals'], ['sell', 'Sell signals'], ['closed', 'Closed trades']];
 
 /** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
 export interface Editing {
@@ -39,6 +45,7 @@ export interface OverlayState {
   /** feedback for the last action ("Added to watchlist") */
   note: string | null;
   editing: Editing | null;
+  toggles: ArrowToggles;
 }
 
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
@@ -68,7 +75,7 @@ export class Overlay {
   private raf = 0;
   state: OverlayState = {
     model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82,
-    drawIssue: null, backtest: null, note: null, editing: null,
+    drawIssue: null, backtest: null, note: null, editing: null, toggles: DEFAULT_TOGGLES,
   };
 
   constructor(private cb: OverlayCallbacks, private doc: Document = document) {
@@ -306,6 +313,12 @@ export class Overlay {
       parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
       // fixed grid of three: the buttons never wrap or move
       parts.push(h('div', { class: 'acts three' }, expandedActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled))));
+    }
+    // arrow switches: label + On / Off as text, pressed = switched at once
+    for (const [k, label] of TOGGLE_ROWS) {
+      const on = s.toggles[k];
+      parts.push(h('div', { class: 'acts sw' }, h('span', { class: 'muted' }, label),
+        h('button', { class: on ? 'on' : '', on: { click: () => this.cb.onToggle(k) } }, on ? 'On' : 'Off')));
     }
     if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
     return h('div', { class: 'more' }, parts);

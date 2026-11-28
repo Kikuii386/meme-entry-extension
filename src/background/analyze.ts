@@ -8,7 +8,7 @@ import { analyzeChart, type ChartAnalysis } from '../core/strategy';
 import { sanitizeCandles } from '../core/candles';
 import { exitStatus, type ExitStatus } from '../core/exits';
 import { rsiArr } from '../core/indicators';
-import { toHeld, type UserTrade } from '../shared/trades';
+import { toHeld, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
 import { fetchCandles, loadPoolContext } from './api';
 import { errMsg } from './http';
@@ -49,6 +49,8 @@ export interface FullResult extends SafetyResult {
   exit: ExitStatus | null;
   /** watchlist id when this pair is watched */
   watchId: string | null;
+  /** the user's closed trades on this pair (the "Closed trades" arrows) */
+  closedHere: ClosedTrade[];
 }
 
 export async function runSafety(inp: ParsedInput, _settings: Settings, priority: Priority = 'high'): Promise<SafetyResult> {
@@ -120,6 +122,6 @@ export async function runFull(
   }
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
-    trade: held, exit, watchId: null,
+    trade: held, exit, watchId: null, closedHere: [],
   };
 }

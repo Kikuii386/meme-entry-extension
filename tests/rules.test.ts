@@ -267,7 +267,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
     const r: FullResult = {
       ctx, ageH: 120, safety: PASS, tfKey: '15m', stopFrac: 0.5, chart, missing: [], asOf: {},
-      verdict: decide(PASS, chart), candleSource: 'geckoterminal', chartScale: null, trade: null, exit: null, watchId: null,
+      verdict: decide(PASS, chart), candleSource: 'geckoterminal', chartScale: null, trade: null, exit: null, watchId: null, closedHere: [],
     };
     const rows = [...tableModel(r).rows, ...expandedRows(r)];
     const text = rows.map((x) => `${x.label} ${x.value} ${x.extra ?? ''}`).join('\n');

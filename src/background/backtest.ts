@@ -8,7 +8,7 @@ import type { SavedBacktest } from '../shared/backtestView';
 import { fetchCandles, loadPoolContext } from './api';
 import { KEYS, loadSettings, safeSet } from './storage';
 
-/** `save: false` = for the chart's past-trade markers only; the popup keeps the last backtest the user ran */
+/** `save: false` = don't replace the backtest the popup shows */
 export async function backtestPair(ref: PairRef, save = true): Promise<SavedBacktest> {
   const settings = await loadSettings();
   const ctx = await loadPoolContext({ type: 'pair', chain: ref.chain, addr: ref.pair }, 'high');

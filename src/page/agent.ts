@@ -33,6 +33,14 @@ export interface Agent {
   ownIds(): unknown[];
 }
 
+interface Drawn {
+  id: unknown;
+  /** the spec it was drawn from — a change means remove + create this one shape */
+  sig: string;
+}
+
+const sigOf = (s: ShapeSpec) => JSON.stringify([s.shape, s.time, s.price, s.text ?? '', s.overrides]);
+
 export function createAgent(win: Win): Agent {
   const isTop = (() => {
     try {
@@ -41,9 +49,10 @@ export function createAgent(win: Win): Agent {
       return false;
     }
   })();
-  /** ids of the shapes we created, and the chart they are on */
-  let ours: { chart: TvChart; ids: unknown[] } | null = null;
-  let lastKey: string | null = null;
+  /** the shapes we created (by key), and the chart they are on — we never touch any other entity */
+  let ours: { chart: TvChart; byKey: Map<string, Drawn> } | null = null;
+  let lastSymbol: string | null = null;
+  let lastRes: string | null = null;
   let watched: TvChart | null = null;
 
   const locate = (): { chart: TvChart; via: string } | null => {
@@ -70,47 +79,51 @@ export function createAgent(win: Win): Agent {
     }
   };
 
-  const keyOf = (c: TvChart): string => {
+  const read = (c: TvChart, m: 'symbol' | 'resolution'): string => {
     try {
-      return `${c.symbol?.() ?? ''}|${c.resolution?.() ?? ''}`;
+      return String(c[m]?.() ?? '');
     } catch {
       return '';
     }
   };
 
+  const removeIds = (chart: TvChart, ids: unknown[]) => {
+    for (const id of ids) {
+      try {
+        chart.removeEntity(id);
+      } catch {
+        /* already gone (the user removed it, or the chart was rebuilt) */
+      }
+    }
+  };
+
+  /** remove every shape WE drew, by id — never removeAllShapes, never the user's drawings */
   const clear = (): void => {
     if (!ours) return;
-    for (const id of ours.ids) {
-      try {
-        ours.chart.removeEntity(id);
-      } catch {
-        /* already gone with the old chart */
-      }
-    }
+    const ids = [...ours.byKey.values()].map((d) => d.id);
+    removeIds(ours.chart, ids);
     // the chart object may have been replaced: try the current one too (ids are unique per chart)
     const cur = locate()?.chart;
-    if (cur && cur !== ours.chart) {
-      for (const id of ours.ids) {
-        try {
-          cur.removeEntity(id);
-        } catch {
-          /* not on this chart */
-        }
-      }
-    }
+    if (cur && cur !== ours.chart) removeIds(cur, ids);
     ours = null;
   };
 
-  /** symbol / interval changed (or the chart was rebuilt): drop our drawings and tell the content script */
+  /**
+   * Symbol changed → drop our drawings (they belong to the old coin). Interval changed → keep them:
+   * the content script syncs again (signal arrows go away on a chart coarser than 15m and come back
+   * unchanged from the cache). Either way the content script is told.
+   */
   const checkChange = (): void => {
     const found = locate();
     if (!found) return;
-    const key = keyOf(found.chart);
-    if (lastKey !== null && key !== lastKey) {
-      clear();
-      post(win.top ?? win, { ch: CHANNEL, kind: 'evt', type: 'chart-changed' });
-    }
-    lastKey = key;
+    const sym = read(found.chart, 'symbol');
+    const res = read(found.chart, 'resolution');
+    const symChanged = lastSymbol !== null && sym !== lastSymbol;
+    const resChanged = lastRes !== null && res !== lastRes;
+    if (symChanged) clear();
+    if (symChanged || resChanged) post(win.top ?? win, { ch: CHANNEL, kind: 'evt', type: 'chart-changed' });
+    lastSymbol = sym;
+    lastRes = res;
     if (watched !== found.chart) {
       watched = found.chart;
       for (const m of [CHART_METHODS.onSymbol, CHART_METHODS.onInterval] as const) {
@@ -137,13 +150,42 @@ export function createAgent(win: Win): Agent {
     return { resolution: String(chart.resolution?.() ?? ''), bars, at: Date.now(), description };
   }
 
-  async function draw(chart: TvChart, shapes: ShapeSpec[]): Promise<DrawResult> {
-    clear();
-    const ids: unknown[] = [];
-    ours = { chart, ids };
-    let failed = 0;
+  /** ids of every drawing on the chart right now; null when the chart can't tell */
+  const present = (chart: TvChart): Set<unknown> | null => {
+    try {
+      const all = chart.getAllShapes?.();
+      return Array.isArray(all) ? new Set(all.map((x) => x.id)) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * Diff against what we drew: keep identical shapes, remove ours that are no longer wanted, create
+   * new or changed ones, and put back ours that vanished (e.g. the user pressed "Remove drawings").
+   */
+  async function sync(chart: TvChart, shapes: ShapeSpec[]): Promise<DrawResult> {
+    if (ours && ours.chart !== chart) clear(); // a rebuilt chart: our old ids mean nothing there
+    if (!ours) ours = { chart, byKey: new Map() };
+    const mine = ours;
+    const want = new Map(shapes.map((s) => [s.key, s]));
+    const onChart = present(chart);
+    let removed = 0, kept = 0, drawn = 0, failed = 0;
     let error: string | undefined;
-    for (const s of shapes) {
+    for (const [key, d] of [...mine.byKey]) {
+      const s = want.get(key);
+      const gone = onChart != null && !onChart.has(d.id);
+      if (!s || gone || sigOf(s) !== d.sig) {
+        if (!gone) removeIds(chart, [d.id]);
+        mine.byKey.delete(key);
+        if (!s) removed++;
+      }
+    }
+    for (const [key, s] of want) {
+      if (mine.byKey.has(key)) {
+        kept++;
+        continue;
+      }
       try {
         const id = await withTimeout(Promise.resolve(chart.createShape({ time: s.time, price: s.price }, {
           shape: s.shape,
@@ -156,13 +198,14 @@ export function createAgent(win: Win): Agent {
           overrides: s.overrides,
         })), SHAPE_TIMEOUT_MS);
         if (id == null) throw new Error('createShape returned nothing');
-        ids.push(id);
+        mine.byKey.set(key, { id, sig: sigOf(s) });
+        drawn++;
       } catch (e) {
         failed++;
         error = e instanceof Error ? e.message : String(e);
       }
     }
-    return { drawn: ids.length, failed, error };
+    return { drawn, kept, removed, failed, error };
   }
 
   async function handle(req: PageOp): Promise<unknown> {
@@ -175,9 +218,10 @@ export function createAgent(win: Win): Agent {
       return {};
     }
     if (!found) throw new Error('chart not found');
-    lastKey ??= keyOf(found.chart);
+    lastSymbol ??= read(found.chart, 'symbol');
+    lastRes ??= read(found.chart, 'resolution');
     if (req.op === 'export') return exportBars(found.chart);
-    if (req.op === 'draw') return draw(found.chart, Array.isArray(req.shapes) ? req.shapes : []);
+    if (req.op === 'sync') return sync(found.chart, Array.isArray(req.shapes) ? req.shapes.filter((x) => x && typeof x.key === 'string') : []);
     throw new Error('unknown op');
   }
 
@@ -216,6 +260,6 @@ export function createAgent(win: Win): Agent {
       clear();
     },
     handle,
-    ownIds: () => ours?.ids.slice() ?? [],
+    ownIds: () => (ours ? [...ours.byKey.values()].map((d) => d.id) : []),
   };
 }

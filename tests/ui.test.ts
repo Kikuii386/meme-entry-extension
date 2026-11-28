@@ -5,16 +5,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
 import { LAYOUT } from '../src/content/anchors';
-import { chartShapes, errorModel, expandedActions, expandedRows, pastTradeShapes, PAST_TRADES_MAX, tableModel, type TableModel } from '../src/content/model';
+import { chartShapes, errorModel, expandedActions, expandedRows, tableModel, type TableModel } from '../src/content/model';
 import type { UserTrade } from '../src/shared/trades';
-import type { Trade } from '../src/core/backtest';
-import type { SavedBacktest } from '../src/shared/backtestView';
 import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
 import { OVERLAY_CSS } from '../src/content/styles';
 import { DEFAULT_OVERLAY } from '../src/core/settings';
 import { analyze, cleanPair, liveCandles, world, type World } from './world';
 
-const noop = { onAction() {} };
+const noop = { onAction() {}, onToggle() {} };
 const NUM = String.raw`\d+\.\d+`;
 
 async function result(change: (w: World) => void = () => {}): Promise<FullResult> {
@@ -254,20 +252,29 @@ describe('drawings', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: signal arrow, entry and stop lines in the chart unit; nothing for other states or with drawing off', async () => {
+  const CTX = { barTimes: [] as number[], showClosed: false, closedHere: [] };
+
+  it('Entry: Entry (dashed muted) and Stop −50% (solid down) in the chart unit; nothing with drawing off or unit unknown', async () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
-    const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
-    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray', 'horizontal_ray']);
-    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', 'Stop −50%']);
-    expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
-    expect(shapes[2].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
-    expect(shapes[2].overrides).toMatchObject({ linecolor: '#F23645', linestyle: 0 });
-    expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
-    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]); // no Watch EMA20 / VWAP line any more
-    expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
-    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
-    expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
+    const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY, CTX);
+    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:entry', 'horizontal_ray', 'Entry'], ['line:stop', 'horizontal_ray', 'Stop −50%']]);
+    expect(shapes[0].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
+    expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
+    expect(shapes[0].overrides).toMatchObject({ linecolor: '#787B86', linestyle: 2 });
+    expect(shapes[1].overrides).toMatchObject({ linecolor: '#F23645', linestyle: 0 });
+    expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY, CTX)).toEqual([]);
+    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false }, CTX)).toEqual([]);
+    expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY, CTX)).toEqual([]);
+  });
+
+  it('Wait: a dashed wait-colored Buy below line (no Watch EMA20 / VWAP line any more)', async () => {
+    const r = await result((w) => { w.candles = liveCandles(null); });
+    const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
+    const shapes = chartShapes(scaled, 'wait', DEFAULT_OVERLAY, CTX);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]).toMatchObject({ key: 'line:buy', shape: 'horizontal_ray', text: 'Buy below', price: r.chart!.drop!.buyBelow });
+    expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
   });
 
   it('expanded view: the six filters and the data sources', async () => {
@@ -369,7 +376,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   it('the shortcut sits on the bottom row; pressing it does not expand the card', async () => {
     const r = await holding();
     const pressed: string[] = [];
-    const ov = new Overlay({ onAction: (a) => pressed.push(a) });
+    const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
     ov.set({ model: tableModel(r), full: r, fallback: true, expanded: false });
     ov.element.querySelector<HTMLElement>('.badge')!.click(); // badge → card in the corner
     ov.set({ expanded: false });
@@ -393,7 +400,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   it('Entered opens a price box with the current price; Confirm sends it, Cancel closes, a bad value is refused', async () => {
     const r = await result();
     const got: [string, number | undefined][] = [];
-    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]) });
+    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
     ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
     const btn = [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!;
     btn.click();
@@ -415,46 +422,51 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   });
 });
 
-describe('past trades on the chart (backtest markers)', () => {
-  const trade = (k: number, ret: number, open = false): Trade => ({
-    signalIdx: k, entryIdx: k + 1, exitIdx: k + 3, entryT: 1000 + k * 900, exitT: 1000 + (k + 2) * 900, entryPx: 2, sl: 1.9,
-    ret, open, exits: [{ idx: k + 3, px: 2 * (1 + ret), frac: 0.9, reason: ret > 0 ? 'sellAll' : 'stop' }, { idx: k + 50, px: 9, frac: 0.1, reason: 'moonbag' }],
+describe('the user\'s trades and the arrow switches on the chart (v0.3 spec §6)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   });
-  const saved = (trades: Trade[], tfKey: SavedBacktest['tfKey'] = '15m'): SavedBacktest => ({
-    at: 0, symbol: 'X', chain: 'solana', pair: 'P', tfKey, latencyBars: 0,
-    report: { bars: 300, from: 0, to: 0, tfSec: 900, legCostPct: 1.5, results: [{ key: 'drop', short: '', name: '', stats: {} as never, trades }], random: null, verdict: '', warnings: [] },
-  });
-  const on = { ...DEFAULT_OVERLAY, pastTrades: true };
+  afterEach(() => vi.useRealTimers());
 
-  it('off by default', () => {
-    expect(DEFAULT_OVERLAY.pastTrades).toBe(false);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', 1, DEFAULT_OVERLAY)).toEqual([]);
-  });
-
-  it('a gray arrow up at each entry, an arrow down at the exit — green on a net win, red on a loss — labelled with the net result only', () => {
-    const sh = pastTradeShapes(saved([trade(1, 0.12), trade(10, -0.034)]), '15m', 1e6, on);
-    expect(sh.map((x) => x.shape)).toEqual(['arrow_up', 'arrow_down', 'arrow_up', 'arrow_down']);
-    expect(sh[0]).toMatchObject({ time: 1900, price: 2e6, overrides: { arrowColor: '#787B86', showLabel: false } });
-    expect(sh[0].text).toBeUndefined();
-    expect(sh[1]).toMatchObject({ time: 1000 + 3 * 900, text: '+12%', overrides: { arrowColor: '#089981' } });
-    expect(sh[1].price).toBeCloseTo(2.24e6, 0);
-    expect(sh[3]).toMatchObject({ text: '\u22123.4%', overrides: { arrowColor: '#F23645' } });
-    for (const x of sh) if (x.text) expect(x.text).toMatch(/^[+\u2212]\d+(\.\d)?%$/);
+  it('Holding: entry, stop, breakeven once sold, and arrows at the recorded press times snapped to the chart bars', async () => {
+    const cs = liveCandles();
+    const barTimes = cs.map((x) => x.t);
+    const entryT = (cs.at(-10)!.t + 120) * 1000;
+    const trade: UserTrade = { id: 'u1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 0.86, entryT, sold: [{ t: (cs.at(-4)!.t + 30) * 1000, px: 0.9 }], undo: null };
+    const r = { ...(await analyze(world(), undefined, trade)).r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
+    const shapes = chartShapes(r, 'holding', DEFAULT_OVERLAY, { barTimes, showClosed: false, closedHere: [] });
+    expect(shapes.map((s) => s.key)).toEqual(['line:entry', 'line:stop', 'line:be', 'u:u1:in', 'u:u1:s1']);
+    expect(shapes.find((s) => s.key === 'line:be')).toMatchObject({ text: 'Breakeven', price: 0.86 });
+    expect(shapes.find((s) => s.key === 'u:u1:in')).toMatchObject({ shape: 'arrow_up', time: cs.at(-10)!.t, price: 0.86 });
+    expect(shapes.find((s) => s.key === 'u:u1:s1')).toMatchObject({ shape: 'arrow_down', time: cs.at(-4)!.t, price: 0.9 });
+    expect(shapes.every((s) => !s.text || !/^[+−]\d/.test(s.text))).toBe(true); // no result label while still held
   });
 
-  it('at most the latest 20 trades; a trade still open at the end has no exit marker', () => {
-    const many = Array.from({ length: 30 }, (_, k) => trade(k * 5, 0.05));
-    const sh = pastTradeShapes(saved(many), '15m', 1, on);
-    expect(sh.filter((x) => x.shape === 'arrow_up')).toHaveLength(PAST_TRADES_MAX);
-    expect(sh[0].time).toBe(many[10].entryT);
-    expect(pastTradeShapes(saved([trade(1, 0.05, true)]), '15m', 1, on).map((x) => x.shape)).toEqual(['arrow_up']);
+  it('Closed trades (switch): the same arrows, the net result only on the close', async () => {
+    const cs = liveCandles();
+    const r = { ...(await result()), chartScale: { unit: 'price-usd' as const, factor: 2 } };
+    const c = { id: 'c1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 1, entryT: cs[10].t * 1000, sold: [], closedT: cs[20].t * 1000, closePx: 1.2, result: 0.18 };
+    const ctx = { barTimes: cs.map((x) => x.t), showClosed: true, closedHere: [c] };
+    const shapes = chartShapes(r, 'entry', DEFAULT_OVERLAY, ctx).filter((s) => s.key.startsWith('c:'));
+    expect(shapes.map((s) => [s.key, s.shape, s.text ?? ''])).toEqual([['c:c1:in', 'arrow_up', ''], ['c:c1:out', 'arrow_down', '+18%']]);
+    expect(shapes[1]).toMatchObject({ time: cs[20].t, price: 2.4, overrides: { arrowColor: '#089981' } });
+    expect(chartShapes(r, 'entry', DEFAULT_OVERLAY, { ...ctx, showClosed: false }).some((s) => s.key.startsWith('c:'))).toBe(false);
   });
 
-  it('only when the chart shows the backtest\'s timeframe and its unit is known', () => {
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '5m', 1, on)).toEqual([]);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), null, 1, on)).toEqual([]);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', null, on)).toEqual([]);
-    expect(pastTradeShapes(null, '15m', 1, on)).toEqual([]);
+  it('the expanded card has the three switches, Off by default; a press switches at once', async () => {
+    const r = await result();
+    const got: string[] = [];
+    const ov = new Overlay({ onAction() {}, onToggle: (k) => got.push(k) });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    const rows = [...ov.element.querySelectorAll<HTMLElement>('.acts.sw')].map((x) => x.textContent);
+    expect(rows).toEqual(['Entry signalsOff', 'Sell signalsOff', 'Closed tradesOff']);
+    ov.element.querySelectorAll<HTMLElement>('.acts.sw button')[1].click();
+    expect(got).toEqual(['sell']);
+    expect(ov.state.expanded).toBe(true);
+    ov.set({ toggles: { entry: false, sell: true, closed: false } });
+    expect([...ov.element.querySelectorAll<HTMLElement>('.acts.sw')][1].textContent).toBe('Sell signalsOn');
+    ov.destroy();
   });
 });
 

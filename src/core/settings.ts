@@ -30,13 +30,11 @@ export interface Settings {
 export interface OverlaySettings {
   /** table background opacity, 0.4–1 */
   opacity: number;
-  /** draw the signal arrow and entry / stop lines on the chart */
+  /** draw lines and arrows on the chart */
   draw: boolean;
-  /** entry / exit markers of the last backtest's trades (off by default) */
-  pastTrades: boolean;
 }
 
-export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true, pastTrades: false };
+export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true };
 
 export const STOP_PCT = { def: 50, min: 10, max: 90 } as const;
 
@@ -66,7 +64,6 @@ export function normalizeSettings(raw: unknown): Settings {
     overlay: {
       opacity: num(ov.opacity, DEFAULT_OVERLAY.opacity, 0.4, 1),
       draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
-      pastTrades: typeof ov.pastTrades === 'boolean' ? ov.pastTrades : DEFAULT_OVERLAY.pastTrades,
     },
   };
 }

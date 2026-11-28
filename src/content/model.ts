@@ -8,6 +8,8 @@ import { bkkClock, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { MIN_TRADES } from '../core/backtest';
 import type { SavedBacktest } from '../shared/backtestView';
+import type { ClosedTrade, UserTrade } from '../shared/trades';
+import { barAt } from './arrows';
 import type { ShapeSpec } from '../shared/pageProtocol';
 import { TOKENS } from './tokens';
 
@@ -250,49 +252,78 @@ export function backtestRows(b: SavedBacktest): Row[] {
 
 const LABEL = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
 
+export interface DrawContext {
+  /** open times of the chart's own bars — press times are snapped to these */
+  barTimes: readonly number[];
+  /** show the user's closed trades on this pair */
+  showClosed: boolean;
+  closedHere: readonly ClosedTrade[];
+}
+
+const ray = (key: string, time: number, price: number, text: string, color: string, linestyle: number): ShapeSpec =>
+  ({ key, shape: 'horizontal_ray', time, price, text, overrides: { ...LABEL, linecolor: color, textcolor: color, linestyle } });
+
 /**
- * Lines for the chart, in the chart's unit, only when the unit is known.
- * Entry: signal arrow at the last closed bar, the entry line and the stop line.
- * Every redraw replaces the previous set, so a state change removes lines that no longer apply.
+ * Lines and the user's own arrows (v0.3 spec §6), in the chart's unit, only when the unit is known:
+ *  Wait     `Buy below` dashed, wait color
+ *  Entry    Entry (muted, dashed) and `Stop −50%` (down, solid)
+ *  Holding  the same for the held trade, `Breakeven` once a part was sold, and the trade's presses:
+ *           arrow up at Entered, arrow down at each Sold — drawn from the recorded times, never computed
+ *  Closed trades (switch): the same arrows for the pair's closed trades, the result only on the close
+ * Signal arrows (Entry signals / Sell signals) come from arrows.ts.
  */
-export function chartShapes(r: FullResult, state: State, s: OverlaySettings): ShapeSpec[] {
-  const ch = r.chart;
+export function chartShapes(r: FullResult, state: State, s: OverlaySettings, ctx: DrawContext): ShapeSpec[] {
   const f = r.chartScale?.factor;
-  if (!s.draw || !ch?.barTime || !f || !(f > 0) || state !== 'entry' || !ch.price) return [];
-  const t = ch.barTime;
+  if (!s.draw || !f || !(f > 0)) return [];
   const out: ShapeSpec[] = [];
-  const low = ch.barLow;
-  if (low && low > 0) out.push({ shape: 'arrow_up', time: t, price: low * f, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
-  out.push({ shape: 'horizontal_ray', time: t, price: ch.price * f, text: 'Entry', overrides: { ...LABEL, linecolor: TOKENS.muted, textcolor: TOKENS.muted, linestyle: 2 } });
-  out.push({
-    shape: 'horizontal_ray', time: t, price: stopPrice(ch.price, r.stopFrac) * f, text: `Stop ${fmtSignedPct(-r.stopFrac, 0)}`,
-    overrides: { ...LABEL, linecolor: TOKENS.down, textcolor: TOKENS.down, linestyle: 0 },
-  });
+  const ch = r.chart;
+  const at = (ms: number) => barAt(ctx.barTimes, ms / 1000);
+  const stopText = `Stop ${fmtSignedPct(-r.stopFrac, 0)}`;
+  if (state === 'wait' && ch?.barTime && ch.drop) {
+    out.push(ray('line:buy', ch.barTime, ch.drop.buyBelow * f, 'Buy below', TOKENS.wait, 2));
+  }
+  if (state === 'entry' && ch?.barTime && ch.price) {
+    out.push(ray('line:entry', ch.barTime, ch.price * f, 'Entry', TOKENS.muted, 2));
+    out.push(ray('line:stop', ch.barTime, stopPrice(ch.price, r.stopFrac) * f, stopText, TOKENS.down, 0));
+  }
+  const t = r.trade;
+  if (state === 'holding' && t) {
+    const anchor = at(t.entryT) ?? ch?.barTime;
+    if (anchor) {
+      out.push(ray('line:entry', anchor, t.entry * f, 'Entry', TOKENS.muted, 2));
+      out.push(ray('line:stop', anchor, stopPrice(t.entry, r.stopFrac) * f, stopText, TOKENS.down, 0));
+      if (t.sold.length) out.push(ray('line:be', anchor, t.entry * f, 'Breakeven', TOKENS.muted, 0));
+    }
+    out.push(...pressArrows(`u:${t.id}`, t, null, f, at));
+  }
+  if (ctx.showClosed) for (const c of ctx.closedHere) out.push(...pressArrows(`c:${c.id}`, c, c, f, at));
   return out;
 }
 
-export const PAST_TRADES_MAX = 20;
-
-/**
- * Entry / exit markers of the backtest's trades (latest 20): a gray arrow up at each entry bar, an arrow
- * down at the exit bar — green when the trade made money net of costs, red when it lost — labelled
- * with the net result only. Drawn only when the chart shows the backtest's timeframe and its unit is known.
- */
-export function pastTradeShapes(saved: SavedBacktest | null, chartTf: string | null, factor: number | null | undefined, s: OverlaySettings): ShapeSpec[] {
-  if (!s.pastTrades || !saved || !chartTf || chartTf !== saved.tfKey || !factor || !(factor > 0)) return [];
-  const trades = saved.report.results[0]?.trades ?? [];
+function pressArrows(
+  prefix: string,
+  t: Pick<UserTrade, 'entry' | 'entryT' | 'sold'>,
+  closed: ClosedTrade | null,
+  f: number,
+  at: (ms: number) => number | null,
+): ShapeSpec[] {
   const out: ShapeSpec[] = [];
-  for (const t of trades.slice(-PAST_TRADES_MAX)) {
-    const sold = t.exits.filter((x) => x.reason !== 'moonbag'); // the moonbag is valued at the end of the data, not sold
-    const last = sold[sold.length - 1];
-    if (!last || !Number.isFinite(t.ret) || !(t.entryPx > 0)) continue;
-    out.push({ shape: 'arrow_up', time: t.entryT, price: t.entryPx * factor, overrides: { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false } });
-    if (t.open) continue; // still running at the end of the data: no exit yet
-    const tone = t.ret > 0 ? TOKENS.up : TOKENS.down;
-    out.push({
-      shape: 'arrow_down', time: t.exitT, price: last.px * factor, text: fmtSignedPct0(t.ret),
-      overrides: { arrowColor: tone, color: tone, showLabel: true, fontsize: 11 },
-    });
+  const mute = { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false };
+  const tIn = at(t.entryT);
+  if (tIn != null) out.push({ key: `${prefix}:in`, shape: 'arrow_up', time: tIn, price: t.entry * f, overrides: mute });
+  t.sold.forEach((x, k) => {
+    const ts = at(x.t);
+    if (ts != null) out.push({ key: `${prefix}:s${k + 1}`, shape: 'arrow_down', time: ts, price: x.px * f, overrides: mute });
+  });
+  if (closed) {
+    const tc = at(closed.closedT);
+    const tone = closed.result > 0 ? TOKENS.up : TOKENS.down;
+    if (tc != null) {
+      out.push({
+        key: `${prefix}:out`, shape: 'arrow_down', time: tc, price: closed.closePx * f, text: fmtSignedPct0(closed.result),
+        overrides: { arrowColor: tone, color: tone, showLabel: true, fontsize: 11 },
+      });
+    }
   }
   return out;
 }

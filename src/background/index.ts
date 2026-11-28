@@ -17,7 +17,9 @@ import { KEYS, runMigrations } from './storage';
 import {
   addRef, ALARM, bulkAdd, clearList, getList, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
-import { applyTrade, tradeFor } from './trades';
+import { applyTrade, closedTrades, tradeFor } from './trades';
+import { samePair } from '../shared/trades';
+import { pruneArrowCaches } from './storage';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
 
@@ -33,6 +35,7 @@ const ready: Promise<void> = (async () => {
   } catch (e) {
     void logError('startup', e);
   }
+  await pruneArrowCaches().catch((e) => void logError('startup', e));
 })();
 
 // ---- keep the MV3 service worker alive while API queues have work ----
@@ -89,7 +92,8 @@ async function handle(req: Request): Promise<unknown> {
       const held = await tradeFor(req.ref);
       const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held);
       const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
-      return { ...res, watchId: w?.id ?? null };
+      const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
+      return { ...res, watchId: w?.id ?? null, closedHere };
     }
     case 'wl:add':
       return addRef(req.ref);
