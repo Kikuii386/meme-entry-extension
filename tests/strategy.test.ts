@@ -91,7 +91,8 @@ describe('analyzeChart (15m)', () => {
     expect(a.entry).toBe(true);
     expect(a.barTime).toBe(cs[cs.length - 2].t);
     expect(a.price).toBe(cs[cs.length - 1].c);
-    expect(a.todaySignal).toEqual({ t: cs[cs.length - 2].t, idx: cs.length - 2 });
+    expect(a.todaySignal).toMatchObject({ t: cs[cs.length - 2].t, idx: cs.length - 2, close: cs[cs.length - 2].c });
+    expect(a.todaySignal!.ch3d).toBeCloseTo(a.drop!.ch3d, 12);
   });
   it('Wait without a drop; Buy below shown', () => {
     const cs = dropSeries({ drop: null });

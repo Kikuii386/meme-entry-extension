@@ -41,6 +41,14 @@
 - ไม่แตะเส้นของผู้ใช้: ลบ/แก้เฉพาะ id ที่เราสร้าง (ไม่มี removeAllShapes) · เส้นของเราที่หายไปเพราะ Remove drawings ถูกวาดกลับในรอบถัดไป · เปลี่ยน TF ไม่ลบเส้นของเราอีกแล้ว
 - ลบ: `Past trades on chart` (backtest บนกราฟ), เส้น T1–T8, ลูกศรสัญญาณของสถานะ Entry แบบเดิม
 
+### เพิ่ม — Telegram (spec §7)
+- ตั้งค่า: Bot token (แสดงแบบปิด `••••••••3f2a`), Chat ID, `Send alerts from this computer` (เก็บในเครื่อง ไม่ซิงค์), `Send test`, Chrome notifications (ค่าเริ่มต้นปิด)
+- ข้อความตามตาราง §7: Entry (watchlist วันละ 1), Sell 1/10 ทุกแท่ง RSI > 80, Sell all, Stop hit (เฉพาะไม้ Holding), Entered / Sold n/9 / Closed (จากการกดปุ่ม — ตรวจจากการเปลี่ยนแปลงใน storage จึงส่งได้แม้กดจากเครื่องอื่น) · มีเวลาแท่ง HH:MM เวลาไทยทุกข้อความ
+- กันซ้ำด้วย key `pair|เวลาแท่ง|ชนิด` เก็บ 7 วัน · retry 3 ครั้ง · ส่งไม่ได้ → error log + สถานะในหน้าวินิจฉัย · token ไม่ขึ้น log / วินิจฉัย
+- ไม้ Holding สแกนทุกรอบก่อน watchlist (ใช้งบ GeckoTerminal ของรอบนั้นก่อน) · alarm ทำงานเมื่อมีไม้ถืออยู่แม้ watchlist ว่าง
+- host permission ใหม่ `https://api.telegram.org/*` (ตามสเปค)
+- ราคาในการ์ดและข้อความแสดง 3 หลักสำคัญตามตัวอย่างในสเปค (0.000731, 0.000366)
+
 ## [0.2.0] — 2026-11-25
 
 ### เปลี่ยน — กลยุทธ์: Ladder 9 ท่อนแบบ R

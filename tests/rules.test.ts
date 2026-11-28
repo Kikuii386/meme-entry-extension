@@ -42,7 +42,7 @@ describe('rule: exit constants', () => {
     expect(normalizeSettings({ stopPct: 95 }).stopPct).toBe(90);
     expect(normalizeSettings({ stopPct: 'x' }).stopPct).toBe(50);
     const keys = Object.keys(normalizeSettings({ strategy: { ladder: [], trailAtrMult: 3 }, tf: '5m' }));
-    expect(keys.sort()).toEqual(['costPerLegPct', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct']);
+    expect(keys.sort()).toEqual(['chromeNotify', 'costPerLegPct', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct']);
   });
 });
 

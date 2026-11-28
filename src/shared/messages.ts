@@ -3,6 +3,15 @@ import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
 import type { TradeAction, TradeOutcome } from '../background/trades';
 
+/** what the popup sees of the Telegram setup (the token only masked) */
+export interface TelegramView {
+  token: string;
+  chatId: string;
+  ready: boolean;
+  sendFromHere: boolean;
+  status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null };
+}
+
 export interface PairRef {
   chain: string;
   pair: string;
@@ -14,6 +23,9 @@ export type Request =
   | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'trade:act'; action: TradeAction }
+  | { type: 'tg:get' }
+  | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
+  | { type: 'tg:test' }
   | { type: 'wl:bulkAdd'; text: string }
   | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean } }
   | { type: 'wl:remove'; id: string }
@@ -33,6 +45,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
+  R extends 'tg:get' | 'tg:save' | 'tg:test' ? TelegramView :
   R extends 'diag:get' ? DiagInfo :
   unknown;
 

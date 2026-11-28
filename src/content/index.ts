@@ -229,7 +229,9 @@ async function act(a: Action, value?: number): Promise<void> {
       if (full?.watchId) await send({ type: 'wl:remove', id: full.watchId });
     } else if (a === 'entered') {
       if (!value) return;
-      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: full?.ctx.pair.baseToken.symbol ?? '?', entry: value } });
+      const pr = full?.ctx.pair;
+      const name = pr ? `${pr.baseToken.symbol}/${pr.quoteToken?.symbol ?? '?'}` : '?';
+      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: name, entry: value } });
     } else if (a === 'edit') {
       if (!value || !id) return;
       await send({ type: 'trade:act', action: { kind: 'edit', id, entry: value } });

@@ -1,6 +1,7 @@
 import { LIMITATIONS } from '../core/safety';
 import { STOP_PCT, type OverlaySettings, type Settings } from '../core/settings';
-import { h, type Child } from '../shared/dom';
+import { h, replaceChildren, type Child } from '../shared/dom';
+import { send, type TelegramView } from '../shared/messages';
 
 type Save = (p: Partial<Settings>) => Promise<void>;
 
@@ -44,6 +45,7 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
         numField('Backtest latency (แท่ง)', 'หน่วงการ fill เพิ่มจาก open แท่งถัดไป', s.latencyBars, (v) => void save({ latencyBars: v })),
       ),
     ),
+    renderTelegramCard(s, save),
     h('div', { class: 'card' },
       h('h2', null, 'ℹ️ เกี่ยวกับ'),
       h('div', { class: 'note' },
@@ -54,3 +56,46 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
     ),
   ];
 }
+
+/**
+ * Telegram (v0.3 spec §7): bot token (shown masked, never sent anywhere but api.telegram.org), chat id,
+ * "Send alerts from this computer" (this computer only, not synced), Send test, Chrome notifications.
+ */
+export function renderTelegramCard(s: Settings, save: Save): HTMLElement {
+  const body = h('div', null, h('div', { class: 'note' }, 'กำลังโหลด…'));
+  const status = h('div', { class: 'note', style: 'margin-top:6px' });
+  const show = (v: TelegramView, msg?: string) => {
+    const token = h('input', { type: 'password', placeholder: v.token || '123456:ABC…', value: '' });
+    const chat = h('input', { type: 'text', placeholder: '-1002291…', value: v.chatId });
+    const here = h('input', { type: 'checkbox', checked: v.sendFromHere });
+    const err = v.status.lastError ? `ส่งไม่สำเร็จล่าสุด: ${v.status.lastError}` : '';
+    status.textContent = msg ?? (v.status.lastOkAt ? `ส่งสำเร็จล่าสุด ${new Date(v.status.lastOkAt).toLocaleString('th-TH')}${err ? ' · ' + err : ''}` : err);
+    const act = async (fn: () => Promise<TelegramView>, done: string) => {
+      try {
+        show(await fn(), done);
+      } catch (e) {
+        status.textContent = e instanceof Error ? e.message : String(e);
+      }
+    };
+    replaceChildren(body,
+      h('div', { class: 'grid3' },
+        h('label', { class: 'f' }, 'Bot token', token, h('small', null, v.token ? `ตั้งไว้แล้ว ${v.token} — ใส่ใหม่เพื่อเปลี่ยน` : 'จาก @BotFather')),
+        h('label', { class: 'f' }, 'Chat ID', chat, h('small', null, 'ตัวเลข (กลุ่มขึ้นต้น -100) หรือ @channel')),
+        h('label', { class: 'f' }, h('span', null, here, ' Send alerts from this computer'), h('small', null, 'เปิดไว้เครื่องเดียว — เปิดหลายเครื่องข้อความจะซ้ำ (ไม่ซิงค์ข้ามเครื่อง)')),
+      ),
+      h('div', { class: 'row', style: 'margin-top:8px' },
+        h('button', { class: 'primary', on: { click: () => void act(() => send({ type: 'tg:save', token: token.value.trim() || undefined, chatId: chat.value.trim(), sendFromHere: here.checked }), 'บันทึกแล้ว') } }, 'บันทึก'),
+        h('button', { disabled: !v.ready, on: { click: () => void act(() => send({ type: 'tg:test' }), 'ส่งข้อความทดสอบแล้ว') } }, 'Send test'),
+      ),
+      status,
+    );
+  };
+  send({ type: 'tg:get' }).then((v) => show(v), () => replaceChildren(body, h('div', { class: 'note neg' }, 'โหลดการตั้งค่า Telegram ไม่ได้')));
+  const notifyBox = h('input', { type: 'checkbox', checked: s.chromeNotify, on: { change: (e) => void save({ chromeNotify: (e.target as HTMLInputElement).checked }) } });
+  return h('div', { class: 'card' },
+    h('h2', null, 'Telegram'),
+    body,
+    h('label', { class: 'f', style: 'margin-top:8px' }, h('span', null, notifyBox, ' Chrome notifications'), h('small', null, 'แจ้งเตือนแบบ Chrome บนเครื่องนี้ด้วย (ค่าเริ่มต้นปิด)')),
+  );
+}
+

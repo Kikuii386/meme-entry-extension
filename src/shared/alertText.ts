@@ -1,0 +1,52 @@
+// Alert texts (v0.3 spec §7) — plain text, no emoji, no middle dot. Every message about a bar carries
+// the bar time (HH:MM, Asia/Bangkok) so it can be matched with the arrows on the chart.
+
+import { fmtNum, fmtSignedPct } from '../core/format';
+import { stopPrice } from '../core/exits';
+import { bkkClock } from '../core/strategy';
+
+const CHAIN_NAME: Record<string, string> = {
+  solana: 'Solana', ethereum: 'Ethereum', base: 'Base', bsc: 'BSC', tron: 'Tron', arbitrum: 'Arbitrum', polygon: 'Polygon',
+  avalanche: 'Avalanche', ton: 'TON', sui: 'Sui', optimism: 'Optimism', blast: 'Blast', sonic: 'Sonic', abstract: 'Abstract',
+  unichain: 'Unichain', hyperevm: 'HyperEVM', monad: 'Monad',
+};
+export const chainName = (id: string) => CHAIN_NAME[id] ?? id;
+export const pairLink = (chain: string, pair: string) => `https://dexscreener.com/${encodeURIComponent(chain)}/${encodeURIComponent(pair)}`;
+
+const stopPct = (stopFrac: number) => fmtSignedPct(-stopFrac, 0);
+
+/** `Entry  RINGS/SOL  Solana` / `Bar 14:15  Price 0.000731  3d −15.2%  24h −10.4%` / `Stop 0.000366 (−50%)` / link */
+export function entryText(a: { name: string; chain: string; pair: string; barT: number; price: number; ch3d: number; ch24h: number; stopFrac: number }): string {
+  return [
+    `Entry  ${a.name}  ${chainName(a.chain)}`,
+    `Bar ${bkkClock(a.barT)}  Price ${fmtNum(a.price)}  3d ${fmtSignedPct(a.ch3d)}  24h ${fmtSignedPct(a.ch24h)}`,
+    `Stop ${fmtNum(stopPrice(a.price, a.stopFrac))} (${stopPct(a.stopFrac)})`,
+    pairLink(a.chain, a.pair),
+  ].join('\n');
+}
+
+/** `Entered  RINGS/SOL  Entry 0.000731  Stop 0.000366` */
+export const enteredText = (name: string, entry: number, stopFrac: number) =>
+  `Entered  ${name}  Entry ${fmtNum(entry)}  Stop ${fmtNum(stopPrice(entry, stopFrac))}`;
+
+/** `Sell 1/10  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` — Sold = presses so far (owner, 28 Nov) */
+export const sell1Text = (name: string, barT: number, rsi: number, sold: number) =>
+  `Sell 1/10  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
+
+/** `Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731` */
+export const sellAllText = (name: string, barT: number, entry: number) =>
+  `Sell all  ${name}  Bar ${bkkClock(barT)}  back to entry ${fmtNum(entry)}`;
+
+/** `Stop hit  RINGS/SOL  0.000366 (−50%)` */
+export const stopText = (name: string, entry: number, stopFrac: number) =>
+  `Stop hit  ${name}  ${fmtNum(stopPrice(entry, stopFrac))} (${stopPct(stopFrac)})`;
+
+/** `Sold 4/9  RINGS/SOL` */
+export const soldText = (name: string, sold: number) => `Sold ${sold}/9  ${name}`;
+
+/** `Closed  RINGS/SOL  +18.2%` (the result when it can be worked out) */
+export const closedText = (name: string, result: number | null) =>
+  `Closed  ${name}${result != null && Number.isFinite(result) ? `  ${fmtSignedPct(result)}` : ''}`;
+
+/** `Test  Meme Entry` */
+export const testText = () => 'Test  Meme Entry  alerts from this computer';

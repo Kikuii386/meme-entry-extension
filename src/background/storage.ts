@@ -20,6 +20,14 @@ export const KEYS = {
   errors: 'errorLog',
   /** closed trades (v0.3 spec §8: full history stays on this computer) */
   history: 'tradeHistory',
+  /** Telegram bot token + chat id — never logged, never in diagnostics */
+  telegram: 'telegram',
+  /** this computer sends the alerts (v0.3 spec §7: storage.local, never synced) */
+  sendFromHere: 'sendFromHere',
+  /** alerts already sent: key → ms (kept 7 days) */
+  alertSent: 'alertSent',
+  /** last Telegram send result, for diagnostics (no token) */
+  tgStatus: 'telegramStatus',
 } as const;
 
 export const ALERT_LOG_MAX = 100;

@@ -1,0 +1,108 @@
+// One way out for every alert (v0.3 spec §7): de-duplicated by key (kept 7 days), then
+//  - Telegram, only on the computer with "Send alerts from this computer" on (owner, 28 Nov: presses on
+//    other computers reach it through storage and are sent from there)
+//  - Chrome notifications, only when that switch is on (off by default)
+// Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
+
+import { closedText, enteredText, soldText } from '../shared/alertText';
+import { normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from '../shared/trades';
+import type { PairRef } from '../shared/messages';
+import { logError } from './errlog';
+import { KEYS, loadSettings, safeSet } from './storage';
+import { loadTelegram, sendsFromHere, sendTelegram, telegramReady } from './telegram';
+import { TRADE_PREFIX } from './trades';
+
+export const SENT_KEEP_MS = 7 * 86400_000;
+
+export interface Alert {
+  key: string;
+  text: string;
+  ref?: PairRef;
+}
+
+let chain: Promise<unknown> = Promise.resolve();
+function locked<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+/** Pure: drop keys older than 7 days. */
+export function pruneSent(sent: Record<string, number>, now: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, t] of Object.entries(sent)) if (typeof t === 'number' && now - t < SENT_KEEP_MS) out[k] = t;
+  return out;
+}
+
+/** Record the key; true when it was new. Recorded before sending, so a retry or a second worker never repeats it. */
+function claim(key: string, now: number): Promise<boolean> {
+  return locked(async () => {
+    const r = (await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent];
+    const sent = pruneSent(r && typeof r === 'object' ? (r as Record<string, number>) : {}, now);
+    if (key in sent) return false;
+    sent[key] = now;
+    await safeSet({ [KEYS.alertSent]: sent });
+    return true;
+  });
+}
+
+export type Notifier = (title: string, body: string, ref: PairRef | undefined, key: string) => Promise<void>;
+let notifier: Notifier | null = null;
+/** the Chrome-notification sender (watchlist.ts) — set at start-up to keep the modules independent */
+export const setNotifier = (n: Notifier) => {
+  notifier = n;
+};
+
+/** true when the alert went out somewhere (or was already sent before) */
+export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
+  if (!(await claim(a.key, now))) return false;
+  const [title, ...rest] = a.text.split('\n');
+  const settings = await loadSettings();
+  if (settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
+  if (await sendsFromHere()) {
+    const cfg = await loadTelegram();
+    if (telegramReady(cfg)) await sendTelegram(a.text, cfg).catch(() => undefined); // logged (scrubbed) inside
+  }
+  return true;
+}
+
+// ---------- button presses, seen as storage changes (local now, synced later) ----------
+
+type Change = { oldValue?: unknown; newValue?: unknown };
+
+/** Pure: the press alerts a set of storage changes stands for. */
+export function pressAlerts(changes: Record<string, Change>, stopFrac: number): Alert[] {
+  const out: Alert[] = [];
+  for (const [k, ch] of Object.entries(changes)) {
+    if (k.startsWith(TRADE_PREFIX)) {
+      const before = normalizeTrade(ch.oldValue);
+      const after = normalizeTrade(ch.newValue);
+      if (!after) continue;
+      const ref = { chain: after.chain, pair: after.pair };
+      if (!before) out.push({ key: `${after.pair}|${after.id}|entered`, text: enteredText(after.symbol, after.entry, stopFrac), ref });
+      else if (after.sold.length > before.sold.length) {
+        const n = after.sold.length;
+        out.push({ key: `${after.pair}|${after.id}|sold${n}`, text: soldText(after.symbol, n), ref });
+      }
+    }
+    if (k === KEYS.history) {
+      const old = new Set(list(ch.oldValue).map((c) => c.id));
+      for (const c of list(ch.newValue)) {
+        if (old.has(c.id)) continue;
+        out.push({ key: `${c.pair}|${c.id}|closed`, text: closedText(c.symbol, c.result), ref: { chain: c.chain, pair: c.pair } });
+      }
+    }
+  }
+  return out;
+}
+
+const list = (v: unknown): ClosedTrade[] => (Array.isArray(v) ? v.map(normalizeClosed).filter((x): x is ClosedTrade => !!x) : []);
+
+export async function onStorageChange(changes: Record<string, Change>): Promise<void> {
+  const relevant = Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX) || k === KEYS.history);
+  if (!relevant) return;
+  const { stopPct } = await loadSettings();
+  for (const a of pressAlerts(changes, stopPct / 100)) await emit(a);
+}
+
+export type { UserTrade };

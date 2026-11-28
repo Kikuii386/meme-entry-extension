@@ -48,9 +48,18 @@ export function safeUrl(u: unknown): string | null {
   }
 }
 
-/** Price for the chart overlay: fmtPrice's significant digits, no "$" (e.g. 0.001719). */
+/**
+ * Price for the card and the alerts, 3 significant digits, no "$" — as in the v0.3 spec examples
+ * (0.000731, 0.000366). Halves round up (0.0003655 → 0.000366) despite binary floats.
+ */
 export function fmtNum(p: unknown): string {
-  return fmtPrice(p).replace(/^\$/, '');
+  const n = Number(p);
+  if (!Number.isFinite(n) || n <= 0) return '–';
+  const x = n * (1 + 1e-12);
+  if (n < 1e-10 || n >= 1e9) return x.toPrecision(3);
+  if (n >= 100) return x.toFixed(0);
+  if (n >= 1) return x.toPrecision(3);
+  return x.toFixed(Math.ceil(-Math.log10(n)) + 2);
 }
 
 /** Signed percent from a fraction with a real minus sign (U+2212): 0.051 → "+5.1%", −0.034 → "−3.4%". */

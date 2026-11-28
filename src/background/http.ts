@@ -49,12 +49,21 @@ export function parseRetryAfter(v: string | null | undefined, now = Date.now()):
 }
 
 export async function getJSON(url: string, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+  return fetchJSON(url, { method: 'GET' }, timeoutMs);
+}
+
+/** POST a JSON body, same timeout / typed errors as getJSON. */
+export function postJSON(url: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+  return fetchJSON(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, timeoutMs);
+}
+
+async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     let r: Response;
     try {
-      r = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' }, credentials: 'omit' });
+      r = await fetch(url, { ...init, signal: ctl.signal, headers: { accept: 'application/json', ...(init.headers as Record<string, string> | undefined) }, credentials: 'omit' });
     } catch (e) {
       if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
       throw new NetworkError(url, e);

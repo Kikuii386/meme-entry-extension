@@ -97,6 +97,8 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 
 ## 6. Watchlist & แจ้งเตือน
 
+> **แจ้งเตือนแทนที่ด้วย [docs/v0.3-spec.md](docs/v0.3-spec.md) §7** — Telegram (ข้อความตามตาราง §7, กันซ้ำ `pair + barTime + kind` 7 วัน, ส่งจากเครื่องที่เปิด `Send alerts from this computer` เท่านั้น), ไม้ Holding สแกนทุกรอบก่อน watchlist, Chrome notifications เป็นสวิตช์ (ปิดไว้ก่อน)
+
 - เพิ่มได้จากปุ่ม `Add to watchlist` ในตารางมุมกราฟ (ส่วนขยาย) หรือวางหลาย CA/ลิงก์ใน popup (คั่นด้วยบรรทัด/เว้นวรรค/จุลภาค, ตัดซ้ำ) — สูงสุด 50
 - ตอนเพิ่ม: รัน checklist ความปลอดภัย, เก็บผลสรุป; ตัวที่ ❌ ไม่สแกนกราฟ
 - ทุกรอบ (1/2/5 นาที): ราคาทุกตัวผ่าน Dexscreener batch; สัญญาณกราฟวนทีละตัวผ่านคิว GeckoTerminal (รอบละ `floor(interval/6.5s) − 1` ตัว) แสดงให้ผู้ใช้เห็นว่าแต่ละตัวถูกเช็คทุกกี่นาที

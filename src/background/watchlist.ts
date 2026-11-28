@@ -11,8 +11,15 @@ import { fmtPrice } from '../core/format';
 import { parseMany, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
-import { analyzeChart, bkkClock, bkkDay } from '../core/strategy';
+import { analyzeChart, bkkDay } from '../core/strategy';
 import { fmtSignedPct } from '../core/format';
+import { sanitizeCandles } from '../core/candles';
+import { exitEvents } from '../core/exits';
+import { rsiArr } from '../core/indicators';
+import { entryText, sell1Text, sellAllText, stopText } from '../shared/alertText';
+import { toHeld } from '../shared/trades';
+import { emit, type Alert } from './alerts';
+import { openTrades } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
@@ -76,7 +83,8 @@ export async function recoverAfterRestart(): Promise<void> {
 // ---------- alarms ----------
 
 export async function syncAlarm(count?: number, settings?: Settings): Promise<void> {
-  const n = count ?? (await getList()).length;
+  // held trades are scanned too (their stop and sell rules), with or without a watchlist
+  const n = (count ?? (await getList()).length) + (await openTrades()).length;
   if (!n) {
     await chrome.alarms.clear(ALARM);
     return;
@@ -252,7 +260,6 @@ export const clearList = () => mutate((list) => void list.splice(0, list.length)
 // ---------- scan ----------
 
 let scanning = false;
-type Alert = [title: string, body: string, ref: PairRef, key: string];
 
 export async function scan(): Promise<void> {
   if (scanning) return; // this worker is already scanning (a killed worker's flag is cleared at start-up)
@@ -260,7 +267,11 @@ export async function scan(): Promise<void> {
   try {
     const settings = await loadSettings();
     const list = await getList();
-    if (!list.length) return;
+    const held = await scanHoldings(settings);
+    if (!list.length) {
+      if (held) await patchMeta({ lastScan: Date.now() });
+      return;
+    }
     await patchMeta({ scanning: true, scanStatus: 'กำลังดึงราคา…' });
 
     // 1) prices for every coin via Dexscreener batch (≤ 30 per call, grouped by chain)
@@ -285,25 +296,27 @@ export async function scan(): Promise<void> {
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
         const ref = { chain: w.chain, pair: w.pair };
         if (w.above != null && price >= w.above) {
-          alerts.push([`${w.symbol} ถึง ${fmtPrice(w.above)}`, `ราคาตอนนี้ ${fmtPrice(price)}`, ref, `above@${w.above}`]);
+          alerts.push({ key: `${w.pair}|above@${w.above}`, text: `${w.symbol} ถึง ${fmtPrice(w.above)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
           w.above = null; // one-shot, cleared in the same write
         }
         if (w.below != null && price <= w.below) {
-          alerts.push([`${w.symbol} ลงมาถึง ${fmtPrice(w.below)}`, `ราคาตอนนี้ ${fmtPrice(price)}`, ref, `below@${w.below}`]);
+          alerts.push({ key: `${w.pair}|below@${w.below}`, text: `${w.symbol} ลงมาถึง ${fmtPrice(w.below)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
           w.below = null;
         }
       }
     });
-    for (const a of alerts) await notify(...a);
+    for (const a of alerts) await emit(a);
 
     // 2) chart signals: rotate through eligible coins, limited by the GeckoTerminal budget per cycle
     const queue = list.filter((w) => w.setup && w.safe !== 'fail');
     const meta = await getMeta();
-    const count = Math.min(chartsPerCycle(settings.scanIntervalMin), queue.length);
+    // held trades already used part of the GeckoTerminal budget of this cycle
+    const count = Math.min(Math.max(0, chartsPerCycle(settings.scanIntervalMin) - held), queue.length);
     for (let k = 0; k < count; k++) {
       const w = queue[(meta.chartPtr + k) % queue.length];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
-      const res = await checkChart(w);
+      const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
+      const res = await checkChart(w, p, settings.stopPct / 100);
       const fresh = await mutate((items): Alert | null => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return null;
@@ -312,9 +325,9 @@ export async function scan(): Promise<void> {
         x.checked = Date.now();
         if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
         x.lastSetup = res.setupKey;
-        return res.notify ? [...res.notify, { chain: x.chain, pair: x.pair }, res.setupKey] : null;
+        return res.alert ?? null;
       });
-      if (fresh) await notify(...fresh);
+      if (fresh) await emit(fresh);
     }
     await patchMeta({
       chartPtr: queue.length ? (meta.chartPtr + count) % queue.length : 0,
@@ -334,14 +347,43 @@ interface ChartCheck {
   status: string;
   hot: boolean;
   setupKey?: string;
-  notify?: [string, string];
+  alert?: Alert;
+}
+
+/**
+ * Every held trade, every scan (v0.3 spec §7: each 15m bar, ahead of the watchlist): the stop, sell-all
+ * and Sell 1/10 rules on GeckoTerminal 15m of the same pool. Returns how many charts it read.
+ */
+export async function scanHoldings(settings: Settings): Promise<number> {
+  const trades = await openTrades();
+  const stopFrac = settings.stopPct / 100;
+  let n = 0;
+  for (const t of trades) {
+    try {
+      const { value } = await fetchCandles(t.chain, t.pair, '15m', 'low');
+      n++;
+      const { candles: cs } = sanitizeCandles(value, 900);
+      if (cs.length < 2) continue;
+      const rsi = rsiArr(cs.map((x) => x.c), 14);
+      const ref = { chain: t.chain, pair: t.pair };
+      for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
+        const text = ev.kind === 'sell1'
+          ? sell1Text(t.symbol, ev.t, ev.rsi ?? 0, t.sold.length)
+          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, t.entry) : stopText(t.symbol, t.entry, stopFrac);
+        await emit({ key: `${t.pair}|${ev.t}|${ev.kind}`, text, ref });
+      }
+    } catch (e) {
+      void logError('scan: holding', e, t.symbol);
+    }
+  }
+  return n;
 }
 
 /**
  * Drop 15m on GeckoTerminal 15m of the same pool (v0.3 spec §2, §4). Notifies the day's signal once:
  * the first bar of the Asia/Bangkok day that met the condition, with its bar time.
  */
-export async function checkChart(w: WatchItem): Promise<ChartCheck> {
+export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): Promise<ChartCheck> {
   try {
     const { value: cs } = await fetchCandles(w.chain, w.pair, '15m', 'low');
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false };
@@ -357,14 +399,17 @@ export async function checkChart(w: WatchItem): Promise<ChartCheck> {
       ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
       : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
     if (!sig) return { status, hot: !!ch.entry };
+    const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
+    const key = `drop@${bkkDay(sig.t)}`;
     return {
       status,
       hot: !!ch.entry,
-      setupKey: `drop@${bkkDay(sig.t)}`,
-      notify: [
-        `${icon} ${w.symbol}: Drop 15m (แท่ง ${bkkClock(sig.t)})`,
-        `เข้าที่ราคาเปิดแท่งถัดไป · ตอนนี้ ${fmtPrice(ch.price)}${cautions.length ? ' · ⚠️ ' + cautions.join(', ') : ''}`,
-      ],
+      setupKey: key,
+      alert: {
+        key: `${w.pair}|${sig.t}|entry`,
+        text: entryText({ name, chain: w.chain, pair: w.pair, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, stopFrac }),
+        ref: { chain: w.chain, pair: w.pair },
+      },
     };
   } catch (e) {
     return { status: e instanceof HttpError && e.status === 429 ? '❔ API กราฟเต็มโควต้า — รอรอบหน้า' : `❔ ดึงกราฟไม่ได้ (${errMsg(e)})`, hot: false };

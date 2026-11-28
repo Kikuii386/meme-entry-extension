@@ -8,6 +8,7 @@ describe('manifest', () => {
     expect(m.host_permissions.sort()).toEqual([
       'https://api.dexscreener.com/*',
       'https://api.geckoterminal.com/*',
+      'https://api.telegram.org/*', // v0.3 spec §7 (agreed with the owner)
       'https://dexscreener.com/*',
     ]);
   });

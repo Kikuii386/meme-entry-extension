@@ -43,6 +43,9 @@ describe('watchlist (background)', () => {
 
   it('fires one-shot price alerts and clears the level', async () => {
     const env = installChromeMock();
+    env.store.settings = { chromeNotify: true };
+    const { setNotifier } = await import('../src/background/alerts');
+    setNotifier((await import('../src/background/watchlist')).notify);
     const state = { price: '0.002', candles: liveCandles() };
     mockFetch(state);
     const wl = await import('../src/background/watchlist');
@@ -63,21 +66,34 @@ describe('watchlist (background)', () => {
     expect(env.notifications).toHaveLength(1); // not repeated
   });
 
-  it('notifies the Drop 15m signal of the day once (one per Bangkok day)', async () => {
+  it('alerts the Drop 15m signal of the day once (one per Bangkok day), as a Chrome notification when that switch is on', async () => {
     const env = installChromeMock();
+    env.store.settings = { chromeNotify: true };
     mockFetch({ price: '0.002', candles: liveCandles() });
+    const { setNotifier } = await import('../src/background/alerts');
     const wl = await import('../src/background/watchlist');
+    setNotifier(wl.notify);
     await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
     await wl.scan();
-    const notes = env.notifications.filter((n) => n.title.includes('Drop 15m'));
+    const notes = env.notifications.filter((n) => n.title.startsWith('Entry'));
     expect(notes).toHaveLength(1);
-    expect(notes[0].title).toMatch(/แท่ง \d{2}:\d{2}/); // the signal bar time, Asia/Bangkok
+    expect(notes[0].title).toBe('Entry  JOB/SOL  Solana');
+    expect(notes[0].message).toMatch(/^Bar \d{2}:\d{2} {2}Price /); // the signal bar time, Asia/Bangkok
     const [after] = await wl.getList();
     expect(after.hot).toBe(true);
     expect(after.lastSetup).toMatch(/^drop@\d+$/);
-    // same day → same key → no second notification
+    await wl.scan(); // same day → nothing new
+    expect(env.notifications.filter((n) => n.title.startsWith('Entry'))).toHaveLength(1);
+  }, 20_000);
+
+  it('no Chrome notification while that switch is off (the default)', async () => {
+    const env = installChromeMock();
+    mockFetch({ price: '0.002', candles: liveCandles() });
+    const wl = await import('../src/background/watchlist');
+    (await import('../src/background/alerts')).setNotifier(wl.notify);
+    await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
     await wl.scan();
-    expect(env.notifications.filter((n) => n.title.includes('Drop 15m'))).toHaveLength(1);
+    expect(env.notifications).toHaveLength(0);
   }, 20_000);
 });
 
@@ -104,7 +120,7 @@ describe('watchlist fail-safe', () => {
     for (const safe of ['warn', null] as const) {
       const r = await wl.checkChart(item(safe));
       expect(r.status).toMatch(/^🟡 Drop 15m/);
-      expect(r.notify![0]).toMatch(/^🟡/);
+      expect(r.alert!.text).toMatch(/^Entry {2}JOB\b/); // the alert text itself carries no emoji
     }
   });
 });

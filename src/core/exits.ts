@@ -54,25 +54,13 @@ export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
   const sold = Math.min(EXIT.maxSells, t.soldT.length);
   const stopPx = stopPrice(t.entry, stopFrac);
   const lastClosed = n - 2;
-  const entryBar = Math.floor(t.entryT / BAR) * BAR;
   const lastPress = Math.max(t.entryT, ...t.soldT);
-  const firstSold = sold ? t.soldT[0] : Infinity;
   let pending: ExitStatus['pending'] = null;
-  // Stop: any bar since the entry bar, the forming one included (the low touches it)
-  for (let j = 0; j < n; j++) {
-    if (cs[j].t >= entryBar && cs[j].l <= stopPx) {
-      pending = { kind: 'stop', t: cs[j].t };
-      break;
-    }
-  }
-  if (!pending && sold) {
-    // Breakeven: a bar that closed after the first sale, at or below the entry
-    for (let j = 0; j <= lastClosed; j++) {
-      if (cs[j].t + BAR > firstSold && cs[j].c <= t.entry) {
-        pending = { kind: 'sellAll', t: cs[j].t };
-        break;
-      }
-    }
+  const st = firstStop(cs, t, stopPx);
+  if (st != null) pending = { kind: 'stop', t: st };
+  if (!pending) {
+    const be = firstBreakeven(cs, t);
+    if (be != null) pending = { kind: 'sellAll', t: be };
   }
   if (!pending && sold < EXIT.maxSells) {
     // Sell 1/10: a bar that closed after the last press with RSI > 80
@@ -86,6 +74,21 @@ export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
   }
   const r = lastClosed >= 0 ? rsi[lastClosed] : null;
   return { stopPx, breakeven: sold ? t.entry : null, pending, rsiNow: r ?? null, sold };
+}
+
+/** Stop: the first bar since the entry bar whose low touches the stop, the forming one included */
+function firstStop(cs: readonly Candle[], t: HeldTrade, stopPx: number): number | null {
+  const entryBar = Math.floor(t.entryT / BAR) * BAR;
+  for (const x of cs) if (x.t >= entryBar && x.l <= stopPx) return x.t;
+  return null;
+}
+
+/** Breakeven: the first bar that closed after the first sale at or below the entry (null before any sale) */
+function firstBreakeven(cs: readonly Candle[], t: HeldTrade): number | null {
+  if (!t.soldT.length) return null;
+  const firstSold = t.soldT[0];
+  for (let j = 0; j <= cs.length - 2; j++) if (cs[j].t + BAR > firstSold && cs[j].c <= t.entry) return cs[j].t;
+  return null;
 }
 
 /** Every closed bar (index) with RSI > 80, skipping the warm-up at the start of the data. */
@@ -174,4 +177,34 @@ export function simulateExits(
   if (open) legs.push({ idx: lastClosed, px: c[lastClosed], frac: left * part, reason: 'eod' });
   legs.push({ idx: lastClosed, px: c[lastClosed], frac: part, reason: 'moonbag' });
   return { legs, exitIdx: open ? lastClosed : exitIdx, open };
+}
+
+// ---------- alerts for a held trade (v0.3 spec §7) ----------
+
+export interface ExitEvent {
+  kind: PendingKind;
+  /** bar open time (unix s) */
+  t: number;
+  rsi?: number;
+}
+
+/**
+ * Every rule hit since the trade was entered, one per bar: each closed RSI > 80 bar (while fewer than
+ * 9 presses), the first close ≤ entry after a sale, the first touch of the stop. Sell 1/10 bars after a
+ * stop or a sell-all are left out (the rest is sold by then). Alerts de-duplicate these by bar time.
+ */
+export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number): ExitEvent[] {
+  const out: ExitEvent[] = [];
+  const st = firstStop(cs, t, stopPrice(t.entry, stopFrac));
+  const be = firstBreakeven(cs, t);
+  if (st != null) out.push({ kind: 'stop', t: st });
+  if (be != null) out.push({ kind: 'sellAll', t: be });
+  const end = Math.min(st ?? Infinity, be ?? Infinity);
+  if (t.soldT.length < EXIT.maxSells) {
+    for (let j = 0; j <= cs.length - 2; j++) {
+      const r = rsi[j];
+      if (cs[j].t + BAR > t.entryT && cs[j].t <= end && r != null && r > EXIT.sellRsi) out.push({ kind: 'sell1', t: cs[j].t, rsi: r });
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
 }

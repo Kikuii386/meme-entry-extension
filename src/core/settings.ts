@@ -25,6 +25,8 @@ export interface Settings {
   latencyBars: number;
   /** chart overlay (Dexscreener page) */
   overlay: OverlaySettings;
+  /** also show alerts as Chrome notifications (v0.3 spec §7: off by default) */
+  chromeNotify: boolean;
 }
 
 export interface OverlaySettings {
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scanIntervalMin: 2,
   latencyBars: 0,
   overlay: DEFAULT_OVERLAY,
+  chromeNotify: false,
 };
 
 const num = (v: unknown, d: number, min = -Infinity, max = Infinity): number => {
@@ -65,5 +68,6 @@ export function normalizeSettings(raw: unknown): Settings {
       opacity: num(ov.opacity, DEFAULT_OVERLAY.opacity, 0.4, 1),
       draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
     },
+    chromeNotify: r.chromeNotify === true,
   };
 }

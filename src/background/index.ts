@@ -15,13 +15,17 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, runMigrations } from './storage';
 import {
-  addRef, ALARM, bulkAdd, clearList, getList, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+  addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
-import { applyTrade, closedTrades, tradeFor } from './trades';
+import { applyTrade, closedTrades, TRADE_PREFIX, tradeFor } from './trades';
+import { onStorageChange, setNotifier } from './alerts';
+import { loadTelegram, maskToken, normalizeTelegram, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
+import { testText } from '../shared/alertText';
 import { samePair } from '../shared/trades';
 import { pruneArrowCaches } from './storage';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
+setNotifier(notify);
 
 // ---- start-up: migrate, then recover; handlers wait for it ----
 const ready: Promise<void> = (async () => {
@@ -54,6 +58,12 @@ for (const q of Object.values(queues)) {
   };
 }
 
+/** what the popup may see of the Telegram setup — the token only masked */
+async function telegramView() {
+  const c = await loadTelegram();
+  return { token: maskToken(c.token), chatId: c.chatId, ready: telegramReady(c), sendFromHere: await sendsFromHere(), status: await telegramStatus() };
+}
+
 async function diagnostics(): Promise<DiagInfo> {
   const r = await chrome.storage.local.get([KEYS.schema, KEYS.settings, KEYS.watchlist, KEYS.wlMeta, KEYS.errors]);
   const list = normalizeList(r[KEYS.watchlist]);
@@ -69,6 +79,7 @@ async function diagnostics(): Promise<DiagInfo> {
     meta: { ...meta, bulk: bulk ? { ...bulk, pending: bulk.pending.length } : null },
     queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
     cacheEntries: cache.size,
+    telegram: await telegramView().then(({ token: _t, ...rest }) => rest),
     errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
   };
 }
@@ -99,6 +110,18 @@ async function handle(req: Request): Promise<unknown> {
       return addRef(req.ref);
     case 'trade:act':
       return applyTrade(req.action);
+    case 'tg:get':
+      return telegramView();
+    case 'tg:save': {
+      const cur = await loadTelegram();
+      const next = normalizeTelegram({ token: req.token ?? cur.token, chatId: req.chatId ?? cur.chatId });
+      await chrome.storage.local.set({ [KEYS.telegram]: next });
+      if (typeof req.sendFromHere === 'boolean') await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
+      return telegramView();
+    }
+    case 'tg:test':
+      await sendTelegram(testText());
+      return telegramView();
     case 'wl:bulkAdd':
       return bulkAdd(req.text);
     case 'wl:update':
@@ -147,6 +170,9 @@ chrome.alarms.onAlarm.addListener((a) => {
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
+  // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
+  void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
+  if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());
 });
 chrome.runtime.onInstalled.addListener(() => void ready);
 chrome.runtime.onStartup.addListener(() => void ready);
