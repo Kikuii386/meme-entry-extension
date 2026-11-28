@@ -102,7 +102,8 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .card .act .dot { width: 6px; height: 6px; }
 .card .pl { margin-left: auto; flex: none; font-weight: 600; }
 .card .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--muted); }
-.card .facts { flex: 1; display: flex; gap: 10px; min-width: 0; white-space: nowrap; }
+/* narrow panels: Stop wraps to a second line instead of running into the bar */
+.card .facts { flex: 1; display: flex; flex-wrap: wrap; column-gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .card .facts > span { flex: none; }
 .card .facts .chain { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar9 { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; width: 45px; flex: none; }
