@@ -4,7 +4,12 @@ describe('manifest', () => {
   const m = JSON.parse(readFileSync('static/manifest.json', 'utf8'));
   it('is MV3 with only the allowed host permissions', () => {
     expect(m.manifest_version).toBe(3);
-    expect(m.permissions.sort()).toEqual(['alarms', 'notifications', 'storage']);
+    expect(m.permissions.sort()).toEqual(['alarms', 'notifications', 'sidePanel', 'storage']);
+  });
+  it('the toolbar icon opens the side panel, not a popup (side-panel spec §1)', () => {
+    expect(m.side_panel).toEqual({ default_path: 'sidepanel.html' });
+    expect(m.action.default_popup).toBeUndefined();
+    expect(m.action.default_icon).toBeTruthy();
     expect(m.host_permissions.sort()).toEqual([
       'https://api.dexscreener.com/*',
       'https://api.geckoterminal.com/*',
