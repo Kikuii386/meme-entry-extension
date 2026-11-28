@@ -227,11 +227,30 @@ describe('placement and fallback badge', () => {
       ov.destroy();
     });
 
-    it('long text is cut with … and kept whole in the title', () => {
+    it('long text is cut with … and has no title', () => {
       const ov = new Overlay(noop);
       ov.set({ model: { ...errorModel(), rows: [{ label: 'Incomplete data', value: 'A very long source name that does not fit' }] }, fallback: true, expanded: true });
       const td = ov.element.querySelector<HTMLElement>('td.v')!;
-      expect(td.title).toBe('A very long source name that does not fit');
+      expect(td.textContent).toBe('A very long source name that does not fit');
+      expect(td.hasAttribute('title')).toBe(false);
+      expect(OVERLAY_CSS).toMatch(/text-overflow: ellipsis/);
+      ov.destroy();
+    });
+
+    it('the card is 320 px wide, 13 / 20 px type, and no element in it has a title (no tooltips on Dexscreener)', async () => {
+      expect(CARD_WIDTH).toBe(320);
+      expect(OVERLAY_CSS).toMatch(/font: 13px\/20px/);
+      vi.resetModules();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const r = await result();
+      vi.useRealTimers();
+      const ov = new Overlay(noop);
+      ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true, note: 'Watchlist full' });
+      expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
+      [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Entered')!.click();
+      const input = ov.element.querySelector('.acts.edit input')!;
+      expect(input.getAttribute('aria-label')).toBe('Entry price');
+      expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
       ov.destroy();
     });
   });

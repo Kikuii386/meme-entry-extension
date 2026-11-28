@@ -36,7 +36,7 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 | `--down` | `#F23645` | No-trade verdict, stop, losses, failed safety |
 | `--wait` | `#F7A600` | Wait verdict, warnings |
 
-- Font: `-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif` (TradingView's stack). 12 px, line-height 18 px. `font-variant-numeric: tabular-nums` on every number. **No monospace font.**
+- Font: `-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif` (TradingView's stack). 13 px, line-height 20 px. `font-variant-numeric: tabular-nums` on every number. **No monospace font.**
 - Radius 2 px (TradingView's own tooltips are nearly square). No shadow, no gradient, no blur, no glow.
 - Color carries meaning only: up / down / wait. Everything else is `--text` or `--muted`.
 - No emoji, no icons. A verdict is a colored word, not a symbol.
@@ -96,9 +96,9 @@ Rules:
 - **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 1/10`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
-- The card has one fixed width (280 px) collapsed and expanded; it never sizes itself to its content.
+- The card has one fixed width (320 px) collapsed and expanded; it never sizes itself to its content.
 - Its top and right edges stay put; expanding only grows it downward. From the fallback badge, the expanded card keeps the badge's right and bottom edges and grows upward. It never jumps to another place.
-- `table-layout: fixed` with fixed label / value / % column widths. Text that doesn't fit is cut with `…` and shown whole in the cell's `title`.
+- `table-layout: fixed` with fixed label / value / % column widths. Text that doesn't fit is cut with `…`. **No tooltips on Dexscreener:** no `title` attribute anywhere in the card (inputs use `aria-label`).
 - Reserve the scrollbar's space from the start (`scrollbar-gutter: stable`) so a scrollbar appearing never pushes the content.
 - Button rows never wrap: a fixed grid or one fixed-width row.
 - No transitions or animations on size or position.

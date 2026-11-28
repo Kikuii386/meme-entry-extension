@@ -11,7 +11,7 @@ import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
 /** The card is this wide collapsed and expanded — it never resizes to its content (no layout shift). */
-export const CARD_WIDTH = 280;
+export const CARD_WIDTH = 320;
 /** The fallback badge's corner; the expanded card keeps the same right / bottom edges and grows upward. */
 export const BADGE_INSET = 16;
 
@@ -218,9 +218,9 @@ export class Overlay {
     if (keepScroll) this.wrap.querySelector<HTMLElement>('.tbl')!.scrollTop = keepScroll;
   }
 
-  /** fixed columns (label / value / %); long text is cut with … and shown whole in the title */
+  /** fixed columns (label / value / %); long text is cut with … (no tooltips on Dexscreener) */
   private rowsTable(rows: Row[]): HTMLTableElement {
-    const cell = (c: string, text: string) => h('td', { class: c, title: text || undefined }, text);
+    const cell = (c: string, text: string) => h('td', { class: c }, text);
     return h('table', null,
       h('colgroup', null, h('col', { class: 'cl' }), h('col', { class: 'cv' }), h('col', { class: 'cx' })),
       rows.map((r) => {
@@ -297,7 +297,8 @@ export class Overlay {
 
   private priceBox(): HTMLElement {
     const ed = this.state.editing!;
-    const input = h('input', { type: 'text', value: ed.value, title: 'Entry price' });
+    const input = h('input', { type: 'text', value: ed.value });
+    input.setAttribute('aria-label', 'Entry price');
     input.inputMode = 'decimal';
     const confirm = () => {
       const v = Number(input.value.trim());
@@ -329,7 +330,7 @@ export class Overlay {
       if (more.length) parts.push(h('div', { class: 'acts three' }, more.map((x) => this.button(x.action, x.disabled))));
     }
     // the arrow switches live in the popup (Settings → Chart); the card follows them through storage
-    if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
+    if (s.note) parts.push(h('div', { class: 'acts note muted' }, s.note));
     return h('div', { class: 'more' }, parts);
   }
 
