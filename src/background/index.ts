@@ -15,8 +15,9 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, runMigrations } from './storage';
 import {
-  addRef, ALARM, bulkAdd, clearList, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+  addRef, ALARM, bulkAdd, clearList, getList, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
+import { applyTrade, tradeFor } from './trades';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
 
@@ -85,11 +86,15 @@ async function handle(req: Request): Promise<unknown> {
           void logError('chart data', e);
         }
       }
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart);
-      return res;
+      const held = await tradeFor(req.ref);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held);
+      const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
+      return { ...res, watchId: w?.id ?? null };
     }
     case 'wl:add':
       return addRef(req.ref);
+    case 'trade:act':
+      return applyTrade(req.action);
     case 'wl:bulkAdd':
       return bulkAdd(req.text);
     case 'wl:update':

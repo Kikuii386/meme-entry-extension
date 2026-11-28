@@ -2,6 +2,7 @@
 import type { FullResult } from '../src/background/analyze';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Candle } from '../src/core/types';
+import type { UserTrade } from '../src/shared/trades';
 import { installChromeMock } from './chromeMock';
 import { dropSeries, fixture } from './helpers';
 
@@ -52,11 +53,11 @@ export function serve(w: World) {
   return calls;
 }
 
-export async function analyze(w: World, chart?: unknown): Promise<{ r: FullResult; calls: string[] }> {
+export async function analyze(w: World, chart?: unknown, held: UserTrade | null = null): Promise<{ r: FullResult; calls: string[] }> {
   installChromeMock();
   const calls = serve(w);
   const { runFull } = await import('../src/background/analyze');
-  const p = runFull({ type: 'pair', chain: 'solana', addr: PAIR }, DEFAULT_SETTINGS, 'high', chart as never);
+  const p = runFull({ type: 'pair', chain: 'solana', addr: PAIR }, DEFAULT_SETTINGS, 'high', chart as never, held);
   p.catch(() => undefined);
   for (let k = 0; k < 300; k++) {
     const done = await Promise.race([p.then(() => true, () => true), Promise.resolve(false)]);

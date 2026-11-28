@@ -8,7 +8,7 @@ import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
 import { tfFromResolution } from '../core/chartData';
 import type { SavedBacktest } from '../shared/backtestView';
-import { chartShapes, errorModel, pastTradeShapes, tableModel, type State } from './model';
+import { chartShapes, errorModel, pastTradeShapes, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -36,10 +36,7 @@ let past: { key: string; saved: SavedBacktest } | null = null;
 const logged = new Set<string>();
 
 const bridge = new PageBridge();
-const overlay = new Overlay({
-  onWatch: () => void watch(),
-  onBacktest: () => void backtest(),
-});
+const overlay = new Overlay({ onAction: (a, v) => void act(a, v) });
 
 function logOnce(key: string, message: string): void {
   if (logged.has(key)) return;
@@ -132,7 +129,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   reloadAfter = false;
   const fresh = !sameRef(ref, shown);
   if (fresh) {
-    overlay.set({ model: null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, fallback: false });
+    overlay.set({ model: null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, fallback: false, editing: null });
     void bridge.call({ op: 'clear' }, 1000).catch(() => undefined);
   }
   try {
@@ -182,14 +179,48 @@ async function backtest(): Promise<void> {
   }
 }
 
-async function watch(): Promise<void> {
+const ACTION_FAILED: Record<Action, string> = {
+  watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed',
+  edit: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
+};
+
+/**
+ * A card button (v0.3 spec §5). The trade state comes only from these presses; the price recorded
+ * for Sold / Closed is the card's current price. Every press re-runs the analysis so the card follows.
+ */
+async function act(a: Action, value?: number): Promise<void> {
   if (!current) return;
+  const ref = current;
+  const full = overlay.state.full;
+  if (a === 'backtest') return backtest();
   try {
-    const r = await send({ type: 'wl:add', ref: current });
-    overlay.set({ note: r.kind === 'added' ? 'Added to watchlist' : r.kind === 'dup' ? 'Already in watchlist' : 'Watchlist full' });
-  } catch {
-    overlay.set({ note: 'Watchlist failed' });
+    const px = full?.chart?.price;
+    const id = full?.trade?.id;
+    if (a === 'watch') {
+      const r = await send({ type: 'wl:add', ref });
+      overlay.set({ note: r.kind === 'full' ? 'Watchlist full' : null });
+    } else if (a === 'unwatch') {
+      if (full?.watchId) await send({ type: 'wl:remove', id: full.watchId });
+    } else if (a === 'entered') {
+      if (!value) return;
+      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: full?.ctx.pair.baseToken.symbol ?? '?', entry: value } });
+    } else if (a === 'edit') {
+      if (!value || !id) return;
+      await send({ type: 'trade:act', action: { kind: 'edit', id, entry: value } });
+    } else if (!id) {
+      return;
+    } else if (a === 'undo') {
+      await send({ type: 'trade:act', action: { kind: 'undo', id } });
+    } else {
+      if (!px) return;
+      await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px } });
+    }
+  } catch (e) {
+    if (sameRef(ref, current)) overlay.set({ note: ACTION_FAILED[a] });
+    reportError(`content: ${a}`, e);
+    return;
   }
+  if (sameRef(ref, current)) await load(ref);
 }
 
 const sameRef = (a: PairRef | null, b: PairRef | null) =>

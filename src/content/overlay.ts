@@ -5,7 +5,7 @@ import type { FullResult } from '../background/analyze';
 import { h, replaceChildren, type Child } from '../shared/dom';
 import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
-import { expandedRows, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
+import { ACTION_LABEL, expandedActions, expandedRows, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
 
 export const HOST_TAG = 'meme-entry-overlay';
@@ -15,8 +15,14 @@ export const CARD_WIDTH = 280;
 export const BADGE_INSET = 16;
 
 export interface OverlayCallbacks {
-  onWatch(): void;
-  onBacktest(): void;
+  /** a button was pressed; `value` = the price typed for Entered / Edit entry */
+  onAction(action: Action, value?: number): void;
+}
+
+/** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
+export interface Editing {
+  kind: 'entered' | 'edit';
+  value: string;
 }
 
 export interface OverlayState {
@@ -32,6 +38,7 @@ export interface OverlayState {
   backtest: ExpandedContext['backtest'];
   /** feedback for the last action ("Added to watchlist") */
   note: string | null;
+  editing: Editing | null;
 }
 
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
@@ -61,7 +68,7 @@ export class Overlay {
   private raf = 0;
   state: OverlayState = {
     model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82,
-    drawIssue: null, backtest: null, note: null,
+    drawIssue: null, backtest: null, note: null, editing: null,
   };
 
   constructor(private cb: OverlayCallbacks, private doc: Document = document) {
@@ -134,7 +141,8 @@ export class Overlay {
   };
 
   private toggle = (e: Event): void => {
-    if ((e.target as HTMLElement | null)?.closest?.('button')) return;
+    // buttons and the price box never expand / collapse the card
+    if ((e.target as HTMLElement | null)?.closest?.('button, input')) return;
     this.set({ expanded: !this.state.expanded });
   };
 
@@ -235,7 +243,7 @@ export class Overlay {
       class: 'tbl' + (s.expanded ? ' expanded' : ''),
       style,
       on: { click: this.toggle, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(e); } } },
-    }, this.rowsTable(s.model!.rows));
+    }, this.rowsTable(s.model!.rows), this.renderShortcut());
     box.tabIndex = 0;
     box.dataset.at = at;
     box.setAttribute('role', 'button');
@@ -244,16 +252,61 @@ export class Overlay {
     return box;
   }
 
+  private button(a: Action, disabled = false): HTMLButtonElement {
+    const running = a === 'backtest' && this.state.backtest === 'running';
+    return h('button', { disabled: disabled || running, on: { click: () => this.press(a) } }, ACTION_LABEL[a]);
+  }
+
+  private press(a: Action): void {
+    if (a === 'entered' || a === 'edit') {
+      const s = this.state;
+      const px = a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price;
+      this.set({ editing: { kind: a, value: px && px > 0 ? String(+px.toPrecision(6)) : '' } });
+      return;
+    }
+    this.cb.onAction(a);
+  }
+
+  /** the bottom row of the card: one shortcut button, or the entry-price box while editing */
+  private renderShortcut(): HTMLElement | null {
+    const s = this.state;
+    if (s.editing) {
+      const ed = s.editing;
+      const input = h('input', { type: 'text', value: ed.value, title: 'Entry price' });
+      input.inputMode = 'decimal';
+      const confirm = () => {
+        const v = Number(input.value.trim());
+        if (!(v > 0) || !Number.isFinite(v)) {
+          input.classList.add('bad');
+          return;
+        }
+        this.set({ editing: null });
+        this.cb.onAction(ed.kind, v);
+      };
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') confirm();
+        if (e.key === 'Escape') this.set({ editing: null });
+      });
+      setTimeout(() => input.focus(), 0);
+      return h('div', { class: 'acts edit' },
+        input,
+        h('button', { on: { click: confirm } }, 'Confirm'),
+        h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
+    }
+    const a = s.model?.shortcut;
+    if (!a || !s.full) return null;
+    return h('div', { class: 'acts one' }, this.button(a));
+  }
+
   private renderMore(): HTMLElement {
     const s = this.state;
     const parts: Child[] = [];
-    if (s.full) parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
-    const has = !!s.full;
-    // fixed grids: the buttons never wrap or move
-    parts.push(h('div', { class: 'acts two' },
-      h('button', { disabled: !has, on: { click: () => this.cb.onWatch() } }, 'Add to watchlist'),
-      h('button', { disabled: !has || s.backtest === 'running', on: { click: () => this.cb.onBacktest() } }, 'Run backtest'),
-    ));
+    if (s.full && s.model) {
+      parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
+      // fixed grid of three: the buttons never wrap or move
+      parts.push(h('div', { class: 'acts three' }, expandedActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled))));
+    }
     if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
     return h('div', { class: 'more' }, parts);
   }

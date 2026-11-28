@@ -36,7 +36,11 @@ tr.head td.l { color: var(--text); }
 .muted { color: var(--muted) !important; }
 .more { border-top: 1px solid var(--line); }
 .acts { display: grid; gap: 0 8px; padding: 2px 8px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
-.acts.two { grid-template-columns: 1fr 1fr; }
+.acts.one { grid-template-columns: 1fr; justify-items: end; }
+.acts.three { grid-template-columns: repeat(3, 1fr); }
+.acts.edit { grid-template-columns: 1fr auto auto; }
+.acts input { all: unset; font: inherit; line-height: 17px; color: var(--text); text-align: right; border-bottom: 1px solid var(--line); }
+.acts input.bad { border-bottom-color: var(--down); }
 .acts.note { overflow: hidden; text-overflow: ellipsis; }
 .acts > * { overflow: hidden; text-overflow: ellipsis; }
 button {

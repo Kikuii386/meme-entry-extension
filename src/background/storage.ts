@@ -18,6 +18,8 @@ export const KEYS = {
   backtest: 'lastBacktest',
   log: 'alertLog',
   errors: 'errorLog',
+  /** closed trades (v0.3 spec §8: full history stays on this computer) */
+  history: 'tradeHistory',
 } as const;
 
 export const ALERT_LOG_MAX = 100;

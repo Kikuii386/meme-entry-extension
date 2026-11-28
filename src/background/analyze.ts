@@ -5,6 +5,10 @@ import { safetyChecks } from '../core/safety';
 import { STRATEGY_TF, type Settings } from '../core/settings';
 import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } from '../core/chartData';
 import { analyzeChart, type ChartAnalysis } from '../core/strategy';
+import { sanitizeCandles } from '../core/candles';
+import { exitStatus, type ExitStatus } from '../core/exits';
+import { rsiArr } from '../core/indicators';
+import { toHeld, type UserTrade } from '../shared/trades';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
 import { fetchCandles, loadPoolContext } from './api';
 import { errMsg } from './http';
@@ -39,6 +43,12 @@ export interface FullResult extends SafetyResult {
   chartScale: ChartScale | null;
   /** every piece of data that is missing or unusable — each one keeps the verdict away from ✅ */
   missing: string[];
+  /** the user's open trade on this pair (from the button presses), if any */
+  trade: UserTrade | null;
+  /** the exit rules applied to that trade; null without a trade or without candles */
+  exit: ExitStatus | null;
+  /** watchlist id when this pair is watched */
+  watchId: string | null;
 }
 
 export async function runSafety(inp: ParsedInput, _settings: Settings, priority: Priority = 'high'): Promise<SafetyResult> {
@@ -64,6 +74,7 @@ export async function runFull(
   settings: Settings,
   priority: Priority = 'high',
   chartPayload?: ChartPayload,
+  held: UserTrade | null = null,
 ): Promise<FullResult & { candles: Candle[] }> {
   const base = await runSafety(inp, settings, priority);
   const { ctx, safety } = base;
@@ -76,8 +87,9 @@ export async function runFull(
   let chart: ChartAnalysis | null = null;
   let candleError: string | undefined;
   const asOf = { ...base.asOf };
-  // Skip the scarce GeckoTerminal call when a filter already failed (the verdict is ❌ anyway).
-  const chartSkipped = safety.some((s) => s.status === 'fail');
+  // Skip the scarce GeckoTerminal call when a filter already failed (the verdict is ❌ anyway) —
+  // unless the user holds a trade here: its stop still has to be watched.
+  const chartSkipped = safety.some((s) => s.status === 'fail') && !held;
   if (!chartSkipped) {
     try {
       // on the coin page: the chart's own candles (what the trader sees); otherwise / if unusable: GeckoTerminal 15m
@@ -100,5 +112,14 @@ export async function runFull(
   }
   const verdict = decide(safety, chart);
   const missing = missingData({ safety, chart, candleError }, chartSkipped);
-  return { ...base, asOf, tfKey, stopFrac: settings.stopPct / 100, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale };
+  const stopFrac = settings.stopPct / 100;
+  let exit: ExitStatus | null = null;
+  if (held && candles.length) {
+    const { candles: clean } = sanitizeCandles(candles, 900);
+    exit = exitStatus(clean, rsiArr(clean.map((x) => x.c), 14), toHeld(held), stopFrac);
+  }
+  return {
+    ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
+    trade: held, exit, watchId: null,
+  };
 }

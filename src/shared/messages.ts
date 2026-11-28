@@ -1,6 +1,7 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
+import type { TradeAction, TradeOutcome } from '../background/trades';
 
 export interface PairRef {
   chain: string;
@@ -12,6 +13,7 @@ export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
   | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
+  | { type: 'trade:act'; action: TradeAction }
   | { type: 'wl:bulkAdd'; text: string }
   | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean } }
   | { type: 'wl:remove'; id: string }
@@ -30,6 +32,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' } :
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
+  R extends 'trade:act' ? TradeOutcome :
   R extends 'diag:get' ? DiagInfo :
   unknown;
 
