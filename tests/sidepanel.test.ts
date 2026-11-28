@@ -353,3 +353,18 @@ describe('Settings (spec §5)', () => {
     expect(parseStopPct('')).toBeNaN();
   });
 });
+
+describe('motion (spec §6)', () => {
+  it('one easing, the spec durations, only opacity / transform / colours / grid rows', () => {
+    expect(css).toContain('--ease: cubic-bezier(.2, 0, 0, 1)');
+    for (const [k, ms] of [['press', 120], ['color', 180], ['fade', 160], ['acc', 240], ['bar', 400]] as const) expect(css).toContain(`--t-${k}: ${ms}ms;`);
+    const props = [...css.matchAll(/transition:\s*([^;]+);/g)].flatMap((m) => m[1].split(',').map((p) => p.trim().split(/\s+/)[0]));
+    for (const p of props) expect(['var(--colors)', 'background-color', 'border-color', 'color', 'transform', 'filter', 'opacity', 'grid-template-rows', 'visibility']).toContain(p);
+    expect(css).toMatch(/main\.fade \{ animation: fade-in var\(--t-fade\)/);
+    expect(css).toMatch(/@keyframes fade-in \{ from \{ opacity: 0; \} to \{ opacity: 1; \} \}/);
+  });
+  it('focus ring 2 px clay, offset 2, :focus-visible only', () => {
+    expect(css).toContain(':focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }');
+    expect(css).toContain(':focus { outline: none; }');
+  });
+});

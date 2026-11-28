@@ -220,3 +220,40 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .diag-info { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .log { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--s200); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .log-e { display: flex; flex-direction: column; }
+
+/* ---------- motion (§6): make changes readable, never move data around ----------
+   Only opacity, transform, colours and the accordion's grid rows animate. Numbers, rows from scans,
+   scroll and card heights never do. Reduced motion → every duration 0 (top of this file). */
+:root { --colors: background-color var(--t-color) var(--ease), border-color var(--t-color) var(--ease), color var(--t-color) var(--ease); }
+
+/* page / tab / sub-page change: main fades in (opacity only) */
+main.fade { animation: fade-in var(--t-fade) var(--ease) both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* buttons: hover brightness on filled, --hover on ghost, press scale */
+.fill, .ghost, .icon, .tab, .clear, .unwatch, .g-head, .seg button, .switch {
+  transition: var(--colors), transform var(--t-press) var(--ease), filter var(--t-press) var(--ease), opacity var(--t-press) var(--ease);
+}
+.fill:hover:not(:disabled):not([aria-busy="true"]) { filter: brightness(1.08); }
+.fill:active:not(:disabled):not([aria-busy="true"]), .ghost:active:not(:disabled), .icon:active, .tab:active { transform: scale(.97); }
+
+/* 44 px touch target around the 40 px tabs without changing their look */
+.tab { position: relative; }
+.tab::before { content: ''; position: absolute; inset: -2px 0; }
+
+/* Clear × fades; it stays in the DOM (tabindex -1, aria-hidden when hidden) */
+.clear { transition: var(--colors), opacity var(--t-press) var(--ease); }
+
+/* Unwatch swaps with the right column */
+.w-right { transition: opacity var(--t-press) var(--ease); }
+
+/* accordion: 0fr ↔ 1fr, visibility kept until the close finishes so closed rows are not focusable */
+.g-body { transition: grid-template-rows var(--t-acc) var(--ease), visibility var(--t-acc); }
+.chev { transition: transform var(--t-color) var(--ease), color var(--t-color) var(--ease); }
+
+/* switch knob and segmented indicator slide */
+.knob, .seg-ind { transition: transform var(--t-color) var(--ease), background-color var(--t-color) var(--ease); }
+
+/* Backtest: results fade to .4 while running; new bars grow from the left once per run */
+.res, .res-note { transition: opacity var(--t-color) var(--ease); }
+.fill-bar { transition: transform var(--t-bar) var(--ease), background-color var(--t-color) var(--ease); }
