@@ -53,8 +53,8 @@ export const VERDICT: Record<State, { word: string; tone?: Tone }> = {
 /** the first row of a held trade when a rule applies (v0.3 spec §5) */
 export const PENDING: Record<PendingKind, { word: string; tone: Tone }> = {
   sell1: { word: 'Sell 10%', tone: 'up' },
-  sellAll: { word: 'Sell all', tone: 'down' },
-  stop: { word: 'Stop hit', tone: 'down' },
+  sellAll: { word: 'Sell All', tone: 'down' },
+  stop: { word: 'Stop Hit', tone: 'down' },
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

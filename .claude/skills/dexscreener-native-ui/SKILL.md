@@ -43,7 +43,7 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 
 ## 3. The table
 
-Two columns, labels left (`--muted`), values right-aligned (`--text`), a third column for % when present. Sentence case everywhere. One row per fact.
+Two columns, labels left (`--muted`), values right-aligned (`--text`), a third column for % when present. Sentence case everywhere, except the order labels `Sell All` and `Stop Hit`, which capitalize every word. One row per fact.
 
 States follow docs/v0.3-spec.md §5. The button row sits under Safety and does not count toward the row limit. Wait and Entry show `Watch` / `Entered` / `Backtest` there, visible before the card expands. Holding keeps one shortcut on that row.
 
@@ -77,7 +77,7 @@ Next sell            RSI > 80   now 64
 Safety               Passed
                      Sold 10%
 ```
-When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell all` (`--down`) or `Stop hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell all / Stop hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
+When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell All` (`--down`) or `Stop Hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell All / Stop Hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
 
 **No trade (2 rows, no button):** the first failing filter is the reason.
 ```

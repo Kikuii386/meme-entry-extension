@@ -346,20 +346,20 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   });
 
   it('Breakeven appears once a part was sold', async () => {
-    // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell all
+    // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell All
     const r = await holding({ sold: [{ t: Date.now(), px: 1 }] });
     const L = lines(tableModel(r));
     expect(L[0]).toBe('Holding | Sold 1/9');
     expect(L[3]).toBe(`Breakeven | ${L[1].split(' | ')[1]}`);
   });
 
-  it('a rule that applies replaces the first row: Sell 10% (up) → Sold 10%; Sell all / Stop hit (down) → Closed', async () => {
+  it('a rule that applies replaces the first row: Sell 10% (up) → Sold 10%; Sell All / Stop Hit (down) → Closed', async () => {
     const r = await holding();
     const withPending = (kind: 'sell1' | 'sellAll' | 'stop') => tableModel({ ...r, exit: { ...r.exit!, pending: { kind, t: r.chart!.barTime! } } });
     const s1 = withPending('sell1');
     expect(s1.rows[0]).toMatchObject({ label: 'Sell 10%', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
     expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 10% + Closed)
-    for (const [kind, word] of [['sellAll', 'Sell all'], ['stop', 'Stop hit']] as const) {
+    for (const [kind, word] of [['sellAll', 'Sell All'], ['stop', 'Stop Hit']] as const) {
       const m = withPending(kind);
       expect(m.rows[0]).toMatchObject({ label: word, labelTone: 'down' });
     }

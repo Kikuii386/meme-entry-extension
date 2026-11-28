@@ -43,13 +43,13 @@ export const enteredText = (name: string, entry: number, stopFrac: number, v: Va
 export const sell1Text = (name: string, barT: number, rsi: number, sold: number) =>
   `Sell 10%  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
 
-/** `Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731` */
+/** `Sell All  RINGS/SOL  Bar 21:00  back to entry 0.000731` */
 export const sellAllText = (name: string, barT: number, entry: number, v: ValueOpts = PRICE) =>
-  `Sell all  ${name}  Bar ${bkkClock(barT)}  back to entry ${val(entry, v)}`;
+  `Sell All  ${name}  Bar ${bkkClock(barT)}  back to entry ${val(entry, v)}`;
 
-/** `Stop hit  RINGS/SOL  0.000366 (−50%)` */
+/** `Stop Hit  RINGS/SOL  0.000366 (−50%)` */
 export const stopText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
-  `Stop hit  ${name}  ${val(stopPrice(entry, stopFrac), v)} (${stopPct(stopFrac)})`;
+  `Stop Hit  ${name}  ${val(stopPrice(entry, stopFrac), v)} (${stopPct(stopFrac)})`;
 
 /** `Sold 4/9  RINGS/SOL` */
 export const soldText = (name: string, sold: number) => `Sold ${sold}/9  ${name}`;

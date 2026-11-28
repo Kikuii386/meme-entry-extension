@@ -145,7 +145,7 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).pending).toBeNull();
     expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).sold).toBe(9);
   });
-  it('breakeven (Sell all) only once a sale was pressed, and it stays until Closed', () => {
+  it('breakeven (Sell All) only once a sale was pressed, and it stays until Closed', () => {
     const cs = live([[0.99, 1.02], [0.95, 0.98], [0.97, 1.05], [1, 1.1]]);
     expect(exitStatus(cs, rsiAt(4, []), held(), 0.5).pending).toBeNull(); // close 0.98 ≤ entry but nothing sold
     expect(exitStatus(cs, rsiAt(4, []), held(), 0.5).breakeven).toBeNull();
@@ -153,7 +153,7 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(s.pending).toMatchObject({ kind: 'sellAll', t: cs[1].t }); // bar 1 closed ≤ entry after the sale; price back up does not clear it
     expect(s.breakeven).toBe(1);
   });
-  it('Stop hit on the low, the forming bar included, and it stays until Closed; it outranks the others', () => {
+  it('Stop Hit on the low, the forming bar included, and it stays until Closed; it outranks the others', () => {
     const cs = live([[0.99, 1], [1.1, 1.3], [0.49, 1.2]]);
     expect(exitStatus(cs, rsiAt(3, [1]), held([T0 + 60]), 0.5).pending).toMatchObject({ kind: 'stop', t: cs[2].t });
     expect(exitStatus(live([[0.99, 1], [0.5, 0.9], [0.9, 1.2], [1.2, 1.3]]), rsiAt(4, []), held(), 0.5).pending?.kind).toBe('stop');
@@ -236,7 +236,7 @@ describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middl
       expect((w.match(/\b[A-Z]{3,}\b/g) ?? []).filter((x) => x !== 'RSI')).toEqual([]);
     }
     expect(Object.values(VERDICT).map((v) => v.word)).toEqual(['Entry', 'Wait', 'Holding', 'No trade', 'Incomplete data']);
-    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 10%', 'Sell all', 'Stop hit']);
+    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 10%', 'Sell All', 'Stop Hit']);
   });
 });
 

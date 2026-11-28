@@ -23,8 +23,8 @@ describe('alert texts match the spec (plain text, no emoji, no middle dot)', () 
     expect(all[0]).toBe('Entry  RINGS/SOL  Solana\nBar 14:15  Price 0.000731  3d −15.2%  24h −10.4%\nStop 0.000366 (−50%)\nhttps://dexscreener.com/solana/PAIR1');
     expect(all[1]).toBe('Entered  RINGS/SOL  Entry 0.000731  Stop 0.000366');
     expect(all[2]).toBe('Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9');
-    expect(all[3]).toBe('Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731');
-    expect(all[4]).toBe('Stop hit  RINGS/SOL  0.000366 (−50%)');
+    expect(all[3]).toBe('Sell All  RINGS/SOL  Bar 21:00  back to entry 0.000731');
+    expect(all[4]).toBe('Stop Hit  RINGS/SOL  0.000366 (−50%)');
     expect(all[5]).toBe('Sold 4/9  RINGS/SOL');
     expect(all[6]).toBe('Closed  RINGS/SOL  +18.2%');
     expect(closedText('RINGS/SOL', null)).toBe('Closed  RINGS/SOL');
@@ -102,7 +102,7 @@ describe('emit: de-dup, who sends, retries', () => {
     env.store.sendFromHere = true;
     const calls = tgFetch(502);
     const { emit } = await import('../src/background/alerts');
-    await run(emit({ key: 'P|3|stop', text: 'Stop hit  X/SOL  0.1 (−50%)' }));
+    await run(emit({ key: 'P|3|stop', text: 'Stop Hit  X/SOL  0.1 (−50%)' }));
     expect(calls).toHaveLength(4); // 1 + 3 retries
     expect(JSON.stringify(env.store)).not.toContain(TOKEN.split(':')[1]); // only the (synced) setting holds it
     expect((env.store.telegramStatus as { lastError: string }).lastError).toMatch(/HTTP 502/);
@@ -166,12 +166,12 @@ describe('held trades are scanned every cycle and alert their rules', () => {
 
 describe('alert values as market cap (default) or price', () => {
   const v = { supply: 1e9, unit: 'mcap' as const }; // 0.000731 × 1e9 = $731K
-  it('MC with a supply: Entry, Entered, Sell all, Stop hit', () => {
+  it('MC with a supply: Entry, Entered, Sell All, Stop Hit', () => {
     expect(entryText({ name: 'RINGS/SOL', chain: 'solana', pair: 'P1', barT: BAR, price: 0.000731, ch3d: -0.152, ch24h: -0.104, stopFrac: 0.5, ...v }))
       .toBe('Entry  RINGS/SOL  Solana\nBar 14:15  MC $731K  3d −15.2%  24h −10.4%\nStop $365.5K (−50%)\nhttps://dexscreener.com/solana/P1');
     expect(enteredText('RINGS/SOL', 0.000731, 0.5, v)).toBe('Entered  RINGS/SOL  Entry $731K  Stop $365.5K');
-    expect(sellAllText('RINGS/SOL', BAR + 6 * 3600 + 2700, 0.000731, v)).toBe('Sell all  RINGS/SOL  Bar 21:00  back to entry $731K');
-    expect(stopText('RINGS/SOL', 0.000731, 0.5, v)).toBe('Stop hit  RINGS/SOL  $365.5K (−50%)');
+    expect(sellAllText('RINGS/SOL', BAR + 6 * 3600 + 2700, 0.000731, v)).toBe('Sell All  RINGS/SOL  Bar 21:00  back to entry $731K');
+    expect(stopText('RINGS/SOL', 0.000731, 0.5, v)).toBe('Stop Hit  RINGS/SOL  $365.5K (−50%)');
   });
   it('no supply, or the Price setting → the price as before', () => {
     const e = entryText({ name: 'X/SOL', chain: 'solana', pair: 'P1', barT: BAR, price: 0.000731, ch3d: -0.2, ch24h: -0.1, stopFrac: 0.5, supply: null, unit: 'mcap' });
