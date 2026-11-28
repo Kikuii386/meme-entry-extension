@@ -9,6 +9,8 @@ import type { TradeAction, TradeOutcome } from '../background/trades';
 export interface TelegramView {
   token: string;
   chatId: string;
+  /** forum topic, null = the main chat */
+  threadId: number | null;
   ready: boolean;
   sendFromHere: boolean;
   status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null };

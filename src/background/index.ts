@@ -20,7 +20,7 @@ import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, TRADE_PRE
 import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, setNotifier } from './alerts';
-import { loadTelegram, maskToken, normalizeTelegram, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
+import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testText } from '../shared/alertText';
 import { samePair } from '../shared/trades';
 import { loadSettings, pruneArrowCaches, syncSet } from './storage';
@@ -71,7 +71,7 @@ async function popupState(): Promise<PopupState> {
 /** what the popup may see of the Telegram setup — the token only masked */
 async function telegramView() {
   const c = await loadTelegram();
-  return { token: maskToken(c.token), chatId: c.chatId, ready: telegramReady(c), sendFromHere: await sendsFromHere(), status: await telegramStatus() };
+  return { token: maskToken(c.token), chatId: c.chatId, threadId: c.threadId, ready: telegramReady(c), sendFromHere: await sendsFromHere(), status: await telegramStatus() };
 }
 
 async function diagnostics(): Promise<DiagInfo> {
@@ -142,7 +142,14 @@ async function handle(req: Request): Promise<unknown> {
       return telegramView();
     case 'tg:save': {
       const cur = await loadTelegram();
-      const next = normalizeTelegram({ token: req.token ?? cur.token, chatId: req.chatId ?? cur.chatId });
+      let target = { chatId: cur.chatId, threadId: cur.threadId };
+      if (req.chatId != null) {
+        const raw = req.chatId.trim();
+        const parsed = raw ? parseChatTarget(raw) : { chatId: '', threadId: null };
+        if (!parsed) throw new Error('อ่าน Chat ID ไม่ได้ — ใส่ -100…, -100…_topic, ลิงก์ web.telegram.org หรือ @channel');
+        target = parsed;
+      }
+      const next = normalizeTelegram({ token: req.token ?? cur.token, ...target });
       await syncSet({ [KEYS.telegram]: next });
       if (typeof req.sendFromHere === 'boolean') await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
       return telegramView();

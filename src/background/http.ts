@@ -21,8 +21,9 @@ const host = (url: string): string => {
 export class HttpError extends Error {
   /** from a Retry-After header, when the server sent one */
   readonly retryAfterMs: number | null;
-  constructor(readonly status: number, url: string, retryAfter?: string | null) {
-    super(`HTTP ${status} (${host(url)})`);
+  /** `detail`: the server's own reason, when it sent one (Telegram: "Bad Request: message thread not found") */
+  constructor(readonly status: number, url: string, retryAfter?: string | null, detail?: string) {
+    super(`HTTP ${status} (${host(url)})${detail ? `: ${detail}` : ''}`);
     this.name = 'HttpError';
     this.retryAfterMs = parseRetryAfter(retryAfter);
   }
@@ -68,7 +69,7 @@ async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Pro
       if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
       throw new NetworkError(url, e);
     }
-    if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'));
+    if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'), init.method === 'POST' ? await errorDetail(r) : undefined);
     try {
       return await r.json();
     } catch {
@@ -77,6 +78,16 @@ async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Pro
     }
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** the `description` of a JSON error body (Telegram Bot API), cut to 200 characters; '' when there is none */
+async function errorDetail(r: Response): Promise<string> {
+  try {
+    const j = (await r.json()) as { description?: unknown } | null;
+    return typeof j?.description === 'string' ? j.description.slice(0, 200) : '';
+  } catch {
+    return '';
   }
 }
 

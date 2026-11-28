@@ -91,6 +91,13 @@ describe('the popup look', () => {
     const about = document.createElement('div');
     about.append(...([renderAbout()].flat(3) as Node[]).filter((x): x is Node => x instanceof Node));
     expect(about.textContent).toMatch(/survivorship/);
+    // a forum topic shows under Chat ID, muted
+    const tg = { token: '••••abcd', chatId: '-1003186953408', threadId: 4, ready: true, sendFromHere: true, status: { lastOkAt: null, lastError: null, lastErrorAt: null } };
+    const withTopic = document.createElement('div');
+    withTopic.append(...([renderSettings(DEFAULT_SETTINGS, tg, { save() {}, tg() {}, test() {}, page() {} })].flat(3) as Node[]).filter((x): x is Node => x instanceof Node));
+    const topic = [...withTopic.querySelectorAll('span.muted')].find((e) => e.textContent === 'Topic 4');
+    expect(topic).toBeTruthy();
+    expect(root.textContent).not.toMatch(/Topic/);
     expect(about.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });

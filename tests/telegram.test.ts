@@ -3,7 +3,7 @@
 import {
   closedText, enteredText, entryText, sell1Text, sellAllText, soldText, stopText,
 } from '../src/shared/alertText';
-import { maskToken, scrub, telegramReady } from '../src/background/telegram';
+import { maskToken, normalizeTelegram, parseChatTarget, scrub, telegramReady } from '../src/background/telegram';
 import { installChromeMock } from './chromeMock';
 
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
@@ -44,9 +44,30 @@ describe('token handling', () => {
     expect(maskToken(TOKEN)).toBe('••••••••Dsaw');
     expect(scrub(`fetch https://api.telegram.org/bot${TOKEN}/sendMessage failed`, TOKEN)).not.toContain(TOKEN.split(':')[1]);
     expect(scrub(`x ${TOKEN} y`, TOKEN)).toBe('x ••• y');
-    expect(telegramReady({ token: TOKEN, chatId: '-1002291000' })).toBe(true);
-    expect(telegramReady({ token: 'nope', chatId: '-1002291000' })).toBe(false);
-    expect(telegramReady({ token: TOKEN, chatId: '' })).toBe(false);
+    expect(telegramReady({ token: TOKEN, chatId: '-1002291000', threadId: null })).toBe(true);
+    expect(telegramReady({ token: 'nope', chatId: '-1002291000', threadId: null })).toBe(false);
+    expect(telegramReady({ token: TOKEN, chatId: '', threadId: null })).toBe(false);
+  });
+});
+
+describe('parseChatTarget: chat id and forum topic from what was pasted', () => {
+  it('plain id, id_topic, #id_topic, a Telegram Web link and @channel', () => {
+    expect(parseChatTarget('-1003186953408')).toEqual({ chatId: '-1003186953408', threadId: null });
+    expect(parseChatTarget('-1003186953408_4')).toEqual({ chatId: '-1003186953408', threadId: 4 });
+    expect(parseChatTarget('#-1003186953408_4')).toEqual({ chatId: '-1003186953408', threadId: 4 });
+    expect(parseChatTarget('https://web.telegram.org/a/#-1003186953408_4')).toEqual({ chatId: '-1003186953408', threadId: 4 });
+    expect(parseChatTarget('  -1003186953408_4  ')).toEqual({ chatId: '-1003186953408', threadId: 4 });
+    expect(parseChatTarget('@channelname')).toEqual({ chatId: '@channelname', threadId: null });
+    expect(parseChatTarget('123456789')).toEqual({ chatId: '123456789', threadId: null });
+  });
+  it('junk is rejected', () => {
+    for (const s of ['', 'abc', '@abc', '@chan name', '-100abc', '-1003186953408_', '-1003186953408_x', '_4', '-100_4_5', 'https://t.me/c/3186953408/4', '#', '1.5'])
+      expect(parseChatTarget(s), s).toBeNull();
+  });
+  it('the stored setting keeps the topic; anything else becomes null', () => {
+    expect(normalizeTelegram({ token: 't', chatId: '-1', threadId: 4 }).threadId).toBe(4);
+    expect(normalizeTelegram({ token: 't', chatId: '-1' }).threadId).toBeNull();
+    for (const t of [0, -2, 1.5, '4', null]) expect(normalizeTelegram({ token: 't', chatId: '-1', threadId: t }).threadId).toBeNull();
   });
 });
 
@@ -57,11 +78,11 @@ describe('emit: de-dup, who sends, retries', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  const tgFetch = (status = 200) => {
+  const tgFetch = (status = 200, description?: string) => {
     const calls: { url: string; body: unknown }[] = [];
     globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
-      return new Response(JSON.stringify({ ok: status === 200 }), { status });
+      return new Response(JSON.stringify({ ok: status === 200, ...(description ? { description } : {}) }), { status });
     }) as unknown as typeof fetch;
     return calls;
   };
@@ -86,8 +107,31 @@ describe('emit: de-dup, who sends, retries', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
     expect(calls[0].body).toMatchObject({ chat_id: '-1001', text: 'Entry  X/SOL  Solana' });
+    expect(calls[0].body).not.toHaveProperty('message_thread_id'); // no topic set
     expect(await run(emit({ key: 'P|2|entry', text: 'again' }))).toBe(false); // de-duplicated
     expect(calls).toHaveLength(1);
+  });
+
+  it('a forum topic is sent as message_thread_id', async () => {
+    const env = installChromeMock();
+    env.sync.telegram = { token: TOKEN, chatId: '-1003186953408', threadId: 4 };
+    env.store.sendFromHere = true;
+    const calls = tgFetch();
+    const { emit } = await import('../src/background/alerts');
+    await run(emit({ key: 'P|9|entry', text: 'Entry  X/SOL  Solana' }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toMatchObject({ chat_id: '-1003186953408', message_thread_id: 4, text: 'Entry  X/SOL  Solana' });
+  });
+
+  it("Telegram's own reason (message thread not found) is the test-message error and the diagnostics status — no retry on 400", async () => {
+    const env = installChromeMock();
+    env.sync.telegram = { token: TOKEN, chatId: '-1003186953408', threadId: 99 };
+    const calls = tgFetch(400, 'Bad Request: message thread not found');
+    const { sendTelegram } = await import('../src/background/telegram');
+    await expect(run(sendTelegram('Test'))).rejects.toThrow(/HTTP 400 \(api\.telegram\.org\): Bad Request: message thread not found/);
+    expect(calls).toHaveLength(1);
+    expect((env.store.telegramStatus as { lastError: string }).lastError).toMatch(/message thread not found/);
+    expect((env.store.errorLog as { source: string; message: string }[])[0]).toMatchObject({ source: 'Telegram', message: expect.stringMatching(/message thread not found/) });
   });
 
   it('keys are kept 7 days', async () => {

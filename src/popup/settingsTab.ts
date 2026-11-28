@@ -36,6 +36,7 @@ export function renderSettings(s: Settings, tg: TelegramView | null, a: Settings
     h('div', { class: 'kv' },
       h('span', null, 'Bot token'), token,
       h('span', null, 'Chat ID'), chat,
+      ...(tg?.threadId ? [h('span'), h('span', { class: 'muted' }, `Topic ${tg.threadId}`)] : []),
       h('span', null, 'Send from this computer'), onOff(!!tg?.sendFromHere, () => a.tg({ sendFromHere: !tg?.sendFromHere })),
       h('span'), h('button', { disabled: !tg?.ready, on: { click: () => a.test() } }, 'Send test'),
       h('span', null, 'Chrome notifications'), onOff(s.chromeNotify, () => a.save({ chromeNotify: !s.chromeNotify })),

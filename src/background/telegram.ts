@@ -10,6 +10,8 @@ import { RateQueue } from './queue';
 export interface TelegramConfig {
   token: string;
   chatId: string;
+  /** forum topic (message_thread_id) in a group with topics, null = the main chat */
+  threadId: number | null;
 }
 export interface TelegramStatus {
   lastOkAt: number | null;
@@ -23,7 +25,24 @@ const queue = new RateQueue('telegram', 1100, 30_000);
 export function normalizeTelegram(x: unknown): TelegramConfig {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
   const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  return { token: s(r.token), chatId: s(r.chatId) };
+  const t = r.threadId;
+  return { token: s(r.token), chatId: s(r.chatId), threadId: typeof t === 'number' && Number.isInteger(t) && t > 0 ? t : null };
+}
+
+/**
+ * What the user pasted into Chat ID → the chat and the forum topic. Accepts `-1003186953408`,
+ * `-1003186953408_4`, `#-1003186953408_4`, a Telegram Web link (`https://web.telegram.org/a/#-1003186953408_4`)
+ * and `@channelname`. Everything up to the last `#` is dropped. null when it is none of these.
+ */
+export function parseChatTarget(input: string): { chatId: string; threadId: number | null } | null {
+  const s = input.slice(input.lastIndexOf('#') + 1).trim();
+  const m = /^(-?\d+)(?:_(\d+))?$/.exec(s);
+  if (m) {
+    const thread = m[2] ? Number(m[2]) : null;
+    return { chatId: m[1], threadId: thread && Number.isSafeInteger(thread) ? thread : null };
+  }
+  if (/^@\w{4,}$/.test(s)) return { chatId: s, threadId: null };
+  return null;
 }
 
 export const telegramReady = (c: TelegramConfig) => /^\d+:[\w-]{20,}$/.test(c.token) && /^-?\d+$|^@\w{4,}$/.test(c.chatId);
@@ -62,7 +81,7 @@ export async function sendTelegram(text: string, cfg?: TelegramConfig): Promise<
   if (!telegramReady(c)) throw new Error('ยังไม่ได้ตั้ง Bot token / Chat ID');
   const url = `https://api.telegram.org/bot${c.token}/sendMessage`;
   try {
-    await withRetry(() => queue.run(() => postJSON(url, { chat_id: c.chatId, text, disable_web_page_preview: true }), 'high'));
+    await withRetry(() => queue.run(() => postJSON(url, { chat_id: c.chatId, ...(c.threadId ? { message_thread_id: c.threadId } : {}), text, disable_web_page_preview: true }), 'high'));
     await setStatus({ lastOkAt: Date.now() });
   } catch (e) {
     const msg = scrub(errMsg(e), c.token);
