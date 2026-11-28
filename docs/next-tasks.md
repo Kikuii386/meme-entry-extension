@@ -59,4 +59,6 @@ Status (25 Nov, 19:00): tasks 1–5 committed on `feat/native-ui`, PR to `main` 
 
 # Next tasks — v0.3.0 (agreed 2026-11-27)
 
-New rules, UI, Telegram and sync: **`docs/v0.3-spec.md`** is the source of truth and replaces SPEC.md §4–§6 and the table/lines part of §8. Work through its §10 checklist on a new branch from `main` after v0.2.0 is merged (ask the owner if it is not merged yet). One commit per task, PR only, never merge.
+New rules, UI, Telegram and sync: **`docs/v0.3-spec.md`** is the source of truth and replaces SPEC.md §4–§6 and the table/lines part of §8.
+
+Status (28 Nov): all of §10 is committed on `feat/v0.3` (stacked on `feat/native-ui`, PR base `feat/native-ui`), PR open, not merged. Owner's answers to the open questions are in the spec §11. Left: screenshots on a real Dexscreener page and `npm run check:anchors` / `check:live` before a release; version bump to 0.3.0 after the owner reviews.

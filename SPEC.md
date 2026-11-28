@@ -2,6 +2,8 @@
 
 Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscreener: เช็คความปลอดภัยของเหรียญ, หาจุดเข้าแบบ **Pullback Ladder**, วางแผน SL/TP, ดู watchlist และแจ้งเตือน พร้อม backtest เพื่อพิสูจน์ว่ากลยุทธ์ทำเงินได้จริงหลังหักต้นทุน
 
+> **v0.3 (27 พ.ย. 2026):** [docs/v0.3-spec.md](docs/v0.3-spec.md) แทนที่ §4 (checklist → กรอง 6 ข้อ), §5 (Pullback Ladder → Drop 15m + ขาย 1/10 ที่ RSI > 80), §6 (แจ้งเตือน → Telegram) และเนื้อหาตาราง/เส้นใน §8 — ส่วนอื่น (สถาปัตยกรรม, stability §9, release) ยังใช้ตามเดิม ถ้าสองไฟล์ขัดกัน ให้ยึด v0.3-spec
+>
 > เอกสารนี้สรุปจากบทสนทนาใน Claude (20–24 พ.ย. 2026) — Claude ใน IDE: อ่านไฟล์นี้ทั้งหมดก่อนเริ่ม แล้วทำตาม "ลำดับงาน" ด้านล่าง
 
 ---
@@ -124,6 +126,8 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 ---
 
 ## 8. UI บนหน้า Dexscreener
+
+> **ตาราง เส้น ลูกศร และปุ่มแทนที่ด้วย [docs/v0.3-spec.md](docs/v0.3-spec.md) §5–§6** (การ์ด Wait / Entry / Holding / No trade + ปุ่มลัด, เส้น Buy below / Entry / Stop / Breakeven, ลูกศรสัญญาณแบบสวิตช์ที่อยู่กับที่) · popup แบบ minimal §8.5 · ซิงค์ §8 — ตารางด้านล่างคือของ v0.2
 
 รายละเอียดเต็มอยู่ในสกิล `.claude/skills/dexscreener-native-ui/SKILL.md` — ต้องดูเหมือน indicator ของ TradingView ไม่ใช่แผงแอป **ไม่มีแผงลอยแล้ว**
 

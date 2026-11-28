@@ -13,9 +13,9 @@ The trader wants three things, in this order: **the verdict, the prices to act o
 
 | Surface | When | Contents |
 |---|---|---|
-| **Chart-corner table** (primary) | Chart iframe found and ≥ 300×200 px | Max 6 rows, see §3 |
-| **Drawings on the chart** | TradingView API found | Signal arrow, entry, stop, target lines, see §4 |
-| **Fallback badge** | Chart not found, or table can't be placed | One line: verdict + setup + TF, bottom-right of the viewport |
+| **Chart-corner table** (primary) | Chart iframe found and ≥ 300×200 px | Max 6 rows + one shortcut button row, see §3 |
+| **Drawings on the chart** | TradingView API found | Buy below / entry / stop / breakeven lines, the user's trade arrows, switchable signal arrows, see §4 |
+| **Fallback badge** | Chart not found, or table can't be placed | One line: verdict + reason, bottom-right of the viewport |
 
 - There is **no floating panel**. Delete any existing one; do not keep it behind a setting.
 - The table sits **inside the chart's top-right corner, left of the price scale and below the chart toolbar**. Compute the position from the chart iframe's bounding rect (`iframe[id^="tradingview_"]`), offset for the price scale (~72 px) and toolbar (~44 px), plus a 12–16 px inset. Track it with `ResizeObserver` on the iframe and a `scroll`/`resize` listener, not a polling timer.
@@ -32,7 +32,7 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 | `--line` | `#2A2E39` | The table's single outer border and row separators |
 | `--text` | `#D1D4DC` | Values |
 | `--muted` | `#787B86` | Labels, secondary info |
-| `--up` | `#089981` | Entry verdict, targets, gains |
+| `--up` | `#089981` | Entry verdict, `Sell 1/10`, signal arrows, gains |
 | `--down` | `#F23645` | No-trade verdict, stop, losses, failed safety |
 | `--wait` | `#F7A600` | Wait verdict, warnings |
 
@@ -45,39 +45,55 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 
 Two columns, labels left (`--muted`), values right-aligned (`--text`), a third column for % when present. Sentence case everywhere. One row per fact.
 
-**Entry state (6 rows):**
+States follow docs/v0.3-spec.md §5. The shortcut button sits on the bottom row and does not count toward the row limit.
+
+**Wait (≤ 4 rows + button):**
 ```
-Entry                Pullback 15m
-Entry price          0.001719
-Stop                 0.001660   −3.4%
-T1                   0.001807   +5.1%
-Next                 +12%  +20%  +32%
+Wait                 24h −4.2%
+Buy below            0.000745   −6.1%
+3d / 24h             −9.8%   −4.2%
 Safety               Passed
+                     Watch
 ```
 
-**Wait state (≤ 4 rows):** the reason replaces the setup name; show the price to watch.
+**Entry (≤ 6 rows + button):**
 ```
-Wait                 RSI 84
-Watch                0.001702   EMA20
-Stop if entered      0.001640   −3.6%
+Entry                Drop 15m
+Entry price          0.000731
+3d / 24h             −15.2%   −10.4%
+Stop                 0.000366   −50%
+Sell 1/10            RSI > 80   now 41
 Safety               Passed
+                     Entered
 ```
 
-**No-trade state (2 rows):** the first failing check is the reason; nothing else.
+**Holding (a trade the user pressed `Entered` on):**
 ```
-No trade             Mint open
+Holding              Sold 3/9
+Entry price          0.000731
+Stop                 0.000366   −50%
+Breakeven            0.000731          ← only after at least one sale
+Next sell            RSI > 80   now 64
+Safety               Passed
+                     Sold 1/10
+```
+When a rule applies, the first row becomes `Sell 1/10` (`--up`), `Sell all` (`--down`) or `Stop hit` (`--down`) with the bar time, and the button becomes `Sold 1/10` (Sell 1/10) or `Closed` (Sell all / Stop hit).
+
+**No trade (2 rows, no button):** the first failing filter is the reason.
+```
+No trade             Quote JUP
 Safety               3 checks failed
 ```
 
 **Unknown state:** `Incomplete data` + which source is missing (`Quote`, `Candles`…), colored `--wait`. Never show `Entry` when data is incomplete.
 
 Rules:
-- Verdict word: `Entry` (`--up`), `Wait` (`--wait`), `No trade` (`--down`), `Incomplete data` (`--wait`).
-- Reasons are **≤ 3 words** and use trader shorthand: `RSI 84`, `+48% vs EMA20`, `Vol fading`, `Below VWAP`, `Mint open`, `LP 32%`, `Top holder 9%`, `Pool < 2h`.
-- Prices use the app's `fmtPrice` (significant digits, no `$`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
+- Verdict word: `Entry` (`--up`), `Wait` (`--wait`), `Holding` (`--text`), `No trade` (`--down`), `Incomplete data` (`--wait`).
+- Reasons are **≤ 3 words**: `Drop 15m`, `24h −4.2%`, `Pool < 4d`, `Liq < $5K`, `Liq/MC 3%`, `Quote JUP`, `No sells 24h`, `Stablecoin`, `No trades 40m`.
+- Prices use `fmtNum` (3 significant digits, no `$`: `0.000731`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
 - Never write sentences, explanations, advice or disclaimers in the table.
-- **Click the table** to expand it in place: full safety checklist (label + value, failed rows in `--down`), all ladder targets T1–T8 with prices, moonbag stop, data age. Click again or press Escape to collapse. The expanded view follows the same type and color rules.
-- Small actions (add to watchlist, run backtest, change TF) live in the expanded view as plain text buttons in `--muted` that turn `--text` on hover. No filled buttons.
+- **One shortcut button** on the bottom row: text in `--muted` that turns `--text` on hover, never a filled button. Pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
+- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, the state's buttons (`Watch`/`Unwatch`, `Entered`, `Sold 1/10`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
 - The card has one fixed width (280 px) collapsed and expanded; it never sizes itself to its content.
@@ -96,25 +112,28 @@ Use the TradingView Charting Library API that Dexscreener's chart exposes. Run a
 - The chart iframe can be rewritten with `document.open()`, which drops listeners. Re-attach the message listener when that happens.
 - Read the chart's own candles with `exportData({ includeTime: true, includeSeries: true })` so drawings line up with what the trader sees. Use GeckoTerminal only for the background watchlist scan or when `exportData` fails.
 
-What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `disableUndo: true`, `zOrder: "top"`):
+What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `disableUndo: true`, `zOrder: "top"`), per docs/v0.3-spec.md §6:
 
-| Shape | Where | Style |
+| Shape | When | Style |
 |---|---|---|
-| `arrow_up` | Signal candle (last closed bar that gave Entry) | `--up`, no text |
-| `horizontal_ray` | Entry price, from the signal bar | `--muted`, dashed, label `Entry` |
-| `horizontal_ray` | Stop | `--down`, solid 1 px, label `Stop −3.4%` |
-| `horizontal_ray` | Each ladder target T1–T8 that is above price | `--up`, dotted 1 px, label `T1 +5.1%` |
+| `horizontal_ray` | Wait | `Buy below`, `--wait`, dashed |
+| `horizontal_ray` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
+| `horizontal_ray` | Holding after a sale | `Breakeven`, `--muted` |
+| `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
+| `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |
+| `arrow_down` | `Sell signals` switch | `--up` at each closed 15m bar with RSI > 80 (not in the first 100 bars) |
 
-- Remove everything we drew before redrawing (keep the entity ids). Never touch shapes or studies the user created.
+Arrows stay put: closed bars only, tied to the chart bar's open time, cached per pair + chart unit + bar time + kind, drawn as a keyed diff (nothing is cleared and redrawn on an update; ours are cleared only on a symbol or chart-unit change). No signal arrows on a chart coarser than 15m.
+
+- **Never touch the user's drawings**: remove or change only entity ids we created; never `removeAllShapes`. Ours that vanish (the user pressed Remove drawings) are drawn again on the next update.
 - Give each `createShape` call a 3 s timeout. If drawing fails, report it in the expanded table (`Chart lines unavailable`) and carry on; the table and verdict must still work.
-- Settings: `Draw on chart` on/off; `Targets drawn` (T1 only / T1–T3 / all).
 - Don't add indicators (studies) to the user's chart unless they turn it on.
 
 ## 5. Fallback badge
 
 If the chart iframe or API is not found within ~10 s, show a single-line badge fixed bottom-right (16 px from edges):
 ```
-Entry   Pullback 15m   Stop −3.4%
+Entry   Drop 15m
 ```
 Same tokens as the table. Click opens the same expanded view. Log `chart-not-found` once to the error log.
 
@@ -135,11 +154,11 @@ Same tokens as the table. Click opens the same expanded view. Log `chart-not-fou
 - Keep every page-specific selector and global name in **one file** (`src/content/anchors.ts`) with a comment per entry saying what it finds.
 - Each anchor has an ordered list of strategies; if all fail, use the fallback badge.
 - `npm run check:anchors` opens a real Dexscreener pair page (Playwright) and reports which anchors were found. Run it before every release.
-- Test: table states (entry / wait / no trade / incomplete) render the exact strings above; no emoji or ALL-CAPS in rendered text; drawings are removed on symbol change; fallback badge appears when the iframe is missing.
+- Test: table states (wait / entry / holding / no trade / incomplete) render the exact strings above; no emoji, ALL-CAPS or middle dot in rendered text; arrows stay identical through older bars, TF changes and updates; the user's drawings survive switches and symbol / TF changes; fallback badge appears when the iframe is missing.
 
 ## 8. Before you finish
 
 - Look at it on a real Dexscreener pair page next to the candles. If anything draws the eye more than the candles do, tone it down.
-- Count rows: entry ≤ 6, wait ≤ 4, no trade ≤ 2.
+- Count rows: entry ≤ 6, wait ≤ 4, no trade ≤ 2 (the shortcut button row not counted).
 - Read every visible string aloud; if it's a sentence, cut it.
 - Do not copy code from the colleague's extension (`~/Git/EA-Sports`) without the owner's permission. The approach (TradingView API in the MAIN world, corner table) is general knowledge; write our own implementation.

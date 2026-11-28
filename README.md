@@ -24,14 +24,14 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 ## Meme Entry ทำอะไร
 
-ตารางเล็กที่มุมกราฟบนหน้า pair ของ Dexscreener (หน้าตาแบบ indicator ของ TradingView) + เส้น Entry / Stop / เป้าบนกราฟ ที่ทำ 4 อย่าง:
+ตารางเล็กที่มุมกราฟบนหน้า pair ของ Dexscreener (หน้าตาแบบ indicator ของ TradingView) + เส้นและลูกศรบนกราฟ ที่ทำ 4 อย่าง:
 
 1. **กรองเหรียญ 6 ข้อ** จากข้อมูล Dexscreener (ประเภทเหรียญ, คู่เทรด, อายุ pool, liquidity, Liq/MC, ขายได้จริง) — ไม่ผ่านข้อไหนขึ้น ❌ ทับทุกสัญญาณ
-2. **หาจุดเข้า Drop 15m** จากแท่ง 15m ที่ปิดแล้วล่าสุด → `Entry` / `Wait` / `No trade` / `Incomplete data` พร้อมเหตุผลสั้นๆ (`Drop 15m`, `Pool < 4d`, `Quote JUP` …)
-3. **วางแผน SL / TP แบบบันได 9 ท่อน** (T1 20% ที่ 1.5R สุทธิหลังหักต้นทุน → ย้าย SL ไปทุน, T2–T8 ท่อนละ 10% ถึง 25R, trailing ด้วย ATR, moonbag 10%, time stop) และบอกว่าถ้าโดน SL ขาดทุนกี่ % (= 1R) — แสดงเป็น % และ R เท่านั้น ไม่มีขนาดไม้
-4. **Watchlist ≤ 50 เหรียญ** สแกนเบื้องหลัง + แจ้งเตือน และ **backtest** กลยุทธ์บนเหรียญที่เปิดดู เทียบกับ baseline รวมถึง random entry
+2. **หาจุดเข้า Drop 15m** จากแท่ง 15m ที่ปิดแล้วล่าสุด → `Entry` / `Wait` / `Holding` / `No trade` / `Incomplete data` พร้อมเหตุผลสั้นๆ (`Drop 15m`, `Pool < 4d`, `Quote JUP` …)
+3. **บอกจุดขายตามกฎ** ของไม้ที่กด `Entered`: ขาย 1/10 ทุกแท่ง 15m ที่ปิด RSI > 80 (สูงสุด 9), ขายแล้ว ≥ 1 และปิด ≤ ราคาเข้า → ขายที่เหลือ, stop −50%, moonbag 1/10 ไม่ขายด้วยกฎ — แสดงเป็นราคาและ % เท่านั้น ไม่มีขนาดไม้
+4. **Watching ≤ 50 เหรียญ + ไม้ที่ถือ** สแกนเบื้องหลัง แจ้งเตือนทาง **Telegram**, ซิงค์ข้ามเครื่อง และ **backtest** บนเหรียญที่เปิดดู เทียบกับการเข้าวันละครั้งแบบไม่มีเงื่อนไข
 
-ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ไม่โหลดโค้ดจากภายนอก — ข้อมูลทั้งหมดอยู่ใน `chrome.storage.local` ของเครื่องคุณ
+ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ไม่โหลดโค้ดจากภายนอก — ข้อมูลอยู่ใน `chrome.storage` ของ Chrome (ซิงค์ผ่านบัญชี Google ของคุณ) ส่งออกนอกเครื่องเฉพาะข้อความ Telegram ที่คุณตั้งไว้
 
 > ⚠️ ไม่ใช่คำแนะนำทางการเงิน เครื่องมือนี้คัดกรองตามกฎ ไม่รับประกันกำไร
 
@@ -46,7 +46,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 | Popup → `Watching` | วาง**ลิงก์หน้า pair ของ Dexscreener เท่านั้น** (หลายลิงก์ได้ ตัดซ้ำ — วาง CA จะขึ้น `Paste a Dexscreener pair link`) · เรียง `Entry` → `Wait` ตามระยะถึง Buy below → `No trade (n)` พับไว้ · `Unwatch` โผล่ตอนชี้ · `38 of 50` · กด `Entered` แล้วเหรียญย้ายไป Holding (ไม่นับในโควตา) · `Closed` แล้วกลับมา (ถ้าเต็ม 50 การ์ดถามก่อน: `Close and remove` / `Cancel`) |
 | Popup → `Settings` | `Stop` %, Telegram (Bot token, Chat ID, `Send from this computer`, `Send test`, Chrome notifications), `Card opacity` · ลิงก์ `Backtest` / `Diagnostics` / `About` (หน้าย่อยมี `Back`) |
 
-## เงื่อนไขเข้าออก (ค่าเริ่มต้นปัจจุบัน v0.2.0)
+## เงื่อนไขเข้าออก (v0.3)
 
 กฎ v0.3 อยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md) · ส่วนที่ยังไม่ได้ย้ายมา v0.3 อยู่ใน [SPEC.md](SPEC.md) และเหตุผลอยู่ใน [docs/research-report.md](docs/research-report.md) · โค้ดที่ใช้จริง: `src/core/strategy.ts` (เข้า), `src/core/exits.ts` (ออก), `src/core/safety.ts` (ความปลอดภัย), `src/core/decide.ts` (ผลตัดสิน)
 
@@ -141,15 +141,14 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - selector ของหน้าเว็บอยู่ไฟล์เดียว (`src/content/anchors.ts`) · Dexscreener เปลี่ยนหน้าเว็บ → UI อาจย้าย/หาย (ขึ้นป้ายแทน) แต่ผลเช็คความปลอดภัยไม่เปลี่ยน · `npm run check:anchors` เช็คก่อนออกทุกเวอร์ชัน
 - ตรวจรูปแบบ response ทุก API · timeout 15 วิ · retry 5xx/network สูงสุด 3 ครั้ง · 429 พักคิวของ API นั้น
 - service worker ถูก kill กลางคันก็ทำต่อได้ (state อยู่ใน storage, handler รันซ้ำได้) · storage มี schema version + migration
-- ถ้ามีอะไรแปลก: popup → 🩺 วินิจฉัย → คัดลอกข้อมูลวินิจฉัย
+- ถ้ามีอะไรแปลก: popup → Settings → Diagnostics → Copy
 
 ## ข้อจำกัดที่ควรรู้
 
-- เช็ค mint / freeze / LP กันได้ราว 1 ใน 4 ของ rug บน Solana — ~76% เป็น pump-and-dump ที่ผ่านเช็คพวกนี้
-- เกณฑ์ holder ดูทีละกระเป๋า แตกหลายกระเป๋าในเครือเดียวกันหลบได้
-- pool แบบ concentrated (Orca / DLMM / CLMM / DAMM) ไม่มี LP token → ❔ (`LP lock`) และเจ้าของ position ถอน liquidity ได้
-- EVM และ pool แบบ concentrated ตรวจ LP ไม่ได้ (❔) → บนกราฟได้อย่างดีที่สุด `Incomplete data  LP lock` ไม่มีทางขึ้น `Entry` (แผนยังดูได้ในส่วนขยาย)
-- Backtest ใช้ได้แค่เหรียญที่เปิดดู (ยังไม่ตาย → **survivorship bias**) และ 300 แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุปทางสถิติ · ใช้ต้นทุนคงที่ % ต่อขา ยังไม่รวม slippage ตามขนาดไม้
+- ตัวกรองใช้ข้อมูล Dexscreener อย่างเดียว ไม่ได้ตรวจสัญญา (mint, freeze, honeypot, LP lock, holder) — เช็คเองถ้าต้องการ
+- ตัวเลขของกฎมาจากการทดสอบบนเหรียญที่ยังรอดถึงวันทดสอบ (**survivorship bias**) → stop กว้างและการถือนานดูดีเกินจริง
+- Backtest ใช้ได้แค่เหรียญที่เปิดดู และ 1000 แท่ง 15m (~10 วัน) ไม่พอสำหรับข้อสรุปทางสถิติ · ใช้ต้นทุนคงที่ % ต่อขา ยังไม่รวม slippage ตามขนาดไม้
+- extension ไม่รู้ว่าคุณซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น
 - GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูจำนวนนาทีต่อรอบใน popup) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
 
 ## พัฒนา
