@@ -51,6 +51,10 @@ describe('the six filters (v0.3 spec §1)', () => {
     expect(safetySummary(run()).safe).toBe('pass');
     expect(run().every((x) => x.status === 'pass')).toBe(true);
   });
+  it('a failed coin keeps the short reasons as its note (side panel No trade rows)', () => {
+    expect(safetySummary(run({}, 24))).toEqual({ safe: 'fail', safeNote: 'Pool < 4d' });
+    expect(safetySummary(run({ baseToken: { address: 'x', name: 'USD Coin', symbol: 'USDC' } }, 24))).toEqual({ safe: 'fail', safeNote: 'Stablecoin, Pool < 4d' });
+  });
   it('no RugCheck / Honeypot / mint / freeze / LP / holder / socials items remain', () => {
     const text = JSON.stringify(run({ info: {} }));
     expect(text).not.toMatch(/RugCheck|Honeypot|Mint|Freeze|LP lock|Holder|Socials/i);

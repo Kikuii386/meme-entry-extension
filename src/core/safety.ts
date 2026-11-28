@@ -93,7 +93,8 @@ export type SafetyLevel = 'pass' | 'warn' | 'fail';
 export function safetySummary(items: CheckItem[]): { safe: SafetyLevel; safeNote: string } {
   const fails = items.filter((x) => x.status === 'fail');
   const unknown = items.filter((x) => x.status === 'warn' || x.status === 'unknown');
-  if (fails.length) return { safe: 'fail', safeNote: fails.map((f) => f.label).join(', ') };
+  // failed: the short English reasons (Pool < 4d, Liq < $5K…) — the side panel's No trade rows show them
+  if (fails.length) return { safe: 'fail', safeNote: fails.map((f) => f.ui?.reason ?? f.label).join(', ') };
   if (unknown.length) return { safe: 'warn', safeNote: unknown.map((w) => w.label).join(', ') };
   return { safe: 'pass', safeNote: 'ผ่านทุกข้อ' };
 }

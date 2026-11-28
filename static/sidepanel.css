@@ -109,3 +109,46 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .bar9 > span { height: 6px; border-radius: 999px; background: var(--line); }
 .bar9 > span.on { background: var(--moss); }
 .card .sold { flex: none; min-width: 22px; text-align: right; }
+
+/* ---------- Watching (§5) ---------- */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.add { display: flex; gap: 8px; }
+.in-wrap { position: relative; flex: 1; min-width: 0; }
+.in-wrap input { width: 100%; height: 44px; padding: 0 44px 0 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--s200); color: var(--ink); font: inherit; font-size: 13px; }
+.in-wrap input::placeholder { color: var(--muted); }
+.clear { position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0; pointer-events: none; }
+.clear.show { opacity: 1; pointer-events: auto; }
+.clear:hover { color: var(--ink); }
+.add .fill { flex: none; }
+
+.watching .groups { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.grp { flex: 0 1 auto; min-height: 46px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.g-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 20px; font-weight: 600; text-align: left; }
+.g-head:hover { background: var(--hover); }
+.grp.open .g-head { background: var(--s200); }
+.g-name { flex: 1; }
+.g-count { color: var(--muted); }
+.chev { color: var(--muted); flex: none; }
+.grp.open .chev { transform: rotate(180deg); }
+.g-body { flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: 0fr; visibility: hidden; }
+.grp.open .g-body { grid-template-rows: 1fr; visibility: visible; }
+.g-rows { min-height: 0; overflow: hidden; }
+.grp.open .g-rows { overflow-y: auto; }
+
+.wrow { position: relative; border-top: 1px solid var(--line); }
+.wrow:hover { background: var(--hover); }
+.w-link { display: flex; align-items: center; gap: 16px; padding: 8px 16px; color: var(--ink); text-decoration: none; }
+.w-link:focus-visible { outline-offset: -2px; }
+.w-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.w-pair { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-chain { font-size: 13px; line-height: 20px; color: var(--muted); }
+.w-right { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.w-top { font-weight: 600; }
+.w-top.muted, .w-top.clay { font-size: 13px; line-height: 20px; }
+.w-sub { font-size: 13px; line-height: 20px; color: var(--muted); }
+/* Unwatch replaces the right column on hover and keyboard focus */
+.unwatch { position: absolute; top: 0; bottom: 0; right: 0; min-width: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--muted); font-size: 13px; line-height: 20px; opacity: 0; pointer-events: none; }
+.unwatch:hover { color: var(--clay); }
+.wrow:hover .unwatch, .wrow:focus-within .unwatch { opacity: 1; pointer-events: auto; }
+.wrow:hover .w-right, .wrow:focus-within .w-right { opacity: 0; }
+.unwatch:focus-visible { outline-offset: -2px; }
