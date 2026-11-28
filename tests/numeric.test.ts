@@ -3,8 +3,6 @@ import { rng, runBacktest } from '../src/core/backtest';
 import { MAX_GAP_RATIO, sanitizeCandles } from '../src/core/candles';
 import { decide } from '../src/core/decide';
 import { fmtPrice } from '../src/core/format';
-import { ladderPlan } from '../src/core/plan';
-import { DEFAULT_STRATEGY } from '../src/core/settings';
 import { analyzeChart } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
 import { candlesFrom, dropSeries } from './helpers';
@@ -60,12 +58,6 @@ describe('analyzeChart / plan never produce NaN', () => {
     expect(allFinite(a.drop)).toEqual([]);
     expect(a.entry).toBe(false);
   });
-  it('ladderPlan guards: NaN ATR / zone fall back; a bad entry is refused', () => {
-    expect(allFinite(ladderPlan(1, NaN, NaN, 300, 0.015, DEFAULT_STRATEGY))).toEqual([]);
-    expect(allFinite(ladderPlan(1, -5, Infinity, 0, 0.015, DEFAULT_STRATEGY))).toEqual([]);
-    expect(() => ladderPlan(0, 1, 0.1, 300, 0.015, DEFAULT_STRATEGY)).toThrow(RangeError);
-    expect(() => ladderPlan(NaN, 1, 0.1, 300, 0.015, DEFAULT_STRATEGY)).toThrow(RangeError);
-  });
   it('gappy candles are filled, flagged, and keep the verdict from ✅', () => {
     const cs = dropSeries();
     const gappy = cs.filter((_, i) => i >= cs.length - 8 || i % 5 > 1); // ~40% of the history missing
@@ -102,7 +94,7 @@ describe('fuzz: corrupted candles never throw and never yield NaN', () => {
       const a = analyzeChart(cs.map((x) => ({ ...x, t: x.t * 3 })), { nowSec: 900 * 400 });
       if (a.drop) planned++;
       expect(allFinite(a.drop)).toEqual([]);
-      const bt = runBacktest(cs, { tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0, strategy: DEFAULT_STRATEGY, randomRuns: 5, seed: k });
+      const bt = runBacktest(cs, { tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0, stopFrac: 0.5, randomRuns: 5, seed: k });
       for (const res of bt.results) expect(allFinite(res.stats)).toEqual([]);
     }
     expect(planned).toBeGreaterThan(190); // the fuzz really exercises the plan, not just "insufficient"

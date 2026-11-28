@@ -62,8 +62,3 @@ details summary { cursor: pointer; color: var(--muted); }
 .meta { color: var(--muted); }
 .sec table td, .sec table th { white-space: nowrap; }
 ul.legend { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; }
-.ladder-t { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.ladder-t th { font-size: 11px; color: var(--muted); font-weight: 500; text-align: center; padding: 2px; }
-.ladder-t th:first-child { width: 64px; text-align: left; }
-.ladder-t td { padding: 2px; }
-.ladder-t input { width: 100%; padding: 3px 4px; text-align: right; }

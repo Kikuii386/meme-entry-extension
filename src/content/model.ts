@@ -3,6 +3,7 @@
 import type { FullResult } from '../background/analyze';
 import { ageShort, fmtNum, fmtSignedPct, fmtSignedPct0 } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
+import { EXIT, stopPrice } from '../core/exits';
 import { bkkClock, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { MIN_TRADES } from '../core/backtest';
@@ -78,6 +79,16 @@ function staleText(min: number): string {
   return min < 120 ? `No trades ${min}m` : `No trades ${Math.round(min / 60)}h`;
 }
 
+/** "Stop  0.000366  −50%" */
+function stopRow(entry: number, stopFrac: number): Row {
+  return { label: 'Stop', value: fmtNum(stopPrice(entry, stopFrac)), extra: fmtSignedPct(-stopFrac, 0), extraTone: 'down' };
+}
+
+/** "Sell 1/10  RSI > 80  now 41" */
+function sellRow(label: string, rsi: number | null | undefined): Row {
+  return { label, value: `RSI > ${EXIT.sellRsi}`, extra: rsi != null && Number.isFinite(rsi) ? `now ${rsi.toFixed(0)}` : undefined, extraTone: 'muted' };
+}
+
 /** "3d / 24h  −15.2%  −10.4%" (v0.3 spec §5) */
 function dropRow(d: DropCheck): Row {
   return { label: '3d / 24h', value: fmtSignedPct(d.ch3d), extra: fmtSignedPct(d.ch24h), valueTone: d.ch3d < 0 ? 'down' : undefined, extraTone: d.ch24h < 0 ? 'down' : 'up' };
@@ -101,9 +112,12 @@ export function tableModel(r: FullResult): TableModel {
   if (sources.length) return make('incomplete', sourcesText(sources), [safety]);
   const d = ch.drop!;
   if (ch.entry) {
+    const entry = ch.price ?? 0;
     return make('entry', 'Drop 15m', [
-      { label: 'Entry price', value: fmtNum(ch.price) },
+      { label: 'Entry price', value: fmtNum(entry) },
       dropRow(d),
+      stopRow(entry, r.stopFrac),
+      sellRow('Sell 1/10', ch.rsi),
       safety,
     ]);
   }
@@ -175,12 +189,7 @@ export function backtestRows(b: SavedBacktest): Row[] {
   const sgn = (x: number, d = 2) => (x === 0 ? (0).toFixed(d) : `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`);
   rows.push({ label: 'Trades', value: String(L.trades), ...(L.trades < MIN_TRADES ? { extra: 'Too few', extraTone: 'wait' as Tone } : {}) });
   rows.push({ label: 'Win rate', value: `${Math.round(L.winRate * 100)}%` });
-  // average net trade per exit model: 9-piece ladder first, then the baselines
-  const short: Record<string, string> = { ladder: 'Ladder 9', ladder3: 'Ladder 3', fixedTp: 'TP 1.5R / 3R', breakout: 'Breakout' };
-  for (const x of b.report.results) {
-    if (!x.stats.trades) continue;
-    rows.push({ label: short[x.key] ?? x.key, value: `${sgn(x.stats.avgPct)}%`, valueTone: tone(x.stats.avgPct), extra: `${sgn(x.stats.avgR)}R`, extraTone: tone(x.stats.avgR) });
-  }
+  rows.push({ label: 'Average', value: `${sgn(L.avgPct)}%`, valueTone: tone(L.avgPct) });
   const rnd = b.report.random;
   if (rnd) rows.push({ label: 'Random', value: `${sgn(rnd.meanAvgPct)}%`, valueTone: tone(rnd.meanAvgPct) });
   if (rnd?.beatShare != null) rows.push({ label: 'Random beats it', value: `${Math.round(rnd.beatShare * 100)}%`, valueTone: rnd.beatShare <= 0.1 ? 'up' : 'wait' });
@@ -191,7 +200,7 @@ const LABEL = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLab
 
 /**
  * Lines for the chart, in the chart's unit, only when the unit is known.
- * Entry: signal arrow at the last closed bar and the entry line.
+ * Entry: signal arrow at the last closed bar, the entry line and the stop line.
  * Every redraw replaces the previous set, so a state change removes lines that no longer apply.
  */
 export function chartShapes(r: FullResult, state: State, s: OverlaySettings): ShapeSpec[] {
@@ -203,6 +212,10 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings): Sh
   const low = ch.barLow;
   if (low && low > 0) out.push({ shape: 'arrow_up', time: t, price: low * f, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
   out.push({ shape: 'horizontal_ray', time: t, price: ch.price * f, text: 'Entry', overrides: { ...LABEL, linecolor: TOKENS.muted, textcolor: TOKENS.muted, linestyle: 2 } });
+  out.push({
+    shape: 'horizontal_ray', time: t, price: stopPrice(ch.price, r.stopFrac) * f, text: `Stop ${fmtSignedPct(-r.stopFrac, 0)}`,
+    overrides: { ...LABEL, linecolor: TOKENS.down, textcolor: TOKENS.down, linestyle: 0 },
+  });
   return out;
 }
 
@@ -218,7 +231,8 @@ export function pastTradeShapes(saved: SavedBacktest | null, chartTf: string | n
   const trades = saved.report.results[0]?.trades ?? [];
   const out: ShapeSpec[] = [];
   for (const t of trades.slice(-PAST_TRADES_MAX)) {
-    const last = t.exits[t.exits.length - 1];
+    const sold = t.exits.filter((x) => x.reason !== 'moonbag'); // the moonbag is valued at the end of the data, not sold
+    const last = sold[sold.length - 1];
     if (!last || !Number.isFinite(t.ret) || !(t.entryPx > 0)) continue;
     out.push({ shape: 'arrow_up', time: t.entryT, price: t.entryPx * factor, overrides: { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false } });
     if (t.open) continue; // still running at the end of the data: no exit yet

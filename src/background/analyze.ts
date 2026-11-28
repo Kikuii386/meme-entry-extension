@@ -26,6 +26,8 @@ export interface SafetyResult {
 export interface FullResult extends SafetyResult {
   /** always 15m (v0.3 spec §2) */
   tfKey: TfKey;
+  /** stop distance from the settings (0.5 = −50%) */
+  stopFrac: number;
   chart: ChartAnalysis | null;
   candleError?: string;
   verdict: Verdict;
@@ -59,11 +61,11 @@ export function missingData(r: Pick<FullResult, 'safety' | 'chart' | 'candleErro
 
 export async function runFull(
   inp: ParsedInput,
-  _settings: Settings,
+  settings: Settings,
   priority: Priority = 'high',
   chartPayload?: ChartPayload,
 ): Promise<FullResult & { candles: Candle[] }> {
-  const base = await runSafety(inp, _settings, priority);
+  const base = await runSafety(inp, settings, priority);
   const { ctx, safety } = base;
   const tfKey = STRATEGY_TF;
   const lastBar = chartPayload?.bars[chartPayload.bars.length - 1];
@@ -98,5 +100,5 @@ export async function runFull(
   }
   const verdict = decide(safety, chart);
   const missing = missingData({ safety, chart, candleError }, chartSkipped);
-  return { ...base, asOf, tfKey, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale };
+  return { ...base, asOf, tfKey, stopFrac: settings.stopPct / 100, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale };
 }

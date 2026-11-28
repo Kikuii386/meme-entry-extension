@@ -1,7 +1,6 @@
 import { parseGtOhlcv } from '../src/core/candles';
 import { decide } from '../src/core/decide';
-import { ladderPlan } from '../src/core/plan';
-import { DEFAULT_STRATEGY, ENTRY, normalizeSettings } from '../src/core/settings';
+import { ENTRY, normalizeSettings } from '../src/core/settings';
 import { analyzeChart, bkkClock, bkkDay, bkkDayStart, daySignals, dropAt, MIN_BARS } from '../src/core/strategy';
 import type { CheckItem } from '../src/core/types';
 import { BKK_T0, candlesFrom, dropSeries, fixture, STEP15 } from './helpers';
@@ -123,37 +122,6 @@ describe('analyzeChart (15m)', () => {
   });
 });
 
-describe('ladderPlan', () => {
-  it('computes SL, cost-adjusted targets T1…T8, breakeven, moonbag and time stop', () => {
-    const p = ladderPlan(1, 0.95, 0.02, 300, 0.015, DEFAULT_STRATEGY);
-    expect(p.sl).toBeCloseTo(Math.min(0.95 * 0.99, 1 - 0.03)); // 0.9405
-    expect(p.riskFrac).toBeCloseTo(0.0595);
-    expect(p.roundTrip).toBeCloseTo(0.03);
-    expect(p.netRiskFrac).toBeCloseTo(0.0895);
-    expect(p.targets).toHaveLength(8);
-    expect(p.targets[0].gainFrac).toBeCloseTo(0.03 + 1.5 * 0.0895);
-    expect(p.targets[7].gainFrac).toBeCloseTo(0.03 + 25 * 0.0895);
-    expect(p.targets.every((t, i) => i === 0 || t.price > p.targets[i - 1].price)).toBe(true);
-    expect(p.breakeven).toBeCloseTo(1.03);
-    expect(p.moonbagFrac).toBe(0.1);
-    expect(p.timeStopBars).toBe(288);
-    expect(p.slTooFar).toBe(false);
-  });
-  it('time stop is counted in bars of the timeframe', () => {
-    expect(ladderPlan(1, 0.8, 0.05, 3600, 0.015, DEFAULT_STRATEGY).timeStopBars).toBe(24);
-  });
-  it('flags a far SL without moving it', () => {
-    const p = ladderPlan(1, 0.5, 0.05, 300, 0.015, DEFAULT_STRATEGY);
-    expect(p.sl).toBeCloseTo(0.495);
-    expect(p.slTooFar).toBe(true);
-    expect(p.maxSlFrac).toBe(0.3);
-  });
-  it('never returns an SL at or above entry', () => {
-    const p = ladderPlan(1, 2, 0, 300, 0.015, DEFAULT_STRATEGY);
-    expect(p.sl).toBeLessThan(1);
-  });
-});
-
 describe('decide', () => {
   const pass: CheckItem[] = [{ label: 'a', status: 'pass', detail: '' }];
   const cs = dropSeries();
@@ -182,7 +150,7 @@ describe('normalizeSettings', () => {
     expect(s.costPerLegPct).toBe(0);
     expect('tf' in s).toBe(false); // v0.3: always 15m, an old TF choice is dropped
     expect(s.scanIntervalMin).toBe(2);
-    expect(s.strategy.trailAtrMult).toBe(2);
-    expect(s.strategy.ladder).toEqual(DEFAULT_STRATEGY.ladder);
+    expect('strategy' in s).toBe(false); // v0.3: no ladder settings
+    expect(s.stopPct).toBe(50);
   });
 });

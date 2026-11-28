@@ -40,7 +40,10 @@ describe('table states (exact strings)', () => {
     expect(L[0]).toBe('Entry | Drop 15m');
     expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
     expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
-    expect(L.at(-1)).toBe('Safety | Passed');
+    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −50%$`));
+    expect(L[4]).toMatch(/^Sell 1\/10 \| RSI > 80 \| now \d+$/);
+    expect(L[5]).toBe('Safety | Passed');
+    expect(L).toHaveLength(6);
     expect(m.rows[0].labelTone).toBe('up');
     expect(m.badge.map((b) => b.text).join('   ')).toBe('Entry   Drop 15m');
   });
@@ -250,13 +253,15 @@ describe('drawings', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: signal arrow and entry line in the chart unit; nothing for other states or with drawing off', async () => {
+  it('Entry: signal arrow, entry and stop lines in the chart unit; nothing for other states or with drawing off', async () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
     const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
-    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray']);
-    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry']);
+    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray', 'horizontal_ray']);
+    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', 'Stop −50%']);
     expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
+    expect(shapes[2].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
+    expect(shapes[2].overrides).toMatchObject({ linecolor: '#F23645', linestyle: 0 });
     expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
     expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]); // no Watch EMA20 / VWAP line any more
     expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
@@ -284,11 +289,11 @@ describe('drawings', () => {
 describe('past trades on the chart (backtest markers)', () => {
   const trade = (k: number, ret: number, open = false): Trade => ({
     signalIdx: k, entryIdx: k + 1, exitIdx: k + 3, entryT: 1000 + k * 900, exitT: 1000 + (k + 2) * 900, entryPx: 2, sl: 1.9,
-    ret, r: ret / 0.08, open, exits: [{ idx: k + 3, px: 2 * (1 + ret), frac: 1, reason: ret > 0 ? 'trail' : 'stop' }],
+    ret, open, exits: [{ idx: k + 3, px: 2 * (1 + ret), frac: 0.9, reason: ret > 0 ? 'sellAll' : 'stop' }, { idx: k + 50, px: 9, frac: 0.1, reason: 'moonbag' }],
   });
   const saved = (trades: Trade[], tfKey: SavedBacktest['tfKey'] = '15m'): SavedBacktest => ({
     at: 0, symbol: 'X', chain: 'solana', pair: 'P', tfKey, latencyBars: 0,
-    report: { bars: 300, from: 0, to: 0, tfSec: 900, legCostPct: 1.5, results: [{ key: 'ladder', short: '', name: '', stats: {} as never, trades }], random: null, verdict: '', warnings: [] },
+    report: { bars: 300, from: 0, to: 0, tfSec: 900, legCostPct: 1.5, results: [{ key: 'drop', short: '', name: '', stats: {} as never, trades }], random: null, verdict: '', warnings: [] },
   });
   const on = { ...DEFAULT_OVERLAY, pastTrades: true };
 

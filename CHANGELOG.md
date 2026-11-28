@@ -19,6 +19,14 @@
 - 15m เสมอ: ลบ TF อัตโนมัติ, ตัวเลือก TF (การ์ด, popup, watchlist) · GeckoTerminal ดึง 1000 แท่ง (เดิม 300) เพื่อให้มีราคาย้อนหลัง 3 วัน + วันนี้ · กราฟที่หยาบกว่า 15m → ใช้ GeckoTerminal และแสดง `Chart TF 1h`
 - ลบ Pullback EMA20/VWAP, สัญญาณให้รอทั้งหมด (RSI > 80, ไล่ราคา, ยืดเกิน, volume หาย, ไส้บน, ขาลง, +500% 24h, Buy/Sell 1h) และเส้น `Watch EMA20/VWAP`
 
+### เปลี่ยน — ทางออก 9 × 1/10 (spec §3)
+- ไม้ = 10 ส่วน: ขาย 1/10 ทุกแท่ง 15m ที่ปิด RSI(14) > 80 (สูงสุด 9 ครั้ง) · ขายแล้ว ≥ 1 และแท่งปิด ≤ ราคาเข้า → `Sell all` · low แตะ stop → `Stop hit` · moonbag 1/10 ไม่ขายด้วยกฎใด
+- Stop ค่าเริ่มต้น −50% ตั้งได้ 10–90% (ตั้งค่าอื่นของทางออกเดิมทั้งหมดถูกลบ)
+- สถานะไม้ live มาจากการกดปุ่มเท่านั้น: `Sell 1/10` ค้างจนกด `Sold 1/10`, `Sell all` / `Stop hit` ค้างจนกด `Closed` (`src/core/exits.ts`)
+- การ์ด Entry: `Stop  … −50%`, `Sell 1/10  RSI > 80  now NN` · เส้นบนกราฟ Entry / `Stop −50%`
+- Backtest: สัญญาณแต่ละวัน = 1 ไม้แยกกัน · ขายตามกฎที่ราคาเปิดแท่งถัดไป, stop เช็คจาก low ก่อน, moonbag คิดที่ราคาปิดแท่งสุดท้าย
+- ลบ ladder 9 ท่อนแบบ R (T1–T8), trailing ATR, time stop, moonbag stop, `plan.ts`, ตัวแก้ ladder, `Targets drawn`, baseline Ladder 3 / TP 1.5R/3R / Breakout
+
 ## [0.2.0] — 2026-11-25
 
 ### เปลี่ยน — กลยุทธ์: Ladder 9 ท่อนแบบ R
