@@ -11,14 +11,12 @@ function gtBody(cs: { t: number; o: number; h: number; l: number; c: number; v: 
 /** fetch mock routing by host; `price` lets a test move the pair price between scans */
 function mockFetch(state: { price: string; candles?: ReturnType<typeof pullbackSeries> }) {
   const dex = fixture('dex-tokens-pumpswap.json');
-  const rug = fixture('rug-pumpswap.json');
   globalThis.fetch = vi.fn(async (u: string) => {
     let body: unknown;
     if (u.includes('api.dexscreener.com')) {
       const pairs = dex.pairs.map((p: { priceUsd: string }) => ({ ...p, priceUsd: state.price }));
       body = { pairs };
-    } else if (u.includes('rugcheck')) body = rug;
-    else if (u.includes('geckoterminal')) body = gtBody(state.candles ?? []);
+    } else if (u.includes('geckoterminal')) body = gtBody(state.candles ?? []);
     else return new Response('{}', { status: 404 });
     return new Response(JSON.stringify(body), { status: 200 });
   }) as unknown as typeof fetch;

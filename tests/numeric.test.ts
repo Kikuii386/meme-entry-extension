@@ -74,7 +74,7 @@ describe('analyzeChart / plan never produce NaN', () => {
     const a = analyzeChart(gappy, '5m', { nowSec: cs[cs.length - 1].t + 60, costPerLegFrac: 0.015 });
     expect(a.quality!.gapRatio).toBeGreaterThan(MAX_GAP_RATIO);
     expect(a.dataWarnings!.join()).toContain('ขาดช่วง');
-    if (a.setup) expect(decide([{ label: 'ok', status: 'pass', detail: '' }], a, 48, []).cls).toBe('caution');
+    if (a.setup) expect(decide([{ label: 'ok', status: 'pass', detail: '' }], a, []).cls).toBe('caution');
   });
   it('garbage-only input → "insufficient", not a crash', () => {
     const bad = Array.from({ length: 50 }, (_, i) => ({ t: i * 300, o: NaN, h: NaN, l: NaN, c: NaN, v: NaN }));

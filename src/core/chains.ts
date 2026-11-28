@@ -18,10 +18,8 @@ export const CHAIN_TO_GT: Record<string, string> = {
   unichain: 'unichain',
   hyperevm: 'hyperevm',
   monad: 'monad',
+  tron: 'tron',
 };
-
-/** Dexscreener chainId → Honeypot.is chainID */
-export const CHAIN_TO_HP: Record<string, number> = { ethereum: 1, bsc: 56, base: 8453 };
 
 export interface TfSpec {
   tf: 'minute' | 'hour';

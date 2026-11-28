@@ -74,38 +74,14 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 
 ---
 
-## 4. Checklist ความปลอดภัย
+## 4. กรองเหรียญ (v0.3)
+
+> **แทนที่ด้วย [docs/v0.3-spec.md](docs/v0.3-spec.md) §1** — กรอง 6 ข้อจากข้อมูล Dexscreener เท่านั้น (ประเภทเหรียญ, คู่เทรด, อายุ pool ≥ 4 วัน, liquidity ≥ $5K, Liq/MC, ขายได้จริง) · RugCheck / Honeypot.is / mint / freeze / LP / holder / socials ถูกลบออกแล้ว พร้อม host permission ของสองเว็บนั้น
 
 ### เลือก pool
 - ใช้ pool ที่ **มีการเทรด 24h มากที่สุด** (buys+sells) ในกลุ่มที่ `liquidity.usd ≥ 1000` — **ห้ามเลือกตาม liquidity สูงสุด** (เจอ pool ปลอม liquidity $15M ที่ไม่มีเทรด)
 - ถ้าผู้ใช้อยู่บนหน้า pair ใด ให้ใช้ pair นั้น
 - Liquidity รวม (ใช้คำนวณ Liq/MC) = รวมเฉพาะ pool ของเหรียญเดียวกันที่ txns 24h ≥ max(20, 1% ของ pool หลัก)
-
-### เกณฑ์ (❌ = ไม่ผ่าน → verdict ❌ ทันที, ⚠️ = เตือน → ลดเป็น 🟡)
-
-| ข้อ | ❌ | ⚠️ | หมายเหตุ |
-|---|---|---|---|
-| Liquidity pool | < $5K | — | |
-| Liquidity รวม / MC | < 5% | < 10% | MC > $50M → ลดเป็น ⚠️ (เหรียญใหญ่ ratio ต่ำเป็นปกติ) |
-| ขายได้จริง | 24h buys > 30 และ sells = 0 | sells < 5% ของ buys | |
-| โซเชียล | — | ไม่มีลิงก์ | |
-| Mint authority (SOL) | ยังเปิด | | |
-| Freeze authority (SOL) | ยังเปิด | | |
-| LP lock/burn (SOL) | < 50% | < 90% | **ข้ามข้อนี้** (แสดง ❔) ถ้า pool เป็น concentrated: `labels` มี wp/DLMM/CLMM/DAMM หรือ `marketType` มี orca/dlmm/clmm/whirl/damm หรือ `dexId==='orca'` — pool แบบนี้ไม่มี LP token |
-| กระเป๋าใหญ่สุด (ไม่นับ pool) | > 5% | | ตัดกระเป๋าที่ address/owner ตรงกับ string ใดๆ ใน `markets[]` หรือ `knownAccounts` type/name ตรง amm/pool/lp/curve/pump/raydium/meteora/orca; เหรียญอายุ > 30 วัน → ลดเป็น ⚠️ (มักเป็นกระเป๋า exchange) |
-| Top 10 รวม | > 30% | > 20% | กฎเดียวกับข้อบน |
-| Insider (RugCheck) | | มี | |
-| RugCheck risks | level = danger | level = warn | |
-| Rugged | true | | |
-| Honeypot (EVM) | isHoneypot | | |
-| Sell tax (EVM) | > 10% | > 5% | |
-| LP (EVM) | | แสดง ❔ — ตรวจไม่ได้ | |
-| **อายุ pool** | — | **< 2 ชม. → verdict ⏳ เสมอ** | rug ส่วนใหญ่เกิดใน ~93 นาทีแรก |
-
-### ข้อจำกัดที่ต้องแสดงให้ผู้ใช้รู้
-- เช็ค mint/freeze/LP กันได้แค่ ~1/4 ของ rug บน Solana; ~76% เป็น pump-and-dump ที่ผ่านเช็คพวกนี้
-- จำกัด holder ต่อกระเป๋า → แตกเหรียญไว้หลายกระเป๋าในเครือเดียวกันหลบได้ (v0.2: รวมกลุ่มกระเป๋าที่เชื่อมกัน)
-- Concentrated pool ถอน liquidity ได้ (กรณี LIBRA) — v0.2: เช็คว่าใครถือ position
 
 ---
 

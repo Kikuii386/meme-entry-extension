@@ -62,25 +62,25 @@ describe('table states (exact strings)', () => {
   });
 
   it('No trade: 2 rows — the first failing check is the reason', async () => {
-    const r = await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'Mint1111'; });
+    const r = await result((w) => { w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' }; });
     const m = tableModel(r);
-    expect(lines(m)).toEqual(['No trade | Mint open', 'Safety | 1 check failed']);
+    expect(lines(m)).toEqual(['No trade | Quote JUP', 'Safety | 1 check failed']);
     expect(m.rows[0].labelTone).toBe('down');
   });
 
   it('No trade with several failures counts them', async () => {
     const r = await result((w) => {
-      Object.assign(w.rug as Record<string, unknown>, { mintAuthority: 'M', freezeAuthority: 'F' });
+      w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' };
       (w.pair.liquidity as Record<string, number>).usd = 3000;
     });
-    expect(lines(tableModel(r))).toEqual(['No trade | Liquidity $3K', 'Safety | 4 checks failed']);
+    expect(lines(tableModel(r))).toEqual(['No trade | Quote JUP', 'Safety | 3 checks failed']); // quote, liquidity, Liq / MC
   });
 
   it('Incomplete data: names the missing source, colored wait — never Entry', async () => {
-    const r = await result((w) => { w.status.rug = 500; });
+    const r = await result((w) => { delete w.pair.quoteToken; });
     const m = tableModel(r);
     expect(m.state).toBe('incomplete');
-    expect(lines(m)).toEqual(['Incomplete data | RugCheck', 'Safety | 1 unknown']);
+    expect(lines(m)).toEqual(['Incomplete data | Quote', 'Safety | 1 unknown']);
     expect(m.rows[0].labelTone).toBe('wait');
     expect(r.chart?.setup).toBeTruthy(); // the chart has a setup — still not shown as Entry
   });
@@ -90,9 +90,9 @@ describe('table states (exact strings)', () => {
     expect(lines(tableModel(r))[0]).toBe('Incomplete data | Candles');
   });
 
-  it('pool < 2h → Wait', async () => {
+  it('pool < 4 days → No trade', async () => {
     const young = await result((w) => { w.pair.pairCreatedAt = Date.now() - 3600_000; });
-    expect(lines(tableModel(young))[0]).toBe('Wait | Pool < 2h');
+    expect(lines(tableModel(young))[0]).toBe('No trade | Pool < 4d');
   });
 
   it('unknown pool age → Incomplete data', async () => {
@@ -108,8 +108,8 @@ describe('table states (exact strings)', () => {
     const states = [
       await result(),
       await result((w) => { w.pair.priceChange = { h24: 620 }; }),
-      await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'M'; }),
-      await result((w) => { w.status.rug = 500; }),
+      await result((w) => { w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' }; }),
+      await result((w) => { delete w.pair.quoteToken; }),
     ];
     for (const r of states) {
       const ov = new Overlay(noop);

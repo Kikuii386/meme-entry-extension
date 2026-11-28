@@ -115,21 +115,18 @@ describe('decide', () => {
   const chart = analyzeChart(cs, '5m', opt(cs[cs.length - 1].t + 60));
 
   it('❌ overrides everything', () => {
-    expect(decide([{ label: 'x', status: 'fail', detail: '' }], chart, 48, []).cls).toBe('no');
-  });
-  it('⏳ for pools under 2h even with a setup', () => {
-    expect(decide(pass, chart, 1.5, []).cls).toBe('wait');
+    expect(decide([{ label: 'x', status: 'fail', detail: '' }], chart, []).cls).toBe('no');
   });
   it('✅ with a clean setup, 🟡 with warnings', () => {
-    expect(decide(pass, chart, 48, []).cls).toBe('go');
-    expect(decide([...pass, { label: 'LP', status: 'unknown', detail: '' }], chart, 48, []).cls).toBe('caution');
+    expect(decide(pass, chart, []).cls).toBe('go');
+    expect(decide([...pass, { label: 'LP', status: 'unknown', detail: '' }], chart, []).cls).toBe('caution');
   });
   it('⏳ when a market flag fires', () => {
-    expect(decide(pass, chart, 48, ['flag']).cls).toBe('wait');
+    expect(decide(pass, chart, ['flag']).cls).toBe('wait');
   });
   it('⏳ with no chart / stale chart', () => {
-    expect(decide(pass, null, 48, []).cls).toBe('wait');
-    expect(decide(pass, { ...chart, stale: true }, 48, []).title).toContain('ไม่มีการเทรด');
+    expect(decide(pass, null, []).cls).toBe('wait');
+    expect(decide(pass, { ...chart, stale: true }, []).title).toContain('ไม่มีการเทรด');
   });
 });
 

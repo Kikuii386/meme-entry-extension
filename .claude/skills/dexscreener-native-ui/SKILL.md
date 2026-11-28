@@ -69,7 +69,7 @@ No trade             Mint open
 Safety               3 checks failed
 ```
 
-**Unknown state:** `Incomplete data` + which source is missing (`RugCheck`, `Candles`…), colored `--wait`. Never show `Entry` when data is incomplete.
+**Unknown state:** `Incomplete data` + which source is missing (`Quote`, `Candles`…), colored `--wait`. Never show `Entry` when data is incomplete.
 
 Rules:
 - Verdict word: `Entry` (`--up`), `Wait` (`--wait`), `No trade` (`--down`), `Incomplete data` (`--wait`).

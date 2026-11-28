@@ -13,7 +13,6 @@ function mockApis() {
   globalThis.fetch = vi.fn(async (u: string) => {
     const res = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s });
     if (u.includes('api.dexscreener.com')) return res(u.includes(BONK) || u.includes(bonk.pairs[3].pairAddress) ? bonk : dex);
-    if (u.includes('rugcheck')) return res(fixture(u.includes(BONK) ? 'rug-bonk.json' : 'rug-pumpswap.json'));
     if (u.includes('geckoterminal')) {
       const cs = pullbackSeries();
       return res({ data: { attributes: { ohlcv_list: cs.reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) } } });

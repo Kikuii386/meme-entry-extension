@@ -1,6 +1,6 @@
 import { parseGtOhlcv } from '../src/core/candles';
 import {
-  dexPairsResponse, gtOhlcvResponse, honeypotSchema, rugReportSchema, rugSummarySchema,
+  dexPairsResponse, gtOhlcvResponse,
 } from '../src/core/schemas';
 import { arr, nullable, num, obj, opt, parse, SchemaError, str } from '../src/core/validate';
 import { fixture } from './helpers';
@@ -43,23 +43,6 @@ describe('real API responses match the schemas', () => {
     expect(() => parse('GT', gtOhlcvResponse, fixture(f))).not.toThrow();
     expect(parseGtOhlcv(fixture(f)).length).toBe(300);
   });
-  it.each(['rug-bonk.json', 'rug-pumpswap.json', 'rug-mint-open.json', 'rug-lp-unlocked.json'])('RugCheck report %s', (f) => {
-    expect(() => parse('RugCheck', rugReportSchema, fixture(f))).not.toThrow();
-  });
-  it('RugCheck reports an enabled mint authority as an account object — still a ❌', async () => {
-    const { safetyChecks } = await import('../src/core/safety');
-    const data = parse('RugCheck', rugReportSchema, fixture('rug-mint-open.json'));
-    expect(typeof data.mintAuthority).toBe('object');
-    const pair = { chainId: 'solana', dexId: 'pumpswap', pairAddress: 'P', baseToken: { address: 'T', name: 'T', symbol: 'T' } };
-    const items = safetyChecks({ pair, totalLiq: 0, poolCount: 1, others: 0 }, { full: true, data }, null, 48);
-    expect(items.find((i) => i.label === 'Mint authority')?.status).toBe('fail');
-  });
-  it('RugCheck summary', () => {
-    expect(parse('RugCheck', rugSummarySchema, fixture('rug-bonk-summary.json')).risks).toHaveLength(1);
-  });
-  it('Honeypot.is (Base)', () => {
-    expect(parse('HP', honeypotSchema, fixture('hp-degen.json')).honeypotResult?.isHoneypot).toBe(false);
-  });
 });
 
 describe('malformed responses are errors, not guesses', () => {
@@ -77,16 +60,6 @@ describe('malformed responses are errors, not guesses', () => {
     const j = parse('Dexscreener', dexPairsResponse((p) => dropped.push(p)), raw);
     expect(j.pairs).toHaveLength(raw.pairs.length - 2);
     expect(dropped).toEqual(['pairs[1].priceUsd', 'pairs[2].baseToken']);
-  });
-  it('RugCheck: an empty object can never read as "authorities revoked"', () => {
-    expect(() => parse('RugCheck', rugReportSchema, {})).toThrow(/mintAuthority/);
-    const r = fixture('rug-bonk.json');
-    r.topHolders[0].pct = '5%';
-    expect(() => parse('RugCheck', rugReportSchema, r)).toThrow(/topHolders\[0\]\.pct/);
-  });
-  it('Honeypot.is: wrong types fail', () => {
-    expect(() => parse('HP', honeypotSchema, { honeypotResult: { isHoneypot: 'no' } })).toThrow(/isHoneypot/);
-    expect(() => parse('HP', honeypotSchema, null)).toThrow(SchemaError);
   });
   it('GeckoTerminal: short rows, strings, or no list', () => {
     expect(() => parseGtOhlcv({ data: { attributes: { ohlcv_list: [[1, 2, 3]] } } })).toThrow(SchemaError);

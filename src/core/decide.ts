@@ -1,4 +1,3 @@
-import { MIN_AGE_HOURS } from './chains';
 import { fmtPrice } from './format';
 import type { ChartAnalysis } from './strategy';
 import type { CheckItem, Verdict } from './types';
@@ -6,21 +5,15 @@ import type { CheckItem, Verdict } from './types';
 /**
  * Verdict priority (SPEC §4–5):
  *  ❌ any safety fail → overrides everything
- *  ⏳ pool < 2h or of unknown age, no/insufficient/stale chart, or any wait flag
+ *  ⏳ no/insufficient/stale chart, or any wait flag (pool age is one of the six filters)
  *  ✅ setup and every check passes · 🟡 setup with warnings/unknowns (❔) or thin chart data
  *  Fail-safe: any missing / malformed data is a ❔ item — never ✅.
  *  ⏳ otherwise (no setup yet)
  */
-export function decide(safety: CheckItem[], chart: ChartAnalysis | null, ageH: number, mflags: string[]): Verdict {
+export function decide(safety: CheckItem[], chart: ChartAnalysis | null, mflags: string[]): Verdict {
   const fails = safety.filter((x) => x.status === 'fail');
   const warns = safety.filter((x) => x.status === 'warn' || x.status === 'unknown');
   if (fails.length) return { cls: 'no', title: '❌ ไม่ควรเข้า', sub: 'ไม่ผ่านเช็คความปลอดภัย: ' + fails.map((f) => f.label).join(', ') };
-  if (!Number.isFinite(ageH)) {
-    return { cls: 'wait', title: '⏳ ไม่ทราบอายุ pool', sub: 'Dexscreener ไม่ส่งเวลาสร้าง pool — ไม่ให้สัญญาณ เพราะอาจเป็น pool อายุ < 2 ชม.' };
-  }
-  if (ageH < MIN_AGE_HOURS) {
-    return { cls: 'wait', title: '⏳ pool เพิ่งเปิด (< 2 ชม.)', sub: 'rug ส่วนใหญ่เกิดในช่วงนี้ — ยังไม่ให้สัญญาณ รอให้อายุเกิน 2 ชม.' };
-  }
   if (!chart) return { cls: 'wait', title: '⏳ ไม่มีข้อมูลกราฟ', sub: 'ดึงแท่งเทียนจาก GeckoTerminal ไม่ได้ — ดูกราฟบน Dexscreener แทน' };
   if (chart.insufficient) {
     return { cls: 'wait', title: '⏳ ข้อมูลกราฟไม่พอ', sub: `มี ${chart.bars} แท่ง ต้องมีอย่างน้อย 30 แท่ง — ลองเปลี่ยนเป็น TF เล็กลง หรือรอให้เหรียญมีประวัติมากขึ้น` };

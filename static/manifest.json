@@ -54,9 +54,7 @@
   "host_permissions": [
     "https://dexscreener.com/*",
     "https://api.dexscreener.com/*",
-    "https://api.geckoterminal.com/*",
-    "https://api.rugcheck.xyz/*",
-    "https://api.honeypot.is/*"
+    "https://api.geckoterminal.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

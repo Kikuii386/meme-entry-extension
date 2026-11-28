@@ -8,8 +8,6 @@ describe('manifest', () => {
     expect(m.host_permissions.sort()).toEqual([
       'https://api.dexscreener.com/*',
       'https://api.geckoterminal.com/*',
-      'https://api.honeypot.is/*',
-      'https://api.rugcheck.xyz/*',
       'https://dexscreener.com/*',
     ]);
   });

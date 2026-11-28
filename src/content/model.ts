@@ -1,7 +1,6 @@
 // Analysis result → what the chart overlay shows (pure; tested string by string — skill §3).
 // The verdict itself is decided in the background; this only maps it to the four table states.
 import type { FullResult } from '../background/analyze';
-import { MIN_AGE_HOURS } from '../core/chains';
 import { ageShort, fmtNum, fmtSignedPct, fmtSignedPct0 } from '../core/format';
 import { trailK } from '../core/plan';
 import type { OverlaySettings } from '../core/settings';
@@ -126,7 +125,6 @@ export function tableModel(r: FullResult): TableModel {
 
   if (fails.length) return make('no-trade', fails[0].ui?.reason ?? fails[0].label, [safety]);
   if (!Number.isFinite(r.ageH)) return make('incomplete', 'Pool age', [safety]);
-  if (r.ageH < MIN_AGE_HOURS) return make('wait', 'Pool < 2h', [safety]);
   const sources = missingSources(r);
   if (candlesMissing(r)) return make('incomplete', sourcesText(['Candles', ...sources.filter((s) => s !== 'Candles')]), [safety]);
   const ch = r.chart!;
@@ -208,8 +206,6 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
   rows.push({ label: 'Data', value: '', head: true });
   const age = (t?: number) => (typeof t === 'number' && Number.isFinite(t) ? ageShort(now - t) : '–');
   rows.push({ label: 'Dexscreener', value: age(r.asOf.pair) });
-  if (r.asOf.rug !== undefined) rows.push({ label: 'RugCheck', value: age(r.asOf.rug) });
-  if (r.asOf.hp !== undefined) rows.push({ label: 'Honeypot.is', value: age(r.asOf.hp) });
   if (r.candleSource) {
     rows.push({ label: `Candles ${r.tfKey ?? ''}`.trim(), value: r.candleSource === 'chart' ? 'Chart' : 'GeckoTerminal', extra: age(r.asOf.candles), extraTone: 'muted' });
   }

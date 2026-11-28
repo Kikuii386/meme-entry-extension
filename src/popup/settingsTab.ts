@@ -1,4 +1,4 @@
-import { SAFETY_LIMITATIONS } from '../core/safety';
+import { LIMITATIONS } from '../core/safety';
 import { DEFAULT_SETTINGS, ladderProblem, ladderSum, type OverlaySettings, type Rung, type Settings, type StrategyParams, type TargetsDrawn } from '../core/settings';
 import type { TfSetting } from '../core/types';
 import { h, type Child } from '../shared/dom';
@@ -86,9 +86,9 @@ export function renderSettingsTab(s: Settings, save: Save): Child {
     h('div', { class: 'card' },
       h('h2', null, 'ℹ️ เกี่ยวกับ'),
       h('div', { class: 'note' },
-        'Dexscreener (ราคา/ตลาด) · แท่งเทียนจากกราฟบนหน้าเหรียญ (เทียบหน่วยกับราคา API ก่อนใช้) หรือ GeckoTerminal (~10 ครั้ง/นาที) · RugCheck (Solana) · Honeypot.is (ETH/BSC/Base) — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ข้อมูลทั้งหมดเก็บในเครื่องคุณ'),
-      h('div', { class: 'note', style: 'margin-top:6px' }, 'ข้อจำกัดของเช็คความปลอดภัย:'),
-      h('ul', { class: 'note' }, SAFETY_LIMITATIONS.map((t) => h('li', null, t))),
+        'Dexscreener (ราคา/ตลาด) · แท่งเทียนจากกราฟบนหน้าเหรียญ (เทียบหน่วยกับราคา API ก่อนใช้) หรือ GeckoTerminal (~10 ครั้ง/นาที) — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ข้อมูลทั้งหมดเก็บในเครื่องคุณ'),
+      h('div', { class: 'note', style: 'margin-top:6px' }, 'ข้อจำกัด:'),
+      h('ul', { class: 'note' }, LIMITATIONS.map((t) => h('li', null, t))),
       h('div', { class: 'note' }, 'เครื่องมือนี้คัดกรองตามกฎ ไม่รับประกันกำไร เหรียญมีมเหลือศูนย์ได้ (คำเตือนอยู่ท้าย popup ทุกหน้า)'),
     ),
   ];

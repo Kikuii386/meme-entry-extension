@@ -26,7 +26,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 ตารางเล็กที่มุมกราฟบนหน้า pair ของ Dexscreener (หน้าตาแบบ indicator ของ TradingView) + เส้น Entry / Stop / เป้าบนกราฟ ที่ทำ 4 อย่าง:
 
-1. **เช็คความปลอดภัย** ของเหรียญ (liquidity, Liq/MC, ขายได้จริง, mint/freeze, LP, holder, RugCheck, Honeypot.is) — ไม่ผ่านข้อไหนขึ้น ❌ ทับทุกสัญญาณ
+1. **กรองเหรียญ 6 ข้อ** จากข้อมูล Dexscreener (ประเภทเหรียญ, คู่เทรด, อายุ pool, liquidity, Liq/MC, ขายได้จริง) — ไม่ผ่านข้อไหนขึ้น ❌ ทับทุกสัญญาณ
 2. **หาจุดเข้าแบบ Pullback Ladder** จากแท่งที่ปิดแล้วล่าสุด → `Entry` / `Wait` / `No trade` / `Incomplete data` พร้อมเหตุผลสั้นๆ (`RSI 84`, `Mint open`, `Below VWAP` …)
 3. **วางแผน SL / TP แบบบันได 9 ท่อน** (T1 20% ที่ 1.5R สุทธิหลังหักต้นทุน → ย้าย SL ไปทุน, T2–T8 ท่อนละ 10% ถึง 25R, trailing ด้วย ATR, moonbag 10%, time stop) และบอกว่าถ้าโดน SL ขาดทุนกี่ % (= 1R) — แสดงเป็น % และ R เท่านั้น ไม่มีขนาดไม้
 4. **Watchlist ≤ 50 เหรียญ** สแกนเบื้องหลัง + แจ้งเตือน และ **backtest** กลยุทธ์บนเหรียญที่เปิดดู เทียบกับ baseline รวมถึง random entry
@@ -57,28 +57,23 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 | ขั้น | กฎ |
 |---|---|
 | เลือก pool | pool ที่เปิดดูอยู่ ถ้าไม่ระบุ ใช้ pool ที่มีการเทรด 24 ชม. มากที่สุดในกลุ่มที่ liquidity ≥ $1K (ไม่เลือกตาม liquidity สูงสุด เพราะมี pool ปลอม) |
-| อายุ pool | ต่ำกว่า 2 ชม. หรือไม่ทราบอายุ → ⏳ เสมอ ไม่ให้สัญญาณ |
 | Timeframe อัตโนมัติ | 2–24 ชม. → 5m · 1–7 วัน → 15m · เกิน 7 วัน → 1h |
 | ข้อมูลกราฟ | ต้องมี ≥ 30 แท่ง และแท่งล่าสุดไม่เก่ากว่า max(4 × TF, 30 นาที) ไม่งั้น ⏳ |
 
-### 2. ความปลอดภัย (ข้อไหน ❌ = ไม่เข้า ทับทุกสัญญาณ)
+### 2. กรองเหรียญ 6 ข้อ (v0.3 — ข้อไหน ❌ = `No trade` ทับทุกสัญญาณ)
 
-| ข้อ | ❌ ไม่ผ่าน | ⚠️ เตือน |
-|---|---|---|
-| Liquidity ของ pool | < $5K | — |
-| Liquidity รวม / Market cap | < 5% | < 10% (MC > $50M ลดเป็น ⚠️) |
-| ขายได้จริง | 24 ชม. ซื้อ > 30 ครั้งแต่ขาย 0 | ขาย < 5% ของจำนวนซื้อ |
-| โซเชียล | — | ไม่มีลิงก์ |
-| Mint / Freeze authority (Solana) | ยังเปิด | — |
-| LP ล็อก/เผา (Solana, pool แบบ AMM ปกติ) | < 50% | < 90% · pool แบบ concentrated (Orca/DLMM/CLMM/DAMM) = ❔ |
-| กระเป๋าใหญ่สุด ไม่นับ pool | > 5% | เหรียญอายุ > 30 วันลดเป็น ⚠️ |
-| Top 10 รวม | > 30% | > 20% |
-| RugCheck | ความเสี่ยงระดับ danger / rugged | ระดับ warn / มี insider |
-| Honeypot.is (ETH/BSC/Base) | honeypot หรือภาษีขาย > 10% | ภาษีขาย > 5% · LP = ❔ |
+ใช้ข้อมูล Dexscreener อย่างเดียว ใช้ได้ทุกเชน · โค้ด: `src/core/safety.ts`, `src/core/coinType.ts`
 
-❔ (ข้อมูลไม่ครบ / ตรวจไม่ได้) นับเป็นคำเตือน — เหรียญที่มี ⚠️ หรือ ❔ ได้สูงสุด 🟡 ไม่มีทางได้ ✅
+| # | ข้อ | ❌ ไม่ผ่านเมื่อ | เหตุผลบนการ์ด |
+|---|---|---|---|
+| 1 | ประเภทเหรียญ | stablecoin, เหรียญหลัก (BTC/ETH/SOL/BNB …) แบบ wrapped/bridged/staked, หุ้น/ทองแบบโทเคน | `Stablecoin` / `Wrapped asset` / `Tokenized asset` |
+| 2 | คู่เทรด | quote ไม่ใช่เหรียญหลักของเชน (หรือ wrapped) และไม่ใช่ USDC/USDT/USD1 | `Quote <symbol>` |
+| 3 | อายุ pool | < 4 วัน | `Pool < 4d` |
+| 4 | Liquidity | < $5,000 หรือไม่มีข้อมูล | `Liq < $5K` |
+| 5 | Liq รวมทุก pool / Market cap | < 5% และ MC ≤ $50M | `Liq/MC 3%` |
+| 6 | ขายได้จริง | 24 ชม. ซื้อ > 30 ครั้ง และขาย 0 | `No sells 24h` |
 
-บนกราฟแสดงเป็น: ❌ → `No trade` · ⏳ → `Wait` (หรือ `Incomplete data` ถ้าเป็นเพราะข้อมูลขาด) · 🟡 ที่มี ❔ → `Incomplete data` (ไม่แสดง Entry เมื่อข้อมูลไม่ครบ) · 🟡 ที่มีแค่ ⚠️ → `Entry` + `Safety  N warnings` · ✅ → `Entry` + `Safety  Passed`
+ข้อมูลข้อใดขาด (ไม่มีเวลาสร้าง pool, ไม่มี quote, ไม่มี MC, ไม่มีจำนวนซื้อขาย, เชนที่ไม่รู้จักเหรียญหลัก) → ❔ `Incomplete data` ไม่แสดง Entry · **เลิกใช้แล้ว**: RugCheck, Honeypot.is, mint, freeze, LP lock, holder, socials และ "อายุ < 2 ชม. → รอ"
 
 ### 3. จุดเข้า: Pullback ที่ EMA20/VWAP
 
@@ -193,7 +188,7 @@ scripts/       build, zip, release, live-check, check-anchors, icons (ไฟล�
 tests/         vitest + fixtures
 ```
 
-- API ทั้งหมดเรียกจาก background ผ่านคิวกลาง: Dexscreener 210ms, GeckoTerminal 6.5 วิ (HTTP 429 → พัก 60 วิ), RugCheck / Honeypot.is 1 วิ · คำขอจากหน้าที่เปิดอยู่แซงคิวสแกน watchlist
+- API ทั้งหมดเรียกจาก background ผ่านคิวกลาง: Dexscreener 210ms, GeckoTerminal 6.5 วิ (HTTP 429 → พัก 60 วิ) · คำขอจากหน้าที่เปิดอยู่แซงคิวสแกน watchlist
 - ทุก string จาก API ใส่ลง DOM ด้วย `textContent` และลิงก์รับเฉพาะ `http(s)` (มี test ยืนยันว่าชื่อเหรียญที่เป็น HTML ไม่ถูก render)
 - `host_permissions` มีแค่ 5 โดเมนตามสเปก
 

@@ -1,4 +1,4 @@
-import { CHAIN_TO_HP, pickTF, poolAgeHours } from '../core/chains';
+import { pickTF, poolAgeHours } from '../core/chains';
 import { decide } from '../core/decide';
 import type { ParsedInput } from '../core/parse';
 import { safetyChecks } from '../core/safety';
@@ -6,15 +6,13 @@ import type { Settings } from '../core/settings';
 import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } from '../core/chartData';
 import { analyzeChart, marketFlagItems, type ChartAnalysis } from '../core/strategy';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
-import { fetchCandles, fetchHoneypot, fetchRug, loadPoolContext } from './api';
+import { fetchCandles, loadPoolContext } from './api';
 import { errMsg } from './http';
 import type { Priority } from './queue';
 
 /** ms epoch when each source's data was fetched (shown in the expanded overlay as data age) */
 export interface AsOf {
   pair?: number;
-  rug?: number;
-  hp?: number;
   candles?: number;
 }
 
@@ -47,18 +45,8 @@ export interface FullResult extends SafetyResult {
 
 export async function runSafety(inp: ParsedInput, _settings: Settings, priority: Priority = 'high'): Promise<SafetyResult> {
   const ctx = await loadPoolContext(inp, priority);
-  const { pair } = ctx;
-  const ageH = poolAgeHours(pair.pairCreatedAt);
-  const mint = pair.baseToken.address;
-  const hpChain = CHAIN_TO_HP[pair.chainId];
-  const [rug, hp] = await Promise.all([
-    pair.chainId === 'solana' ? fetchRug(mint, priority) : Promise.resolve(null),
-    hpChain ? fetchHoneypot(mint, hpChain, priority) : Promise.resolve(null),
-  ]);
-  const asOf: AsOf = { pair: ctx.fetchedAt };
-  if (rug && 'at' in rug) asOf.rug = rug.at;
-  if (hp && 'at' in hp) asOf.hp = hp.at;
-  return { ctx, ageH, safety: safetyChecks(ctx, rug, hp, ageH), asOf };
+  const ageH = poolAgeHours(ctx.pair.pairCreatedAt);
+  return { ctx, ageH, safety: safetyChecks(ctx, ageH), asOf: { pair: ctx.fetchedAt } };
 }
 
 export function resolveTf(setting: Settings['tf'], ageH: number): { tfKey: TfKey | null; tfAuto: boolean } {
@@ -127,7 +115,7 @@ export async function runFull(
       candleError = errMsg(e);
     }
   }
-  const verdict = decide(safety, chart, ageH, mflags);
+  const verdict = decide(safety, chart, mflags);
   const { series: _series, ...chartLite } = chart ?? ({} as ChartAnalysis);
   const lite = chart ? chartLite : null;
   const missing = missingData({ safety, chart: lite, candleError, tfKey, ageH }, chartSkipped);

@@ -7,7 +7,6 @@ import type { FullResult } from '../src/background/analyze';
 import { expandedRows, tableModel } from '../src/content/model';
 import { LADDER3, MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { parseGtOhlcv } from '../src/core/candles';
-import { MIN_AGE_HOURS, pickTF } from '../src/core/chains';
 import { decide } from '../src/core/decide';
 import { ladderPlan, trailK } from '../src/core/plan';
 import { pickPool } from '../src/core/pool';
@@ -218,6 +217,7 @@ function mkPair(over: Partial<DexPair> = {}): DexPair {
   return {
     chainId: 'solana', dexId: 'pumpswap', pairAddress: 'POOL1111111111111111111111111111111',
     baseToken: { address: 'TOKEN111111111111111111111111111111', name: 'T', symbol: 'T' },
+    quoteToken: { address: 'So11111111111111111111111111111111111111112', name: 'Wrapped SOL', symbol: 'SOL' },
     priceUsd: '0.001', txns: { h24: { buys: 500, sells: 400 }, h1: { buys: 20, sells: 20 } },
     liquidity: { usd: 50_000 }, marketCap: 300_000, pairCreatedAt: Date.now() - 48 * 3.6e6,
     info: { socials: [{ type: 'twitter', url: 'https://x.com/t' }] },
@@ -225,64 +225,41 @@ function mkPair(over: Partial<DexPair> = {}): DexPair {
   };
 }
 const ctxOf = (pair: DexPair): PoolContext => ({ pair, totalLiq: pair.liquidity?.usd || 0, poolCount: 1, others: 0 });
-const cleanHp = { data: { honeypotResult: { isHoneypot: false }, simulationResult: { buyTax: 0, sellTax: 0 } } };
-const cleanRug = (markets: unknown[]) => ({
-  full: true,
-  data: { mintAuthority: null, freezeAuthority: null, rugged: false, risks: [], topHolders: [{ address: 'H1', pct: 3 }], markets },
-}) as Parameters<typeof safetyChecks>[1];
-
 const series = pullbackSeries();
 const chart = analyzeChart(series, '5m', { nowSec: series[series.length - 1].t + 60, costPerLegFrac: COST });
 const PASS: CheckItem[] = [{ label: 'ok', status: 'pass', detail: '' }];
-const lpUnknownOnly = (items: CheckItem[]) =>
-  items.map((x) => (x.label === 'LP ล็อก / เผา' ? x : { ...x, status: 'pass' as const }));
 
-describe('rule: EVM coins and concentrated pools top out at 🟡', () => {
+describe('rule: six filters on Dexscreener data only (v0.3 spec §1)', () => {
   it('the test chart is a clean setup (✅ with all checks passing)', () => {
     expect(chart.setup).toBeTruthy();
-    expect(decide(PASS, chart, 48, []).cls).toBe('go');
+    expect(decide(PASS, chart, []).cls).toBe('go');
   });
-
-  it.each(['ethereum', 'bsc', 'base'])('EVM (%s): LP is ❔ and the best verdict is 🟡', (chainId) => {
-    const items = safetyChecks(ctxOf(mkPair({ chainId, dexId: 'uniswap' })), null, cleanHp, 48);
-    expect(items.find((x) => x.label === 'LP ล็อก / เผา')?.status).toBe('unknown');
-    expect(decide(items, chart, 48, []).cls).toBe('caution');
-    // even if every other check passed
-    expect(decide(lpUnknownOnly(items), chart, 48, []).cls).toBe('caution');
+  it('a clean coin: six passing items, no other source asked', () => {
+    const items = safetyChecks(ctxOf(mkPair()), 5 * 24);
+    expect(items.map((x) => x.ui?.name)).toEqual(['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']);
+    expect(items.every((x) => x.status === 'pass')).toBe(true);
+    expect(decide(items, chart, []).cls).toBe('go');
   });
-
-  it.each([
-    ['orca', ['wp']],
-    ['meteora', ['DLMM']],
-    ['raydium', ['CLMM']],
-    ['meteora', ['DYN2']],
-  ])('concentrated pool (%s %s): LP is ❔ and the best verdict is 🟡', (dexId, labels) => {
-    const items = safetyChecks(ctxOf(mkPair({ dexId, labels })), cleanRug([]), null, 48);
-    expect(items.find((x) => x.label === 'LP ล็อก / เผา')?.status).toBe('unknown');
-    expect(decide(lpUnknownOnly(items), chart, 48, []).cls).toBe('caution');
+  it('any filter fail → ❌ (No trade), overriding a clean setup', () => {
+    const fails: [Partial<DexPair>, number][] = [
+      [{ baseToken: { address: 'x', name: 'USD Coin', symbol: 'USDC' } }, 120],
+      [{ quoteToken: { address: 'q', name: 'Jupiter', symbol: 'JUP' } }, 120],
+      [{}, 95.9],
+      [{ liquidity: { usd: 4999 } }, 120],
+      [{ liquidity: { usd: 10_000 }, marketCap: 1e6 }, 120],
+      [{ txns: { h24: { buys: 31, sells: 0 } } }, 120],
+    ];
+    for (const [over, ageH] of fails) expect(decide(safetyChecks(ctxOf(mkPair(over)), ageH), chart, []).cls).toBe('no');
   });
-
-  it('🟡 title says caution, not a position size', () => {
-    expect(decide([{ label: 'LP', status: 'unknown', detail: '' }], chart, 48, []).title).toBe('🟡 เข้าได้ — มีข้อควรระวัง');
+  it('pool younger than 4 days is a fail (no more "< 2 h → wait"), unknown age is ❔', () => {
+    expect(safetyChecks(ctxOf(mkPair()), 1).find((x) => x.ui?.name === 'Pool age')?.ui?.reason).toBe('Pool < 4d');
+    expect(safetyChecks(ctxOf(mkPair()), Infinity).find((x) => x.ui?.name === 'Pool age')?.status).toBe('unknown');
+    expect(decide(safetyChecks(ctxOf(mkPair()), Infinity), chart, []).cls).not.toBe('go');
   });
-});
-
-describe('rule: pool younger than 2h → ⏳ always', () => {
-  it.each([0, 0.5, 1, 1.99])('age %sh with a clean setup → ⏳', (ageH) => {
-    expect(decide(PASS, chart, ageH, []).cls).toBe('wait');
-    expect(decide([{ label: 'x', status: 'warn', detail: '' }], chart, ageH, []).cls).toBe('wait');
-  });
-  it('never ✅/🟡 under 2h (a safety fail still shows ❌)', () => {
-    for (const ageH of [0, 1, 1.99]) {
-      expect(['go', 'caution']).not.toContain(decide(PASS, chart, ageH, []).cls);
-      expect(decide([{ label: 'x', status: 'fail', detail: '' }], chart, ageH, []).cls).toBe('no');
+  it('missing data is ❔ and never ✅', () => {
+    for (const over of [{ quoteToken: undefined }, { marketCap: undefined, fdv: undefined }, { txns: {} }] as Partial<DexPair>[]) {
+      expect(decide(safetyChecks(ctxOf(mkPair(over)), 120), chart, []).cls).not.toBe('go');
     }
-  });
-  it('the boundary is exactly 2h, and auto TF fetches no chart below it', () => {
-    expect(MIN_AGE_HOURS).toBe(2);
-    expect(decide(PASS, chart, 2, []).cls).toBe('go');
-    expect(pickTF(1.99)).toBeNull();
-    expect(pickTF(2)).not.toBeNull();
   });
 });
 
@@ -300,10 +277,10 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
   });
 
   it('the safety checklist has no liquidity-vs-position check (the $5K floor stays)', () => {
-    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 6000 } })), cleanRug([]), null, 48);
+    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 6000 }, marketCap: 100_000 })), 120);
     expect(items.map((x) => x.label).join('|')).not.toContain('ขนาดไม้');
     expect(items.find((x) => x.label === 'สภาพคล่อง')?.status).toBe('pass');
-    const thin = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 4999 } })), cleanRug([]), null, 48);
+    const thin = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 4999 } })), 120);
     expect(thin.find((x) => x.label === 'สภาพคล่อง')?.status).toBe('fail');
   });
 
@@ -320,7 +297,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     const far = { ...chart, plan: ladderPlan(1, 0.5, 0.05, 300, COST, DEFAULT_STRATEGY) };
     const r: FullResult = {
       ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], mflagShort: [], missing: [], asOf: {},
-      verdict: decide(PASS, chart, 48, []), candleSource: 'geckoterminal', chartScale: null,
+      verdict: decide(PASS, chart, []), candleSource: 'geckoterminal', chartScale: null,
     };
     const rows = [...tableModel(r).rows, ...expandedRows(r)];
     const text = rows.map((x) => `${x.label} ${x.value} ${x.extra ?? ''}`).join('\n');

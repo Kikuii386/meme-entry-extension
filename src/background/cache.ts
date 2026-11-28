@@ -17,8 +17,6 @@ interface Entry {
 /** TTLs (SPEC "Stability requirements") */
 export const TTL = {
   pair: 30_000,
-  rugcheck: 15 * 60_000,
-  honeypot: 15 * 60_000,
   /** candles: a fifth of a bar, between 30 s and 5 min (1m → 30 s, 5m → 60 s, 15m → 3 min, 1h/4h → 5 min) */
   candles: (tfSec: number) => Math.min(5 * 60_000, Math.max(30_000, (tfSec * 1000) / 5)),
 };

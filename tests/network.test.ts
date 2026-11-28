@@ -62,9 +62,9 @@ describe('getJSON', () => {
   });
   it('maps network failures, HTTP errors and non-JSON bodies', async () => {
     globalThis.fetch = vi.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
-    await expect(getJSON('https://api.rugcheck.xyz/x')).rejects.toBeInstanceOf(NetworkError);
-    globalThis.fetch = vi.fn(async () => json(fixture('hp-notfound-404.json'), 404)) as unknown as typeof fetch;
-    await expect(getJSON('https://api.honeypot.is/x')).rejects.toMatchObject({ status: 404 });
+    await expect(getJSON('https://api.geckoterminal.com/x')).rejects.toBeInstanceOf(NetworkError);
+    globalThis.fetch = vi.fn(async () => json(fixture('gt-notfound-404.json'), 404)) as unknown as typeof fetch;
+    await expect(getJSON('https://api.geckoterminal.com/x')).rejects.toMatchObject({ status: 404 });
     globalThis.fetch = vi.fn(async () => new Response('<html>Cloudflare</html>', { status: 200 })) as unknown as typeof fetch;
     await expect(getJSON('https://api.dexscreener.com/x')).rejects.toBeInstanceOf(SchemaError);
   });
@@ -137,9 +137,10 @@ describe('API client end-to-end (fake timers)', () => {
       init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
     })) as unknown as typeof fetch;
     const api = await import('../src/background/api');
-    const p = api.fetchHoneypot('0xabc', 8453);
-    await vi.advanceTimersByTimeAsync(4 * 15_000 + 10_000);
-    expect(await p).toEqual({ error: expect.stringContaining('timeout 15 วิ') });
+    const p = api.fetchCandles('solana', 'POOL', '15m');
+    p.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(4 * 15_000 + 4 * 6_500 + 10_000);
+    await expect(p).rejects.toThrow(/timeout 15 วิ/);
     expect(globalThis.fetch).toHaveBeenCalledTimes(4);
   });
 
@@ -152,23 +153,16 @@ describe('API client end-to-end (fake timers)', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('RugCheck: malformed full report → falls back to the summary (marked not full)', async () => {
-    installChromeMock();
-    globalThis.fetch = vi.fn(async (u: string) => (u.endsWith('/summary') ? json(fixture('rug-bonk-summary.json')) : json({ risks: [] }))) as unknown as typeof fetch;
-    const api = await import('../src/background/api');
-    const p = api.fetchRug('MINT');
-    await vi.advanceTimersByTimeAsync(2_000); // the RugCheck queue spaces calls 1 s apart
-    expect(await p).toMatchObject({ full: false });
-  });
-
   it('errors are not cached; the next call tries again', async () => {
     installChromeMock();
     let ok = false;
-    globalThis.fetch = vi.fn(async () => (ok ? json(fixture('hp-degen.json')) : json(fixture('hp-notfound-404.json'), 404))) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn(async () => (ok ? json(fixture('gt-ohlcv-pumpswap-15m.json')) : json(fixture('gt-notfound-404.json'), 404))) as unknown as typeof fetch;
     const api = await import('../src/background/api');
-    expect(await api.fetchHoneypot('0xabc', 8453)).toHaveProperty('error');
+    await expect(api.fetchCandles('solana', 'POOL', '15m')).rejects.toMatchObject({ status: 404 });
     ok = true;
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(await api.fetchHoneypot('0xabc', 8453)).toHaveProperty('data');
+    await vi.advanceTimersByTimeAsync(7_000);
+    const p = api.fetchCandles('solana', 'POOL', '15m');
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect((await p).value.length).toBeGreaterThan(0);
   });
 });

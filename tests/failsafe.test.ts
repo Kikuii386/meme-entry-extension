@@ -1,10 +1,7 @@
 // Fail-safe (SPEC "Stability requirements"): whatever part of the data fails to load or has
 // the wrong shape, the verdict is never ✅ and the panel lists what is missing.
 import type { FullResult } from '../src/background/analyze';
-import { DEFAULT_SETTINGS } from '../src/core/settings';
-import { installChromeMock } from './chromeMock';
-import { fixture } from './helpers';
-import { analyze, gtBody, liveCandles, world, type World } from './world';
+import { analyze, world, type World } from './world';
 
 describe('fail-safe: missing or malformed data never gives ✅', () => {
   beforeEach(() => {
@@ -18,14 +15,11 @@ describe('fail-safe: missing or malformed data never gives ✅', () => {
     expect(r.missing).toEqual([]);
     expect(r.verdict.cls).toBe('go');
     expect(r.asOf.pair).toBeTypeOf('number');
-    expect(r.asOf.rug).toBeTypeOf('number');
     expect(r.asOf.candles).toBeTypeOf('number');
   });
 
   const cases: [string, (w: World) => void, RegExp][] = [
-    ['RugCheck down (HTTP 500 on report and summary)', (w) => { w.status.rug = 500; }, /RugCheck/],
-    ['RugCheck report malformed → summary only', (w) => { w.rug = { risks: [] }; }, /Mint authority/],
-    ['RugCheck summary also malformed', (w) => { w.rug = {}; w.rugSummary = { risks: 'x' }; }, /RugCheck/],
+    ['pair without quote token', (w) => { delete w.pair.quoteToken; }, /quote/],
     ['GeckoTerminal down (HTTP 503)', (w) => { w.status.gt = 503; }, /แท่งเทียน \(GeckoTerminal\)/],
     ['GeckoTerminal malformed', (w) => { w.gt = { data: { attributes: { ohlcv_list: [[1, 2]] } } }; }, /แท่งเทียน \(GeckoTerminal\)/],
     ['GeckoTerminal returns no bars', (w) => { w.candles = []; }, /แท่งเทียน/],
@@ -53,25 +47,5 @@ describe('fail-safe: missing or malformed data never gives ✅', () => {
     }
     expect(res.verdict.cls).not.toBe('go');
     expect(res.missing.join('\n')).toMatch(why);
-  });
-
-  it('unknown pool age never fetches candles on auto TF (treated like < 2 h)', async () => {
-    const w = world();
-    delete w.pair.pairCreatedAt;
-    const { r, calls } = await analyze(w);
-    expect(r.verdict.title).toContain('ไม่ทราบอายุ pool');
-    expect(calls.some((u) => u.includes('geckoterminal'))).toBe(false);
-  });
-
-  it('Honeypot.is down on an EVM coin → ❔ items, never ✅', async () => {
-    installChromeMock();
-    const degen = fixture('dex-tokens-degen.json').pairs[0];
-    globalThis.fetch = vi.fn(async (u: string) =>
-      u.includes('honeypot') ? new Response('{}', { status: 502 }) : new Response(JSON.stringify(u.includes('dexscreener') ? { pairs: [degen] } : gtBody(liveCandles())))) as unknown as typeof fetch;
-    const { runSafety } = await import('../src/background/analyze');
-    const p = runSafety({ type: 'pair', chain: 'base', addr: degen.pairAddress }, DEFAULT_SETTINGS);
-    await vi.advanceTimersByTimeAsync(30_000);
-    const r = await p;
-    expect(r.safety.find((s) => s.label === 'Honeypot check')?.status).toBe('unknown');
   });
 });

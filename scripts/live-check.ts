@@ -4,7 +4,7 @@
 // Run by hand; never part of `npm test` (the network is not deterministic).
 
 import { candlesFromGt } from '../src/core/candles';
-import { dexPairsResponse, gtOhlcvResponse, honeypotSchema, rugReportSchema, rugSummarySchema } from '../src/core/schemas';
+import { dexPairsResponse, gtOhlcvResponse } from '../src/core/schemas';
 import { parse, SchemaError, type Schema } from '../src/core/validate';
 
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -64,12 +64,6 @@ const cases: Case<unknown>[] = [
       const cs = candlesFromGt(j as Parameters<typeof candlesFromGt>[0]);
       return cs.length < 10 ? [`ได้แค่ ${cs.length} แท่ง`] : [];
     },
-  },
-  { name: 'RugCheck report — BONK', url: `https://api.rugcheck.xyz/v1/tokens/${BONK}/report`, schema: rugReportSchema },
-  { name: 'RugCheck summary — BONK', url: `https://api.rugcheck.xyz/v1/tokens/${BONK}/report/summary`, schema: rugSummarySchema },
-  {
-    name: 'Honeypot.is — DEGEN (Base)', url: `https://api.honeypot.is/v2/IsHoneypot?address=${DEGEN}&chainID=8453`, schema: honeypotSchema,
-    expect: (j) => (typeof (j as { honeypotResult?: { isHoneypot?: unknown } }).honeypotResult?.isHoneypot === 'boolean' ? [] : ['honeypotResult.isHoneypot หาย']),
   },
 ];
 
