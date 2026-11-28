@@ -11,6 +11,8 @@ export interface WatchItem {
   pair: string;
   token: string;
   symbol: string;
+  /** "BASE/QUOTE" as shown in the popup */
+  name: string;
   created: number | null;
   above: number | null;
   below: number | null;
@@ -26,7 +28,14 @@ export interface WatchItem {
   lastSetup: string | null;
   checked: number | null;
   addedAt: number;
+  /** what the last chart check found (v0.3 spec §8.5 sort) */
+  sig: WatchSig;
+  /** Buy below at the last check (USD) */
+  buyBelow: number | null;
 }
+
+export type WatchSig = 'entry' | 'wait' | 'no-trade' | 'incomplete' | null;
+const SIGS: WatchSig[] = ['entry', 'wait', 'no-trade', 'incomplete'];
 
 export interface BulkProgress {
   running: boolean;
@@ -88,6 +97,7 @@ export function normalizeItem(x: unknown): WatchItem | null {
     pair,
     token: s(r.token),
     symbol: s(r.symbol, '?') || '?',
+    name: s(r.name) || s(r.symbol, '?') || '?',
     created: fin(r.created),
     above: pos(r.above),
     below: pos(r.below),
@@ -101,6 +111,8 @@ export function normalizeItem(x: unknown): WatchItem | null {
     lastSetup: typeof r.lastSetup === 'string' ? r.lastSetup : null,
     checked: fin(r.checked),
     addedAt: fin(r.addedAt) ?? 0,
+    sig: SIGS.includes(r.sig as WatchSig) ? (r.sig as WatchSig) : null,
+    buyBelow: pos(r.buyBelow),
   };
 }
 
@@ -155,12 +167,15 @@ export function normalizeMeta(x: unknown): WlMeta {
 // 8 KB per key). What the scan writes every cycle (price, status…) stays on this computer.
 
 export const WATCH_PREFIX = 'w:';
-export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
-export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked'>;
+export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow'>;
 
 export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
-  const { id, chain, pair, token, symbol, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked } = w;
-  return { def: { id, chain, pair, token, symbol, created, above, below, setup, addedAt }, state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked } };
+  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow } = w;
+  return {
+    def: { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt },
+    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow },
+  };
 }
 
 /** defs from sync + scan state from this computer → the list, oldest first, de-duplicated, ≤ 50 */

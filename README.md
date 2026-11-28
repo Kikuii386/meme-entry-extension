@@ -42,10 +42,9 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 | ตารางมุมกราฟ (หน้า pair) | `Wait` / `Entry` / `Holding` / `No trade` / `Incomplete data` ไม่เกิน 6 แถว + ปุ่มลัด 1 ปุ่มแถวล่าง (`Watch` / `Entered` / `Sold 1/10` / `Closed`) · **คลิก** (หรือ Enter) เพื่อขยาย: ประวัติการกดของไม้, ผลกรอง 6 ข้อ, อายุข้อมูล, ปุ่ม `Watch`/`Unwatch` · `Entered` · `Sold 1/10` · `Closed` · `Edit entry` · `Undo` · `Run backtest` และสวิตช์ลูกศร · Escape เพื่อย่อ |
 | ป้ายมุมขวาล่าง | ขึ้นแทนตารางเมื่อหากราฟไม่เจอ กราฟเล็กเกิน หรือเลื่อนกราฟออกจอ |
 | บนกราฟ | เส้น `Buy below` (Wait) · Entry / `Stop −50%` (Entry, Holding) · `Breakeven` (Holding หลังขาย ≥ 1) · ลูกศรไม้ของคุณ (Holding เสมอ) · สวิตช์ในส่วนขยายของการ์ด: `Entry signals` / `Sell signals` / `Closed trades` (ค่าเริ่มต้น Off ใช้กับทุกเหรียญ) |
-| Popup → ⭐ Watchlist | วางหลาย CA/ลิงก์ทีเดียว, ตั้งราคาแจ้งเตือน ≥ / ≤ (เด้งครั้งเดียว), เปิด/ปิดแจ้ง setup, เลือก TF ต่อเหรียญ, สแกนตอนนี้, คัดลอกรายชื่อ CA |
-| Popup → 🧪 Backtest | ผล backtest ล่าสุด |
-| Popup → ⚙️ ตั้งค่า | Stop %, latency ของ backtest, **Telegram** (Bot token, Chat ID, `Send alerts from this computer`, `Send test`), Chrome notifications (ค่าเริ่มต้นปิด) · เกี่ยวกับ (แหล่งข้อมูล, ข้อจำกัด) |
-| Popup → 🩺 วินิจฉัย | error ล่าสุด 100 รายการ (เก็บในเครื่องเท่านั้น) · ปุ่ม **คัดลอกข้อมูลวินิจฉัย** ไว้วางให้คนช่วยดู |
+| Popup → `Holding` (เปิดมาเจอก่อน) | ไม้ที่ถือ: `RINGS/SOL  Sol  Sold 3/9  +18.2%` (% = ผลถ้าปิดตอนนี้ สุทธิ) · คำสั่งที่รอ (`Sell 1/10` / `Sell all` / `Stop hit`) แทน `Sold n/9` · กดแถว = เปิดหน้า pair · `Last scan 14:15` |
+| Popup → `Watching` | วาง**ลิงก์หน้า pair ของ Dexscreener เท่านั้น** (หลายลิงก์ได้ ตัดซ้ำ — วาง CA จะขึ้น `Paste a Dexscreener pair link`) · เรียง `Entry` → `Wait` ตามระยะถึง Buy below → `No trade (n)` พับไว้ · `Unwatch` โผล่ตอนชี้ · `38 of 50` · กด `Entered` แล้วเหรียญย้ายไป Holding (ไม่นับในโควตา) · `Closed` แล้วกลับมา (ถ้าเต็ม 50 การ์ดถามก่อน: `Close and remove` / `Cancel`) |
+| Popup → `Settings` | `Stop` %, Telegram (Bot token, Chat ID, `Send from this computer`, `Send test`, Chrome notifications), `Card opacity` · ลิงก์ `Backtest` / `Diagnostics` / `About` (หน้าย่อยมี `Back`) |
 
 ## เงื่อนไขเข้าออก (ค่าเริ่มต้นปัจจุบัน v0.2.0)
 

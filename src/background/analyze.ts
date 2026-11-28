@@ -51,6 +51,8 @@ export interface FullResult extends SafetyResult {
   watchId: string | null;
   /** the user's closed trades on this pair (the "Closed trades" arrows) */
   closedHere: ClosedTrade[];
+  /** Watching holds 50 coins and this one is not among them (Closed asks before dropping it) */
+  watchFull?: boolean;
 }
 
 export async function runSafety(inp: ParsedInput, _settings: Settings, priority: Priority = 'high'): Promise<SafetyResult> {

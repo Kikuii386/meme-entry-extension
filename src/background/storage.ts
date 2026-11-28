@@ -36,6 +36,8 @@ export const KEYS = {
   alertSent: 'alertSent',
   /** last Telegram send result, for diagnostics (no token) */
   tgStatus: 'telegramStatus',
+  /** per open trade: the pending rule and the last price, from the scan (popup Holding tab) */
+  holdState: 'holdState',
 } as const;
 
 export const ALERT_LOG_MAX = 100;

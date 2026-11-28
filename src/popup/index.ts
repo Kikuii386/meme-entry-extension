@@ -1,67 +1,45 @@
-import { fmtPrice } from '../core/format';
+// Popup (v0.3 spec §8.5): 320 px, three text tabs — Holding (opens first) · Watching · Settings —
+// and small links at the bottom of Settings to Backtest / Diagnostics / About (each with Back).
 import { normalizeSettings, type Settings } from '../core/settings';
+import { renderBacktest, type SavedBacktest } from '../shared/backtestView';
+import { diagText, type DiagInfo } from '../shared/diag';
 import { h, replaceChildren, type Child } from '../shared/dom';
-import { reportError, send } from '../shared/messages';
-import { chartCycleInfo, MAX_WL, normalizeList, normalizeMeta, type AlertLogEntry, type WatchItem, type WlMeta } from '../shared/watch';
-import { renderBacktestTab } from './backtestTab';
-import { diagText, renderDiagTab, type DiagState } from './diagTab';
-import { renderSettingsTab } from './settingsTab';
+import { reportError, send, type PopupState, type TelegramView } from '../shared/messages';
+import { MAX_WL } from '../shared/watch';
+import { holdingRows, lastScanText, watchingRows, type PopRow } from './model';
+import { renderAbout, renderSettings } from './settingsTab';
 
-type Tab = 'watch' | 'backtest' | 'settings' | 'diag';
-const TABS: Tab[] = ['watch', 'backtest', 'settings', 'diag'];
+type Tab = 'holding' | 'watching' | 'settings';
+type Page = 'backtest' | 'diag' | 'about' | null;
+const TABS: [Tab, string][] = [['holding', 'Holding'], ['watching', 'Watching'], ['settings', 'Settings']];
 
 const S = {
-  tab: 'watch' as Tab,
+  tab: 'holding' as Tab,
+  page: null as Page,
+  state: null as PopupState | null,
   settings: normalizeSettings(undefined),
-  list: [] as WatchItem[],
-  meta: null as WlMeta | null,
-  log: [] as AlertLogEntry[],
-  backtest: null as unknown,
-  bulkText: '',
-  msg: '' as string,
-  msgIsBulk: false,
-  clearArmed: false,
-  diag: { info: null, error: '', msg: '' } as DiagState,
+  tg: null as TelegramView | null,
+  backtest: null as SavedBacktest | null,
+  diag: null as DiagInfo | null,
+  paste: '',
+  msg: '',
+  showNoTrade: false,
 };
 
 const app = document.getElementById('app')!;
 
 async function loadAll(): Promise<void> {
-  const r = await chrome.storage.local.get(['watchlistMeta', 'alertLog', 'lastBacktest', 'popupTab']);
-  S.settings = normalizeSettings((await chrome.storage.sync.get('settings')).settings);
-  S.list = normalizeList(await send({ type: 'wl:list' }).catch(() => []));
-  S.meta = r.watchlistMeta ? normalizeMeta(r.watchlistMeta) : null;
-  S.log = Array.isArray(r.alertLog) ? r.alertLog : [];
-  S.backtest = r.lastBacktest ?? null;
-  if (TABS.includes(r.popupTab as Tab)) S.tab = r.popupTab as Tab;
-  if (S.tab === 'diag') await loadDiag();
-  if (S.msgIsBulk && S.meta?.bulk && !S.meta.bulk.running) {
-    S.msg = ''; // the progress line now shows the final result
-    S.msgIsBulk = false;
-  }
-}
-
-async function loadDiag(): Promise<void> {
-  try {
-    S.diag.info = await send({ type: 'diag:get' });
-    S.diag.error = '';
-  } catch (e) {
-    S.diag.error = `โหลดข้อมูลวินิจฉัยไม่ได้: ${e instanceof Error ? e.message : String(e)}`;
-  }
-}
-
-async function copyDiag(): Promise<void> {
-  await loadDiag();
-  if (!S.diag.info) return render();
-  const txt = diagText(S.diag.info);
-  try {
-    await navigator.clipboard.writeText(txt);
-    S.diag.msg = 'คัดลอกแล้ว — วางในแชท/issue ได้เลย';
-  } catch {
-    S.bulkText = txt;
-    S.diag.msg = 'คัดลอกอัตโนมัติไม่ได้ — ใส่ไว้ในช่อง "เพิ่มหลายเหรียญ" ของแท็บ Watchlist แล้ว';
-  }
-  render();
+  const [state, sync, local, tg] = await Promise.all([
+    send({ type: 'pop:state' }).catch(() => null),
+    chrome.storage.sync.get('settings'),
+    chrome.storage.local.get(['lastBacktest', 'popupTab']),
+    send({ type: 'tg:get' }).catch(() => null),
+  ]);
+  S.state = state;
+  S.settings = normalizeSettings(sync.settings);
+  S.tg = tg;
+  S.backtest = (local.lastBacktest as SavedBacktest | undefined)?.report ? (local.lastBacktest as SavedBacktest) : null;
+  if (!S.page && TABS.some(([t]) => t === local.popupTab)) S.tab = local.popupTab as Tab;
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
@@ -69,17 +47,122 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   try {
     await chrome.storage.sync.set({ settings: S.settings });
   } catch (e) {
-    S.msg = `บันทึกการตั้งค่าไม่ได้: ${e instanceof Error ? e.message : String(e)}`;
+    S.msg = e instanceof Error ? e.message : String(e);
     reportError('popup: settings', e);
     render();
   }
 }
 
-// Re-render on storage changes, but never while the user is typing (it would steal focus).
+const open = (url: string) => void chrome.tabs.create({ url });
+
+function table(rows: PopRow[], opts: { unwatch?: boolean } = {}): HTMLElement {
+  return h('table', null, rows.map((r) => h('tr', { class: 'row', on: { click: () => open(r.url) } },
+    h('td', { title: r.name }, r.name),
+    h('td', { class: 'c' }, r.chain),
+    h('td', { class: `s ${r.status.tone ?? ''}` }, r.status.text),
+    opts.unwatch && r.watchId
+      ? h('td', { class: 'v' },
+        h('span', { class: `${r.value.tone ?? ''}` }, r.value.text),
+        h('button', { class: 'hover', style: 'margin-left:6px', on: { click: (e) => { e.stopPropagation(); void send({ type: 'wl:remove', id: r.watchId! }); } } }, 'Unwatch'))
+      : h('td', { class: `v ${r.value.tone ?? ''}` }, r.value.text))));
+}
+
+function renderHolding(): Child {
+  const rows = holdingRows(S.state?.holdings ?? []);
+  return [
+    rows.length ? table(rows) : h('p', { class: 'note' }, 'No trades held'),
+    h('p', { class: 'note line' }, lastScanText(S.state?.lastScan ?? null)),
+  ];
+}
+
+async function addLinks(): Promise<void> {
+  try {
+    const r = await send({ type: 'wl:addLinks', text: S.paste });
+    S.msg = r.rejected.length ? 'Paste a Dexscreener pair link' : r.queued ? `Adding ${r.queued}` : '';
+    if (!r.rejected.length) S.paste = '';
+  } catch (e) {
+    S.msg = e instanceof Error ? e.message : String(e);
+  }
+  render();
+}
+
+function renderWatching(): Child {
+  const list = S.state?.list ?? [];
+  const { rows, noTrade } = watchingRows(list);
+  const input = h('textarea', { rows: 1, placeholder: 'Paste Dexscreener pair links', value: S.paste, on: { input: (e) => (S.paste = (e.target as HTMLTextAreaElement).value) } });
+  return [
+    h('div', { class: 'add' }, input, h('button', { disabled: list.length >= MAX_WL, on: { click: () => void addLinks() } }, 'Add')),
+    S.msg ? h('p', { class: 'note' }, S.msg) : null,
+    rows.length || noTrade.length ? table(rows, { unwatch: true }) : h('p', { class: 'note' }, 'Nothing watched yet'),
+    noTrade.length
+      ? h('p', null, h('button', { on: { click: () => { S.showNoTrade = !S.showNoTrade; render(); } } }, `No trade (${noTrade.length})`))
+      : null,
+    S.showNoTrade && noTrade.length ? table(noTrade, { unwatch: true }) : null,
+    h('p', { class: 'note line' }, `${list.length} of ${MAX_WL}`),
+  ];
+}
+
+async function loadDiag(): Promise<void> {
+  S.diag = await send({ type: 'diag:get' }).catch(() => null);
+}
+
+function renderPage(p: NonNullable<Page>): Child {
+  const back = h('nav', null, h('button', { on: { click: () => { S.page = null; render(); } } }, 'Back'), h('span', { class: 'muted' }, p === 'backtest' ? 'Backtest' : p === 'diag' ? 'Diagnostics' : 'About'));
+  let body: Child;
+  if (p === 'backtest') {
+    body = S.backtest ? h('div', { class: 'bt' }, renderBacktest(S.backtest)) : h('p', { class: 'note' }, 'No backtest yet — open a pair on Dexscreener, expand the card, press Run backtest');
+  } else if (p === 'diag') {
+    const d = S.diag;
+    body = [
+      h('div', { class: 'links' },
+        h('button', { disabled: !d, on: { click: () => void copyDiag() } }, 'Copy'),
+        h('button', { disabled: !d?.errors.length, on: { click: () => void send({ type: 'diag:clear' }).then(loadDiag).then(render) } }, 'Clear log'),
+        S.msg ? h('span', { class: 'note' }, S.msg) : null),
+      d ? h('p', { class: 'note' }, `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}`) : h('p', { class: 'note' }, 'Loading'),
+      d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
+      h('div', { class: 'log' }, (d?.errors ?? []).map((e) =>
+        h('div', null, h('span', { class: 'muted' }, new Date(e.last).toLocaleString('en-GB')), ` ${e.source}  ${e.message}${e.count > 1 ? `  ×${e.count}` : ''}`))),
+    ];
+  } else body = renderAbout();
+  return [back, h('main', null, body)];
+}
+
+async function copyDiag(): Promise<void> {
+  await loadDiag();
+  if (!S.diag) return;
+  try {
+    await navigator.clipboard.writeText(diagText(S.diag));
+    S.msg = 'Copied';
+  } catch {
+    S.msg = 'Copy failed';
+  }
+  render();
+}
+
+function render(): void {
+  if (S.page) {
+    replaceChildren(app, ...([renderPage(S.page)].flat() as Node[]));
+    return;
+  }
+  const nav = h('nav', null, TABS.map(([t, label]) => h('button', {
+    class: S.tab === t ? 'on' : '',
+    on: { click: () => { S.tab = t; S.msg = ''; void chrome.storage.local.set({ popupTab: t }).catch(() => undefined); render(); } },
+  }, label)));
+  const body = S.tab === 'holding' ? renderHolding() : S.tab === 'watching' ? renderWatching()
+    : renderSettings(S.settings, S.tg, {
+      save: (p) => void saveSettings(p),
+      tg: (p) => void send({ type: 'tg:save', ...p }).then((v) => { S.tg = v; S.msg = ''; render(); }, (e: unknown) => { S.msg = String(e instanceof Error ? e.message : e); render(); }),
+      test: () => void send({ type: 'tg:test' }).then((v) => { S.tg = v; S.msg = 'Test sent'; render(); }, (e: unknown) => { S.msg = String(e instanceof Error ? e.message : e); render(); }),
+      page: (p) => { S.page = p; S.msg = ''; if (p === 'diag') void loadDiag().then(render); render(); },
+    }, S.msg);
+  replaceChildren(app, nav, h('main', null, body));
+}
+
+// Re-render on storage changes, never while the user is typing (it would steal focus).
 let pending = false;
 function rerender(): void {
   const a = document.activeElement;
-  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a !== document.body) {
+  if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) {
     pending = true;
     return;
   }
@@ -87,176 +170,9 @@ function rerender(): void {
   render();
 }
 document.addEventListener('focusout', () => setTimeout(() => pending && rerender(), 0));
-chrome.storage.onChanged.addListener((_c, area) => {
-  if (area !== 'local' && area !== 'sync') return;
-  void loadAll().then(rerender);
-});
+chrome.storage.onChanged.addListener(() => void loadAll().then(rerender));
 
-function render(): void {
-  const tabBtn = (t: Tab, label: string) =>
-    h('button', {
-      class: S.tab === t ? 'on' : '',
-      on: {
-        click: () => {
-          S.tab = t;
-          void chrome.storage.local.set({ popupTab: t }).catch(() => undefined);
-          if (t === 'diag') void loadDiag().then(render);
-          render();
-        },
-      },
-    }, label);
-  let body: Child;
-  if (S.tab === 'watch') body = renderWatch();
-  else if (S.tab === 'backtest') body = renderBacktestTab(S.backtest);
-  else if (S.tab === 'diag') {
-    body = renderDiagTab(S.diag, {
-      copy: () => void copyDiag(),
-      clear: () => void send({ type: 'diag:clear' }).then(loadDiag).then(render),
-      reload: () => void loadDiag().then(render),
-    });
-  } else body = renderSettingsTab(S.settings, saveSettings);
-  replaceChildren(app,
-    h('header', null,
-      Object.assign(h('img'), { src: 'icons/icon32.png', alt: '' }),
-      h('b', null, 'Meme ', h('span', null, 'Entry')),
-      h('nav', null, tabBtn('watch', '⭐ Watchlist'), tabBtn('backtest', '🧪 Backtest'), tabBtn('settings', '⚙️ ตั้งค่า'), tabBtn('diag', '🩺 วินิจฉัย')),
-    ),
-    h('main', null, body, h('div', { class: 'note' }, '⚠️ ไม่ใช่คำแนะนำทางการเงิน — ใช้เงินที่เสียได้เท่านั้น')),
-  );
-}
-
-// ---------------- watchlist tab ----------------
-
-function renderWatch(): Child {
-  const m = S.meta;
-  const iv = S.settings.scanIntervalMin;
-  const eligible = S.list.filter((w) => w.setup && w.safe !== 'fail').length;
-  const bulk = m?.bulk;
-  const scanLine = m?.scanning
-    ? [h('span', { class: 'spin' }), ' ', m.scanStatus || 'กำลังสแกน…']
-    : m?.scanStatus
-      ? m.scanStatus
-      : m?.lastScan
-        ? `สแกนล่าสุด ${new Date(m.lastScan).toLocaleTimeString('th-TH')}`
-        : 'ยังไม่ได้สแกน';
-
-  const ivSel = h('select', { on: { change: (e) => void saveSettings({ scanIntervalMin: Number((e.target as HTMLSelectElement).value) as 1 | 2 | 5 }) } },
-    ...[1, 2, 5].map((n) => {
-      const o = h('option', { value: String(n) }, `${n} นาที`);
-      o.selected = n === iv;
-      return o;
-    }));
-
-  return [
-    h('div', { class: 'card' },
-      h('h2', null, '➕ เพิ่มหลายเหรียญ'),
-      h('textarea', {
-        rows: 3, value: S.bulkText,
-        placeholder: 'วาง CA หรือลิงก์ Dexscreener — บรรทัดละตัว หรือคั่นด้วยเว้นวรรค / จุลภาค',
-        on: { input: (e) => (S.bulkText = (e.target as HTMLTextAreaElement).value) },
-      }),
-      h('div', { class: 'row', style: 'margin-top:6px' },
-        h('button', { class: 'primary', disabled: !!bulk?.running, on: { click: () => void doBulk() } }, 'เพิ่มทั้งหมด + เช็คความปลอดภัย'),
-        bulk?.running
-          ? h('span', { class: 'note' }, h('span', { class: 'spin' }), ` ${bulk.done}/${bulk.total} กำลังเช็ค ${bulk.current}`)
-          : bulk && bulk.total
-            ? h('span', { class: 'note' }, `เพิ่ม ${bulk.added}` + (bulk.skipped ? ` · ข้าม ${bulk.skipped} (ซ้ำ/เต็ม)` : '') + (bulk.failed.length ? ` · หาไม่เจอ ${bulk.failed.length}: ${bulk.failed.join(', ')}` : ''))
-            : null,
-        S.msg ? h('span', { class: 'note' }, S.msg) : null,
-      ),
-    ),
-    h('div', { class: 'card' },
-      h('h2', null, `⭐ Watchlist (${S.list.length}/${MAX_WL})`),
-      h('div', { class: 'row', style: 'margin-bottom:6px' },
-        h('label', { class: 'note' }, 'สแกนทุก '), ivSel,
-        h('button', { disabled: !!m?.scanning || !S.list.length, on: { click: () => void send({ type: 'wl:scanNow' }) } }, 'สแกนตอนนี้'),
-        h('button', { disabled: !S.list.length, on: { click: () => void copyCAs() } }, '📋 คัดลอกรายชื่อ CA'),
-        h('button', { disabled: !S.list.length, on: { click: () => void clearAll() } }, S.clearArmed ? 'กดอีกครั้งเพื่อยืนยัน' : 'ล้าง'),
-        h('span', { class: 'note' }, scanLine),
-      ),
-      h('div', { class: 'note', style: 'margin-bottom:6px' }, chartCycleInfo(S.list.length, eligible, iv)),
-      S.list.length ? renderTable() : h('div', { class: 'note' }, 'ยังไม่มีเหรียญ — วาง CA ด้านบน หรือกด Add to watchlist ในตารางมุมกราฟบนหน้า Dexscreener'),
-    ),
-    h('div', { class: 'card' },
-      h('h2', null, '🔔 แจ้งเตือนล่าสุด'),
-      S.log.length
-        ? h('div', { class: 'log' }, S.log.slice(0, 50).map((x) =>
-          h('div', null, h('span', { class: 'note' }, new Date(x.at).toLocaleString('th-TH')), ' ', h('b', null, x.title), ' — ', x.body)))
-        : h('div', { class: 'note' }, 'ยังไม่มี'),
-      h('div', { class: 'note', style: 'margin-top:6px' },
-        'สแกนเบื้องหลังแม้ปิด popup (ต้องเปิด Chrome ไว้) · แจ้งเตือนราคาเด้งครั้งเดียวแล้วล้างค่า · สัญญาณกราฟเช็ควนทีละเหรียญเพราะ GeckoTerminal จำกัด ~10 ครั้ง/นาที'),
-    ),
-  ];
-}
-
-function renderTable(): HTMLElement {
-  const sIcon: Record<string, string> = { pass: '✅', warn: '⚠️', fail: '❌' };
-  const num = (w: WatchItem, k: 'above' | 'below') =>
-    h('input', {
-      type: 'number', step: 'any', placeholder: 'ราคา', value: w[k] == null ? '' : String(w[k]),
-      on: {
-        change: (e) => {
-          const v = (e.target as HTMLInputElement).value;
-          void send({ type: 'wl:update', id: w.id, patch: { [k]: v === '' ? null : Number(v) } });
-        },
-      },
-    });
-  return h('div', { style: 'overflow-x:auto' }, h('table', null,
-    h('thead', null, h('tr', null,
-      h('th', null, 'เหรียญ'), h('th', { class: 'num' }, 'ราคา'), h('th', { class: 'num' }, '24h'), h('th', null, 'ปลอดภัย'),
-      h('th', null, 'สัญญาณกราฟ'), h('th', null, 'แจ้ง ≥'), h('th', null, 'แจ้ง ≤'), h('th', { title: 'แจ้งเมื่อเกิดสัญญาณ Drop 15m' }, '🔔'), h('th', null, ''))),
-    h('tbody', null, S.list.map((w) => h('tr', { class: w.safe === 'fail' ? 'unsafe' : w.hot ? 'hot' : '' },
-      h('td', { class: 'sym' }, h('a', { class: 'sym', href: `https://dexscreener.com/${encodeURIComponent(w.chain)}/${encodeURIComponent(w.pair)}` }, w.symbol), h('span', { class: 'note' }, w.chain)),
-      h('td', { class: 'num mono' }, w.last ? fmtPrice(w.last) : '–'),
-      h('td', { class: 'num' }, w.ch24 == null ? '–' : h('span', { class: w.ch24 >= 0 ? 'pos' : 'neg' }, `${w.ch24 >= 0 ? '+' : ''}${Math.round(w.ch24)}%`)),
-      h('td', { title: w.safeNote }, w.safe ? sIcon[w.safe] : '…'),
-      h('td', { class: 'status', title: w.checked ? `เช็คล่าสุด ${new Date(w.checked).toLocaleTimeString('th-TH')}` : '' }, w.status || '–'),
-      h('td', null, num(w, 'above')),
-      h('td', null, num(w, 'below')),
-      h('td', null, h('input', { type: 'checkbox', checked: w.setup, on: { change: (e) => void send({ type: 'wl:update', id: w.id, patch: { setup: (e.target as HTMLInputElement).checked } }) } })),
-      h('td', null, h('button', { class: 'small', title: 'ลบ', on: { click: () => void send({ type: 'wl:remove', id: w.id }) } }, '✕')),
-    )))));
-}
-
-async function doBulk(): Promise<void> {
-  try {
-    const r = await send({ type: 'wl:bulkAdd', text: S.bulkText });
-    S.bulkText = '';
-    S.msg = `รับ ${r.queued} รายการ — กำลังเช็คทีละตัว (ปิด popup ได้)`;
-    S.msgIsBulk = true;
-  } catch (e) {
-    S.msg = e instanceof Error ? e.message : String(e);
-  }
-  render();
-}
-
-async function copyCAs(): Promise<void> {
-  S.msgIsBulk = false;
-  const txt = S.list.map((w) => w.token).join('\n');
-  try {
-    await navigator.clipboard.writeText(txt);
-    S.msg = `คัดลอก ${S.list.length} CA แล้ว`;
-  } catch {
-    S.bulkText = txt;
-    S.msg = 'คัดลอกอัตโนมัติไม่ได้ — ใส่รายชื่อไว้ในช่องด้านบนให้แล้ว';
-  }
-  render();
-}
-
-async function clearAll(): Promise<void> {
-  if (!S.clearArmed) {
-    S.clearArmed = true;
-    render();
-    setTimeout(() => { S.clearArmed = false; render(); }, 4000);
-    return;
-  }
-  S.clearArmed = false;
-  await send({ type: 'wl:clear' });
-}
-
-window.addEventListener('error', (ev) => reportError('popup', ev.error ?? ev.message));
-window.addEventListener('unhandledrejection', (ev) => reportError('popup (unhandled)', ev.reason));
-void loadAll().then(render, (e) => {
+loadAll().then(render, (e) => {
   reportError('popup: load', e);
   render();
 });

@@ -61,7 +61,8 @@ export type TradeAction =
   | { kind: 'sold'; id: string; px: number }
   | { kind: 'edit'; id: string; entry: number }
   | { kind: 'undo'; id: string }
-  | { kind: 'close'; id: string; px: number };
+  /** `rewatch: false` = Watching is full and the user chose to drop the coin (v0.3 spec §8.5) */
+  | { kind: 'close'; id: string; px: number; rewatch?: boolean };
 
 export interface TradeOutcome {
   trade: UserTrade | null;

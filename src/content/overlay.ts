@@ -27,7 +27,8 @@ export const TOGGLE_ROWS: [keyof ArrowToggles, string][] = [['entry', 'Entry sig
 
 /** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
 export interface Editing {
-  kind: 'entered' | 'edit';
+  /** `confirm-close`: Watching is full — closing would drop the coin, so ask first (v0.3 spec §8.5) */
+  kind: 'entered' | 'edit' | 'confirm-close';
   value: string;
 }
 
@@ -265,6 +266,10 @@ export class Overlay {
   }
 
   private press(a: Action): void {
+    if (a === 'closed' && this.state.full?.watchFull) {
+      this.set({ editing: { kind: 'confirm-close', value: '' } });
+      return;
+    }
     if (a === 'entered' || a === 'edit') {
       const s = this.state;
       const px = a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price;
@@ -277,6 +282,12 @@ export class Overlay {
   /** the bottom row of the card: one shortcut button, or the entry-price box while editing */
   private renderShortcut(): HTMLElement | null {
     const s = this.state;
+    if (s.editing?.kind === 'confirm-close') {
+      return h('div', { class: 'acts edit' },
+        h('span', { class: 'muted' }, 'Watching full'),
+        h('button', { on: { click: () => { this.set({ editing: null }); this.cb.onAction('closeDrop'); } } }, ACTION_LABEL.closeDrop),
+        h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
+    }
     if (s.editing) {
       const ed = s.editing;
       const input = h('input', { type: 'text', value: ed.value, title: 'Entry price' });
@@ -288,7 +299,7 @@ export class Overlay {
           return;
         }
         this.set({ editing: null });
-        this.cb.onAction(ed.kind, v);
+        this.cb.onAction(ed.kind as 'entered' | 'edit', v);
       };
       input.addEventListener('keydown', (e) => {
         e.stopPropagation();

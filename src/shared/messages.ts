@@ -2,6 +2,7 @@ import type { FullResult, SafetyResult } from '../background/analyze';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
 import type { WatchItem } from './watch';
+import type { UserTrade } from './trades';
 import type { TradeAction, TradeOutcome } from '../background/trades';
 
 /** what the popup sees of the Telegram setup (the token only masked) */
@@ -11,6 +12,21 @@ export interface TelegramView {
   ready: boolean;
   sendFromHere: boolean;
   status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null };
+}
+
+/** what the scan last saw for an open trade */
+export interface HoldState {
+  pending: 'sell1' | 'sellAll' | 'stop' | null;
+  /** last price (USD) */
+  price: number;
+  at: number;
+}
+
+/** everything the popup shows */
+export interface PopupState {
+  holdings: { trade: UserTrade; state: HoldState | null }[];
+  list: WatchItem[];
+  lastScan: number | null;
 }
 
 export interface PairRef {
@@ -24,6 +40,8 @@ export type Request =
   | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'wl:list' }
+  | { type: 'pop:state' }
+  | { type: 'wl:addLinks'; text: string }
   | { type: 'trade:act'; action: TradeAction }
   | { type: 'tg:get' }
   | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
@@ -45,6 +63,8 @@ export type ResultOf<R extends Request['type']> =
   R extends 'analyze:full' ? FullResult :
   R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' } :
   R extends 'wl:list' ? WatchItem[] :
+  R extends 'pop:state' ? PopupState :
+  R extends 'wl:addLinks' ? { queued: number; rejected: string[] } :
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :

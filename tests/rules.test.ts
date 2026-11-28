@@ -13,7 +13,7 @@ import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, normalizeSettings, STOP_PCT } from '../src/core/settings';
 import { analyzeChart } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
-import { renderSettingsTab } from '../src/popup/settingsTab';
+import { renderSettings } from '../src/popup/settingsTab';
 import { dropSeries, fixture, swingSeries } from './helpers';
 
 const COST = 0.015; // 1.5% per leg
@@ -257,7 +257,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
 
   it('the settings tab has no position-size field', () => {
     const root = document.createElement('div');
-    const out = renderSettingsTab(DEFAULT_SETTINGS, async () => {});
+    const out = renderSettings(DEFAULT_SETTINGS, null, { save() {}, tg() {}, test() {}, page() {} });
     root.append(...(Array.isArray(out) ? out : [out]).filter((x): x is Node => x instanceof Node));
     expect(root.querySelectorAll('input').length).toBeGreaterThan(0);
     expect(root.textContent).not.toMatch(/ขนาดไม้|USD/);

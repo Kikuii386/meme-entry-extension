@@ -8,13 +8,14 @@
 //  - notification ids are derived from the alert, so a repeat replaces instead of duplicating
 
 import { fmtPrice } from '../core/format';
-import { parseMany, type ParsedInput } from '../core/parse';
+import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay } from '../core/strategy';
 import { fmtSignedPct } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
-import { exitEvents } from '../core/exits';
+import { exitEvents, exitStatus } from '../core/exits';
+import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import { entryText, sell1Text, sellAllText, stopText } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
@@ -151,6 +152,7 @@ function makeItem(pair: DexPair): WatchItem {
     pair: pair.pairAddress,
     token: pair.baseToken.address,
     symbol: pair.baseToken.symbol,
+    name: `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}`,
     created: pair.pairCreatedAt ?? null,
     above: null,
     below: null,
@@ -164,6 +166,8 @@ function makeItem(pair: DexPair): WatchItem {
     lastSetup: null,
     checked: null,
     addedAt: Date.now(),
+    sig: null,
+    buyBelow: null,
   };
 }
 
@@ -201,6 +205,18 @@ const short = (a: string) => a.slice(0, 6) + '…';
 export async function bulkAdd(text: string): Promise<{ queued: number }> {
   const inputs = parseMany(text);
   if (!inputs.length) throw new Error('ไม่พบ CA หรือลิงก์ที่ถูกต้อง');
+  return queueInputs(inputs);
+}
+
+/** Watching: Dexscreener pair links only (v0.3 spec §8.5); anything else is handed back, never guessed. */
+export async function addLinks(text: string): Promise<{ queued: number; rejected: string[] }> {
+  const { refs, rejected } = parsePairLinks(text);
+  if (!refs.length) return { queued: 0, rejected };
+  const r = await queueInputs(refs.map((x) => ({ type: 'pair' as const, chain: x.chain, addr: x.pair })));
+  return { ...r, rejected };
+}
+
+async function queueInputs(inputs: ParsedInput[]): Promise<{ queued: number }> {
   await locked(async () => {
     const m = await getMeta();
     if (m.bulk?.pending.length) throw new Error('กำลังเพิ่มชุดก่อนหน้าอยู่');
@@ -338,6 +354,8 @@ export async function scan(): Promise<void> {
         x.status = res.status;
         x.hot = res.hot;
         x.checked = Date.now();
+        x.sig = res.sig ?? 'incomplete';
+        x.buyBelow = res.buyBelow ?? null;
         if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
         x.lastSetup = res.setupKey;
         return res.alert ?? null;
@@ -363,6 +381,8 @@ interface ChartCheck {
   hot: boolean;
   setupKey?: string;
   alert?: Alert;
+  sig?: WatchItem['sig'];
+  buyBelow?: number | null;
 }
 
 /**
@@ -372,6 +392,7 @@ interface ChartCheck {
 export async function scanHoldings(settings: Settings): Promise<number> {
   const trades = await openTrades();
   const stopFrac = settings.stopPct / 100;
+  const holdState: Record<string, HoldState> = {};
   let n = 0;
   for (const t of trades) {
     try {
@@ -381,6 +402,9 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       if (cs.length < 2) continue;
       const rsi = rsiArr(cs.map((x) => x.c), 14);
       const ref = { chain: t.chain, pair: t.pair };
+      // what the popup's Holding tab shows: the pending rule and the price for "if closed now"
+      const st = exitStatus(cs, rsi, toHeld(t), stopFrac);
+      holdState[t.id] = { pending: st.pending?.kind ?? null, price: cs[cs.length - 1].c, at: Date.now() };
       for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
         const text = ev.kind === 'sell1'
           ? sell1Text(t.symbol, ev.t, ev.rsi ?? 0, t.sold.length)
@@ -391,6 +415,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       void logError('scan: holding', e, t.symbol);
     }
   }
+  await safeSet({ [KEYS.holdState]: holdState });
   return n;
 }
 
@@ -401,10 +426,10 @@ export async function scanHoldings(settings: Settings): Promise<number> {
 export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): Promise<ChartCheck> {
   try {
     const { value: cs } = await fetchCandles(w.chain, w.pair, '15m', 'low');
-    if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false };
+    if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
     const ch = analyzeChart(cs);
-    if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false };
-    if (ch.stale) return { status: 'ไม่มีการเทรดช่วงหลัง', hot: false };
+    if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };
+    if (ch.stale) return { status: 'ไม่มีการเทรดช่วงหลัง', hot: false, sig: 'wait', buyBelow: ch.drop?.buyBelow ?? null };
     const d = ch.drop!;
     const sig = ch.todaySignal;
     // ❔ in the filters or thin candles: still shown / notified, but never as a clean ✅ (fail-safe)
@@ -413,12 +438,14 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): 
     const status = ch.entry
       ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
       : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
-    if (!sig) return { status, hot: !!ch.entry };
+    const state = { sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'], buyBelow: d.buyBelow };
+    if (!sig) return { status, hot: !!ch.entry, ...state };
     const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
     const key = `drop@${bkkDay(sig.t)}`;
     return {
       status,
       hot: !!ch.entry,
+      ...state,
       setupKey: key,
       alert: {
         key: `${w.pair}|${sig.t}|entry`,
@@ -427,6 +454,6 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): 
       },
     };
   } catch (e) {
-    return { status: e instanceof HttpError && e.status === 429 ? '❔ API กราฟเต็มโควต้า — รอรอบหน้า' : `❔ ดึงกราฟไม่ได้ (${errMsg(e)})`, hot: false };
+    return { status: e instanceof HttpError && e.status === 429 ? '❔ API กราฟเต็มโควต้า — รอรอบหน้า' : `❔ ดึงกราฟไม่ได้ (${errMsg(e)})`, hot: false, sig: 'incomplete' };
   }
 }

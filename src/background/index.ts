@@ -5,7 +5,7 @@
 import { parseChartPayload, type ChartPayload } from '../core/chartData';
 import type { ParsedInput } from '../core/parse';
 import type { DiagInfo } from '../shared/diag';
-import type { PairRef, Request, Response } from '../shared/messages';
+import type { HoldState, PairRef, PopupState, Request, Response } from '../shared/messages';
 import { normalizeMeta } from '../shared/watch';
 import { runFull, runSafety } from './analyze';
 import { cache, queues } from './api';
@@ -14,9 +14,10 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, runMigrations } from './storage';
 import {
-  addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
-import { applyTrade, closedTrades, mergeRecentIntoHistory, TRADE_PREFIX, tradeFor } from './trades';
+import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, TRADE_PREFIX, tradeFor } from './trades';
+import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
@@ -58,6 +59,13 @@ for (const q of Object.values(queues)) {
       busy = 0;
     }
   };
+}
+
+async function popupState(): Promise<PopupState> {
+  const r = await chrome.storage.local.get([KEYS.holdState, KEYS.wlMeta]);
+  const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
+  const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
+  return { holdings, list: await getList(), lastScan: normalizeMeta(r[KEYS.wlMeta]).lastScan };
 }
 
 /** what the popup may see of the Telegram setup — the token only masked */
@@ -106,14 +114,30 @@ async function handle(req: Request): Promise<unknown> {
       const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held);
       const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
       const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
-      return { ...res, watchId: w?.id ?? null, closedHere };
+      return { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
     }
     case 'wl:add':
       return addRef(req.ref);
     case 'wl:list':
       return getList();
-    case 'trade:act':
-      return applyTrade(req.action);
+    case 'trade:act': {
+      const out = await applyTrade(req.action);
+      const a = req.action;
+      if (a.kind === 'enter') {
+        // Watching → Holding: a held coin is not counted in the 50 (v0.3 spec §8.5)
+        const w = (await getList()).find((x) => x.chain === a.ref.chain && x.pair.toLowerCase() === a.ref.pair.toLowerCase());
+        if (w) await removeItem(w.id);
+      }
+      if (a.kind === 'close' && out.closed && a.rewatch !== false) {
+        // back to Watching (the card asked first when it was full)
+        await addRef({ chain: out.closed.chain, pair: out.closed.pair }).catch((e) => void logError('watchlist', e));
+      }
+      return out;
+    }
+    case 'pop:state':
+      return popupState();
+    case 'wl:addLinks':
+      return addLinks(req.text);
     case 'tg:get':
       return telegramView();
     case 'tg:save': {
@@ -190,3 +214,5 @@ scope.addEventListener?.('error', (ev) => void logError('worker (error)', (ev as
 
 /** for tests: resolves once start-up (migration + recovery) is done */
 export const whenReady = () => ready;
+/** for tests: the message handler */
+export const handleForTests = handle;

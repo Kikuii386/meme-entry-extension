@@ -206,7 +206,7 @@ async function backtest(): Promise<void> {
 }
 
 const ACTION_FAILED: Record<Action, string> = {
-  watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed',
+  watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed', closeDrop: 'Closed failed',
   edit: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
 };
 
@@ -241,7 +241,7 @@ async function act(a: Action, value?: number): Promise<void> {
       await send({ type: 'trade:act', action: { kind: 'undo', id } });
     } else {
       if (!px) return;
-      await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px } });
+      await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px, rewatch: a !== 'closeDrop' } });
     }
   } catch (e) {
     if (sameRef(ref, current)) overlay.set({ note: ACTION_FAILED[a] });

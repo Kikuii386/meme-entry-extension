@@ -325,7 +325,8 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   });
 
   it('Breakeven appears once a part was sold', async () => {
-    const r = await holding({ sold: [{ t: Date.now() - 60_000, px: 1 }] });
+    // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell all
+    const r = await holding({ sold: [{ t: Date.now(), px: 1 }] });
     const L = lines(tableModel(r));
     expect(L[0]).toBe('Holding | Sold 1/9');
     expect(L[3]).toBe(`Breakeven | ${L[1].split(' | ')[1]}`);
@@ -363,7 +364,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   });
 
   it('expanded buttons per state; Undo is off when there is nothing to undo; the trade\'s presses are listed', async () => {
-    const r = await holding({ sold: [{ t: Date.now() - 60_000, px: 0.9 }], undo: null });
+    const r = await holding({ sold: [{ t: Date.now(), px: 0.9 }], undo: null });
     expect(expandedActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed', disabled: false }, { action: 'edit' }, { action: 'undo', disabled: true }]);
     const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
     expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Entered \\| ${NUM} \\| \\d{2}:\\d{2}$`)));
@@ -395,6 +396,22 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(ov.state.expanded).toBe(false);
     ov.destroy();
     iframe.remove();
+  });
+
+  it('Closed when Watching is full: the card asks first — Close and remove, or Cancel', async () => {
+    const r = { ...(await holding()), watchFull: true };
+    const got: string[] = [];
+    const ov = new Overlay({ onAction: (a) => got.push(a), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Closed')!.click();
+    expect(got).toEqual([]);
+    expect(ov.element.querySelector('.acts.edit')!.textContent).toBe('Watching fullClose and removeCancel');
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Close and remove')!.click();
+    expect(got).toEqual(['closeDrop']);
+    ov.set({ full: { ...r, watchFull: false } });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Closed')!.click();
+    expect(got).toEqual(['closeDrop', 'closed']);
+    ov.destroy();
   });
 
   it('Entered opens a price box with the current price; Confirm sends it, Cancel closes, a bad value is refused', async () => {

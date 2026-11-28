@@ -17,9 +17,9 @@ export type Tone = 'up' | 'down' | 'wait' | 'muted';
 export type State = 'entry' | 'wait' | 'holding' | 'no-trade' | 'incomplete';
 
 /** buttons on the card (v0.3 spec §5) — text only, `--muted` → `--text` on hover */
-export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'edit' | 'undo' | 'backtest';
+export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'undo' | 'backtest';
 export const ACTION_LABEL: Record<Action, string> = {
-  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 1/10', closed: 'Closed', edit: 'Edit entry', undo: 'Undo', backtest: 'Run backtest',
+  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 1/10', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Run backtest',
 };
 
 export interface Row {
