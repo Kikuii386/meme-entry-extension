@@ -30,7 +30,11 @@ export interface Settings {
   chromeNotify: boolean;
   /** show values as market cap (default) or price — stored values stay USD prices */
   displayUnit: DisplayUnit;
+  /** side panel colours (side-panel spec §3): follow the system (default) or fixed */
+  theme: ThemePref;
 }
+
+export type ThemePref = 'system' | 'light' | 'dark';
 
 export interface OverlaySettings {
   /** table background opacity, 0.4–1 */
@@ -51,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   overlay: DEFAULT_OVERLAY,
   chromeNotify: false,
   displayUnit: 'mcap',
+  theme: 'system',
 };
 
 const num = (v: unknown, d: number, min = -Infinity, max = Infinity): number => {
@@ -74,5 +79,6 @@ export function normalizeSettings(raw: unknown): Settings {
     },
     chromeNotify: r.chromeNotify === true,
     displayUnit: r.displayUnit === 'price' ? 'price' : 'mcap',
+    theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'system',
   };
 }

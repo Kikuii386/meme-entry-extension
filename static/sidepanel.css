@@ -1,0 +1,48 @@
+/* Dexie Entry side panel — Terra tokens (side-panel spec §2). Fonts are bundled (fonts/, OFL). */
+
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/fraunces-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 500; font-display: swap; src: url(fonts/fraunces-latin-500-normal.woff2) format('woff2'); }
+@font-face { font-family: 'DM Sans'; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/dm-sans-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'DM Sans'; font-style: normal; font-weight: 600; font-display: swap; src: url(fonts/dm-sans-latin-600-normal.woff2) format('woff2'); }
+
+:root[data-theme="light"] {
+  --s100: #f5f0e8; --s200: #ebe3d6; --hover: #f0e9df; --line: #d6cbb9; --ink: #2a241e;
+  --muted: #6b5f52; --clay: #9c4f30; --clay-soft: #ead5c6; --moss: #5f6b4a; --ochre: #c8963e;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --s100: #1c1915; --s200: #26221d; --hover: #221e1a; --line: #3d362e; --ink: #f1ebe1;
+  --muted: #b3a796; --clay: #d4815a; --clay-soft: #553a2b; --moss: #9aa67c; --ochre: #d9a957;
+  color-scheme: dark;
+}
+
+:root {
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --t-press: 120ms;
+  --t-color: 180ms;
+  --t-fade: 160ms;
+  --t-acc: 240ms;
+  --t-bar: 400ms;
+  --serif: 'Fraunces', Georgia, serif;
+  --sans: 'DM Sans', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--s100); color: var(--ink);
+  font: 400 15px/24px var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+/* theme change: background, border and text colours cross-fade (§6) */
+body, body * { transition: background-color var(--t-color) var(--ease), border-color var(--t-color) var(--ease), color var(--t-color) var(--ease); }
+
+.num, input, .tabs, footer { font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-press: 0ms; --t-color: 0ms; --t-fade: 0ms; --t-acc: 0ms; --t-bar: 0ms; }
+  *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; }
+}
