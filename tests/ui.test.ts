@@ -625,3 +625,51 @@ describe('market cap helpers', () => {
     expect(fmtValue(0.00124, 1e9, 'price')).toBe('0.00124');
   });
 });
+
+describe('the Entered / Edit entry box: full numbers and K / M / B', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const SAME = ['1240000', '1,240,000', '$1,240,000', '1.24M', '1.24m', ' 1 240 000 ', '$1.24 m'];
+
+  it('1240000, 1,240,000, $1,240,000, 1.24M, 1.24m read as the same value (spaces, $ and commas dropped, any case)', async () => {
+    const { parseCompact } = await import('../src/core/format');
+    for (const t of SAME) expect(parseCompact(t), t).toBe(1_240_000);
+    expect(parseCompact('850k')).toBe(850_000);
+    expect(parseCompact('2.1B')).toBeCloseTo(2.1e9, 3);
+  });
+
+  it('each of them is saved as the same price (MC ÷ supply); unreadable or ≤ 0 is not saved and the box turns red', async () => {
+    const r = await result();
+    const supply = Number(r.ctx.pair.marketCap) / Number(r.ctx.pair.priceUsd);
+    const got: number[] = [];
+    const ov = new Overlay({ onAction: (_a, v) => got.push(v!), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    const open = () => [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Entered')!.click();
+    const confirm = (text: string) => {
+      const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+      box.value = text;
+      [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Confirm')!.click();
+      return box;
+    };
+    for (const t of SAME) {
+      open();
+      confirm(t);
+    }
+    expect(got).toHaveLength(SAME.length);
+    for (const v of got) expect(v).toBe(got[0]);
+    expect(got[0]).toBeCloseTo(1_240_000 / supply, 12);
+    got.length = 0;
+    open();
+    for (const bad of ['0', '-5', 'abc', '', '1.2.3M', '$', '0k']) {
+      const box = confirm(bad);
+      expect(box.classList.contains('bad'), bad).toBe(true);
+      expect(ov.state.editing).not.toBeNull(); // the box stays open
+    }
+    expect(got).toEqual([]);
+    ov.destroy();
+  });
+});
