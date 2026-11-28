@@ -1,20 +1,21 @@
 // @vitest-environment happy-dom
-// Locks the rules agreed for v0.1. If one of these fails, the behaviour changed —
-// update SPEC.md together with the test, never the test alone.
+// Locks the agreed rules (v0.3: docs/v0.3-spec.md §10). If one of these fails, the behaviour changed —
+// update the spec together with the test, never the test alone.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
-import { expandedRows, tableModel } from '../src/content/model';
+import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src/content/model';
+import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
 import { EXIT, exitStatus, simulateExits } from '../src/core/exits';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, normalizeSettings, STOP_PCT } from '../src/core/settings';
-import { analyzeChart } from '../src/core/strategy';
+import { analyzeChart, daySignals, dropAt } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
 import { renderSettings } from '../src/popup/settingsTab';
-import { dropSeries, fixture, swingSeries } from './helpers';
+import { BKK_T0, candlesFrom, dropSeries, fixture, swingSeries } from './helpers';
 
 const COST = 0.015; // 1.5% per leg
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
@@ -179,6 +180,63 @@ describe('rule: backtest — the day\'s Drop signal, fill at the next open, inde
   });
   it('net return uses the fixed cost on both legs', () => {
     expect(netReturn(1, [{ px: 1, frac: 1 }], COST)).toBeCloseTo(0.985 / 1.015 - 1, 12);
+  });
+});
+
+// ---------- v0.3 §10: boundaries and copy ----------
+
+describe('rule: Drop 15m thresholds are exact (12.99 / 13.00 / 13.01%, 8.99 / 9.00 / 9.01%)', () => {
+  /** 400 closes at 1, then bar 399 at `x`, with the 24h reference at `ref24` */
+  const at = (x: number, ref24 = 1) => {
+    const c = Array(400).fill(1);
+    for (let i = 399 - 96; i < 399; i++) c[i] = ref24;
+    c[399] = x;
+    return dropAt(c, 399)!.hit;
+  };
+  it('vs 3 days ago: 12.99% below → no, 13.00% → yes, 13.01% → yes (24h condition met)', () => {
+    expect(at(1 - 0.1299, 1)).toBe(false);
+    expect(at(1 - 0.13, 1)).toBe(true);
+    expect(at(1 - 0.1301, 1)).toBe(true);
+  });
+  it('vs 24h ago: 8.99% below → no, 9.00% → yes, 9.01% → yes (3-day condition met)', () => {
+    const ref24 = 0.8; // 3 days ago is 1.0, so −13% is passed by any value ≤ 0.87
+    expect(at(ref24 * (1 - 0.0899), ref24)).toBe(false);
+    expect(at(ref24 * (1 - 0.09), ref24)).toBe(true);
+    expect(at(ref24 * (1 - 0.0901), ref24)).toBe(true);
+  });
+});
+
+describe('rule: one signal per day by the Asia/Bangkok calendar', () => {
+  const n = 5 * 96;
+  const series = (from: number) => {
+    const closes = Array.from({ length: n }, (_, i) => (i < from ? 1 : 0.8));
+    return candlesFrom(closes, { step: 900, t0: BKK_T0 });
+  };
+  it('23:45 and 00:00 Bangkok are two days → two signals', () => {
+    const cs = series(4 * 96 - 1);
+    expect(daySignals(cs.map((x) => x.t), cs.map((x) => x.c))).toEqual([4 * 96 - 1, 4 * 96]);
+  });
+  it('UTC midnight (07:00 Bangkok) does not start a new day → one signal', () => {
+    const cs = series(4 * 96 + 27); // 06:45 Bangkok = 23:45 UTC
+    expect(new Date(cs[4 * 96 + 28].t * 1000).toISOString()).toMatch(/T00:00:00/); // 07:00 Bangkok
+    expect(daySignals(cs.map((x) => x.t), cs.map((x) => x.c))).toEqual([4 * 96 + 27]);
+  });
+});
+
+describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middle dot', () => {
+  it('every word the card can show', () => {
+    const words = [
+      ...Object.values(VERDICT).map((v) => v.word), ...Object.values(PENDING).map((v) => v.word), ...Object.values(ACTION_LABEL),
+      ...TOGGLE_ROWS.map(([, l]) => l), 'Buy below', 'Entry price', '3d / 24h', 'Stop', 'Breakeven', 'Next sell', 'Sell 1/10', 'Safety', 'Passed',
+      'RSI > 80', 'Drop 15m', 'Watching full', 'Confirm', 'Cancel', 'On', 'Off',
+    ];
+    for (const w of words) {
+      expect(w).not.toMatch(/\p{Extended_Pictographic}/u);
+      expect(w).not.toContain('·');
+      expect((w.match(/\b[A-Z]{3,}\b/g) ?? []).filter((x) => x !== 'RSI')).toEqual([]);
+    }
+    expect(Object.values(VERDICT).map((v) => v.word)).toEqual(['Entry', 'Wait', 'Holding', 'No trade', 'Incomplete data']);
+    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 1/10', 'Sell all', 'Stop hit']);
   });
 });
 
