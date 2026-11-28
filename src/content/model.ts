@@ -165,29 +165,24 @@ function holdingModel(r: FullResult): TableModel {
   if (sold >= 1) rows.push({ label: 'Breakeven', value: fmtNum(t.entry) });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
-  const shortcut: Action = p && p.kind !== 'sell1' ? 'closed' : sold >= EXIT.maxSells ? 'closed' : 'sold';
-  return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut };
+  // its buttons (Sold 1/10, Closed) come from topActions, on the row under Safety
+  return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut: null };
 }
 
 /**
- * Wait / Entry: Watch, Entered and Backtest on the row under Safety, before the card expands.
- * Holding keeps one shortcut on that same row (Sold 1/10 / Closed).
+ * The row under Safety, visible before the card expands: Holding → Sold 1/10 (off once 9 are sold) and
+ * Closed; every other state → Watch / Unwatch and Entered. Backtest lives in the popup.
  */
 export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
-  if (state === 'holding') return [];
-  return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }, { action: 'backtest' }];
+  if (state === 'holding') {
+    return [{ action: 'sold', disabled: (r.trade?.sold.length ?? 0) >= EXIT.maxSells }, { action: 'closed' }];
+  }
+  return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }];
 }
 
-/** buttons still inside the expanded view (Holding only — the other states have theirs under Safety) */
+/** buttons inside the expanded view: Holding → Edit entry, Undo; nothing for the other states */
 export function expandedActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
-  if (state === 'holding' && r.trade) {
-    return [
-      { action: 'sold', disabled: r.trade.sold.length >= EXIT.maxSells || !r.chart?.price },
-      { action: 'closed', disabled: !r.chart?.price },
-      { action: 'edit' },
-      { action: 'undo', disabled: !r.trade.undo },
-    ];
-  }
+  if (state === 'holding' && r.trade) return [{ action: 'edit' }, { action: 'undo', disabled: !r.trade.undo }];
   return [];
 }
 

@@ -157,3 +157,61 @@ describe('trade lifecycle (v0.3 spec §8.5)', () => {
     expect(Object.keys(env.sync).filter((k) => k.startsWith('w:'))).toHaveLength(0);
   });
 });
+
+describe('popup: Settings → Chart switches and Backtest this pair', () => {
+  beforeEach(() => vi.resetModules());
+
+  const load = async (url?: string) => {
+    const env = installChromeMock();
+    (globalThis.chrome as unknown as { tabs: { query: () => Promise<{ url: string }[]> } }).tabs.query = async () => (url ? [{ url }] : []);
+    document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'app' }));
+    const m = await import('../src/popup/index');
+    await new Promise((r) => setTimeout(r, 0));
+    return { env, m };
+  };
+  const nodes = (c: unknown) => ([c].flat(3) as unknown[]).filter((x): x is Node => x instanceof Node);
+
+  it('the Chart group: Entry signals / Sell signals / Closed trades as On / Off text, pressed = switched', async () => {
+    const { m } = await load();
+    const got: string[] = [];
+    const el = document.createElement('div');
+    el.append(...m.chartGroup({ entry: false, sell: true, closed: false }, (k) => got.push(k)));
+    expect(el.textContent).toBe('ChartEntry signalsOffSell signalsOnClosed tradesOff');
+    el.querySelectorAll('button')[2].click();
+    expect(got).toEqual(['closed']);
+  });
+
+  it('the Settings tab shows the Chart group above the Backtest / Diagnostics / About links, and writes the same key the card reads', async () => {
+    const { env } = await load();
+    [...document.querySelectorAll<HTMLButtonElement>('nav button')].find((b) => b.textContent === 'Settings')!.click();
+    const text = document.getElementById('app')!.textContent ?? '';
+    expect(text.indexOf('Chart')).toBeGreaterThan(-1);
+    expect(text.indexOf('Chart')).toBeLessThan(text.indexOf('Diagnostics'));
+    const btn = [...document.querySelectorAll('.kv span')].find((s) => s.textContent === 'Sell signals')!.nextElementSibling as HTMLButtonElement;
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(env.sync.arrowToggles).toEqual({ entry: false, sell: true, closed: false });
+  });
+
+  it('Backtest page: "Backtest this pair" on a Dexscreener pair tab, runs the backtest for that pair', async () => {
+    const { m } = await load(`https://dexscreener.com/solana/${P}`);
+    const pair = await m.activePair();
+    expect(pair).toEqual({ chain: 'solana', pair: P });
+    const runs: number[] = [];
+    const el = document.createElement('div');
+    el.append(...nodes(m.backtestPage(pair, null, { running: false, error: '', run: () => runs.push(1) })));
+    const btn = el.querySelector('button')!;
+    expect(btn.textContent).toBe('Backtest this pair');
+    btn.click();
+    expect(runs).toEqual([1]);
+  });
+
+  it('Backtest page off a pair page: "Open a pair on Dexscreener"', async () => {
+    const { m } = await load('https://dexscreener.com/new-pairs');
+    expect(await m.activePair()).toBeNull();
+    const el = document.createElement('div');
+    el.append(...nodes(m.backtestPage(null, null, { running: false, error: '', run() {} })));
+    expect(el.textContent).toBe('Open a pair on Dexscreener');
+    expect(el.querySelector('button')).toBeNull();
+  });
+});

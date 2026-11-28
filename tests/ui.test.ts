@@ -321,7 +321,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(L[3]).toMatch(/^Next sell \| RSI > 80 \| now \d+$/);
     expect(L[4]).toBe('Safety | Passed');
     expect(L.some((x) => x.startsWith('Breakeven'))).toBe(false);
-    expect(m.shortcut).toBe('sold');
+    expect(topActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed' }]);
   });
 
   it('Breakeven appears once a part was sold', async () => {
@@ -337,13 +337,13 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const withPending = (kind: 'sell1' | 'sellAll' | 'stop') => tableModel({ ...r, exit: { ...r.exit!, pending: { kind, t: r.chart!.barTime! } } });
     const s1 = withPending('sell1');
     expect(s1.rows[0]).toMatchObject({ label: 'Sell 1/10', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
-    expect(s1.shortcut).toBe('sold');
+    expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 1/10 + Closed)
     for (const [kind, word] of [['sellAll', 'Sell all'], ['stop', 'Stop hit']] as const) {
       const m = withPending(kind);
       expect(m.rows[0]).toMatchObject({ label: word, labelTone: 'down' });
-      expect(m.shortcut).toBe('closed');
     }
-    expect(tableModel({ ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } }).shortcut).toBe('closed');
+    const nine = { ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } };
+    expect(topActions(nine, 'holding')).toEqual([{ action: 'sold', disabled: true }, { action: 'closed' }]); // all 9 sold
   });
 
   it('a held trade is still watched when a filter fails (its stop still applies) and the chart is fetched', async () => {
@@ -365,35 +365,36 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
 
   it('expanded buttons per state; Undo is off when there is nothing to undo; the trade\'s presses are listed', async () => {
     const r = await holding({ sold: [{ t: Date.now(), px: 0.9 }], undo: null });
-    expect(expandedActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed', disabled: false }, { action: 'edit' }, { action: 'undo', disabled: true }]);
+    expect(expandedActions(r, 'holding')).toEqual([{ action: 'edit' }, { action: 'undo', disabled: true }]);
     const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
     expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Entered \\| ${NUM} \\| \\d{2}:\\d{2}$`)));
     expect(rows).toContainEqual(expect.stringMatching(/^Sold 1 \| 0\.9\d* \| \d{2}:\d{2}$/));
     vi.resetModules();
     const wait = await result((w) => { w.candles = liveCandles(null); });
-    expect(topActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered', 'backtest']);
+    expect(topActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered']);
     expect(expandedActions(wait, 'wait')).toEqual([]);
     expect(topActions({ ...wait, watchId: 'solana:P' }, 'wait')[0].action).toBe('unwatch');
   });
 
-  it('No trade and Incomplete data also show Watch, Entered and Backtest under Safety', async () => {
+  it('No trade and Incomplete data also show Watch and Entered under Safety (no Backtest on the card)', async () => {
     const noTrade = await result((w) => { w.pair.quoteToken = { address: 'J', name: 'J', symbol: 'JUP' }; });
     vi.resetModules();
     const incomplete = await result((w) => { delete w.pair.quoteToken; });
     for (const [r, state] of [[noTrade, 'no-trade'], [incomplete, 'incomplete']] as const) {
       const m = tableModel(r);
       expect(m.state).toBe(state);
-      expect(topActions(r, state).map((x) => x.action)).toEqual(['watch', 'entered', 'backtest']);
+      expect(topActions(r, state).map((x) => x.action)).toEqual(['watch', 'entered']);
       expect(expandedActions(r, state)).toEqual([]);
       const ov = new Overlay(noop);
       ov.set({ model: m, full: r, fallback: true, expanded: true });
       const labels = [...ov.element.querySelectorAll('.acts.end button')].map((x) => x.textContent);
-      expect(labels).toEqual(['Watch', 'Entered', 'Backtest']);
+      expect(labels).toEqual(['Watch', 'Entered']);
+      expect(ov.text).not.toContain('Backtest');
       ov.destroy();
     }
   });
 
-  it('Wait and Entry: Watch, Entered and Backtest sit under Safety, before the card expands', async () => {
+  it('Wait and Entry: Watch and Entered sit under Safety, before the card expands', async () => {
     const wait = await result((w) => { w.candles = liveCandles(null); });
     const pressed: string[] = [];
     const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
@@ -406,18 +407,15 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(card.classList.contains('expanded')).toBe(false);
     const row = card.querySelector<HTMLElement>('.acts.end')!;
     expect(card.lastElementChild).toBe(row);
-    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Watch', 'Entered', 'Backtest']);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Watch', 'Entered']);
     row.querySelector('button')!.click();
     expect(pressed).toEqual(['watch']);
     expect(ov.state.expanded).toBe(false);
-    row.querySelector<HTMLButtonElement>('button:last-child')!.click();
-    expect(pressed).toEqual(['watch', 'backtest']);
-    expect(ov.state.expanded).toBe(true);
     ov.destroy();
     iframe.remove();
   });
 
-  it('the shortcut sits on the bottom row; pressing it does not expand the card', async () => {
+  it('Holding: Sold 1/10 and Closed on the row under Safety; pressing them does not expand the card', async () => {
     const r = await holding();
     const pressed: string[] = [];
     const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
@@ -432,11 +430,17 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     ov.set({ anchor: iframe });
     const card = ov.element.querySelector<HTMLElement>('.tbl')!;
     const last = card.lastElementChild as HTMLElement;
-    expect(last.className).toBe('acts one');
-    expect(last.textContent).toBe('Sold 1/10');
+    expect(last.className).toBe('acts end');
+    expect([...last.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Sold 1/10', 'Closed']);
     last.querySelector('button')!.click();
     expect(pressed).toEqual(['sold']);
     expect(ov.state.expanded).toBe(false);
+    ov.set({ full: { ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } } });
+    const sold = ov.element.querySelector<HTMLButtonElement>('.tbl .acts.end button')!;
+    expect(sold.textContent).toBe('Sold 1/10');
+    expect(sold.disabled).toBe(true); // all 9 sold
+    ov.set({ expanded: true });
+    expect([...ov.element.querySelectorAll('.acts.three button')].map((b) => b.textContent)).toEqual(['Edit entry', 'Undo']);
     ov.destroy();
     iframe.remove();
   });
@@ -514,18 +518,12 @@ describe('the user\'s trades and the arrow switches on the chart (v0.3 spec §6)
     expect(chartShapes(r, 'entry', DEFAULT_OVERLAY, { ...ctx, showClosed: false }).some((s) => s.key.startsWith('c:'))).toBe(false);
   });
 
-  it('the expanded card has the three switches, Off by default; a press switches at once', async () => {
+  it('the card has no arrow switches and no Backtest (both live in the popup)', async () => {
     const r = await result();
-    const got: string[] = [];
-    const ov = new Overlay({ onAction() {}, onToggle: (k) => got.push(k) });
+    const ov = new Overlay(noop);
     ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
-    const rows = [...ov.element.querySelectorAll<HTMLElement>('.acts.sw')].map((x) => x.textContent);
-    expect(rows).toEqual(['Entry signalsOff', 'Sell signalsOff', 'Closed tradesOff']);
-    ov.element.querySelectorAll<HTMLElement>('.acts.sw button')[1].click();
-    expect(got).toEqual(['sell']);
-    expect(ov.state.expanded).toBe(true);
-    ov.set({ toggles: { entry: false, sell: true, closed: false } });
-    expect([...ov.element.querySelectorAll<HTMLElement>('.acts.sw')][1].textContent).toBe('Sell signalsOn');
+    expect(ov.element.querySelectorAll('.acts.sw')).toHaveLength(0);
+    for (const word of ['Entry signals', 'Sell signals', 'Closed trades', 'Backtest']) expect(ov.text).not.toContain(word);
     ov.destroy();
   });
 });

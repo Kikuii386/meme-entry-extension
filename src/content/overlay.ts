@@ -22,7 +22,7 @@ export interface OverlayCallbacks {
   onToggle(kind: keyof ArrowToggles): void;
 }
 
-/** the three arrow switches (v0.3 spec §5–6), in this order */
+/** the three arrow switches (v0.3 spec §6), in this order — shown in the popup's Settings → Chart */
 export const TOGGLE_ROWS: [keyof ArrowToggles, string][] = [['entry', 'Entry signals'], ['sell', 'Sell signals'], ['closed', 'Closed trades']];
 
 /** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
@@ -281,13 +281,10 @@ export class Overlay {
     this.cb.onAction(a);
   }
 
-  /** the row under Safety: every state but Holding shows Watch, Entered, Backtest; Holding shows one shortcut */
+  /** the row under Safety (topActions); the price box or the "Watching full" question replaces it while open */
   private renderShortcut(): HTMLElement | null {
     const s = this.state;
-    if (s.model && s.model.state !== 'holding' && s.full) {
-      if (s.editing?.kind === 'entered') return this.priceBox();
-      return h('div', { class: 'acts end' }, topActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled)));
-    }
+    if (!s.model || !s.full) return null;
     if (s.editing?.kind === 'confirm-close') {
       return h('div', { class: 'acts edit' },
         h('span', { class: 'muted' }, 'Watching full'),
@@ -295,9 +292,7 @@ export class Overlay {
         h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
     }
     if (s.editing) return this.priceBox();
-    const a = s.model?.shortcut;
-    if (!a || !s.full) return null;
-    return h('div', { class: 'acts one' }, this.button(a));
+    return h('div', { class: 'acts end' }, topActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled)));
   }
 
   private priceBox(): HTMLElement {
@@ -333,12 +328,7 @@ export class Overlay {
       const more = expandedActions(s.full, s.model.state);
       if (more.length) parts.push(h('div', { class: 'acts three' }, more.map((x) => this.button(x.action, x.disabled))));
     }
-    // arrow switches: label + On / Off as text, pressed = switched at once
-    for (const [k, label] of TOGGLE_ROWS) {
-      const on = s.toggles[k];
-      parts.push(h('div', { class: 'acts sw' }, h('span', { class: 'muted' }, label),
-        h('button', { class: on ? 'on' : '', on: { click: () => this.cb.onToggle(k) } }, on ? 'On' : 'Off')));
-    }
+    // the arrow switches live in the popup (Settings → Chart); the card follows them through storage
     if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
     return h('div', { class: 'more' }, parts);
   }
