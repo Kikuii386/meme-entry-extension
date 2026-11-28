@@ -14,7 +14,7 @@ import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, normalizeSettings, STOP_PCT } from '../src/core/settings';
 import { analyzeChart, daySignals, dropAt } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
-import { renderSettings } from '../src/popup/settingsTab';
+import { settingsView } from '../src/sidepanel/pages/settings';
 import { BKK_T0, candlesFrom, dropSeries, fixture, swingSeries } from './helpers';
 
 const COST = 0.015; // 1.5% per leg
@@ -315,8 +315,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
 
   it('the settings tab has no position-size field', () => {
     const root = document.createElement('div');
-    const out = renderSettings(DEFAULT_SETTINGS, null, { save() {}, tg() {}, test() {}, page() {} });
-    root.append(...(Array.isArray(out) ? out : [out]).filter((x): x is Node => x instanceof Node));
+    root.append(settingsView({ open() {}, refresh() {}, setTheme() {} }).root);
     expect(root.querySelectorAll('input').length).toBeGreaterThan(0);
     expect(root.textContent).not.toMatch(/ขนาดไม้|USD/);
   });

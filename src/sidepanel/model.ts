@@ -195,3 +195,6 @@ export const costNote = (r: BacktestReport) =>
   `Costs ${+r.legCostPct.toFixed(2)}% per buy or sell. Coins that died are not in the data, so results look better than real trading.`;
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+/** "Last scan 14:15" (local time of this computer) */
+export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` : 'Not scanned yet');

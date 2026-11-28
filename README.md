@@ -114,7 +114,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - ต้นทุน 1.5% ต่อขา (คงที่ ไม่รวม slippage ตามขนาดไม้)
 - **ผลสรุป:** จำนวนไม้ · เฉลี่ย · ค่ากลาง · % ไม้กำไร · กำไรรวม ÷ ขาดทุนรวม · **เฉลี่ยเมื่อตัด 5 ไม้ดีสุดออก**
 - **เทียบกับ:** เข้าวันละครั้งแบบไม่มีเงื่อนไข (สุ่ม 1 แท่งต่อวัน ในวันเดียวกับที่สัญญาณเกิดได้) + ทางออกเดียวกัน 200 รอบ seed คงที่ → ค่าเฉลี่ย + สัดส่วนรอบที่ทำได้ ≥ กลยุทธ์
-- **ต่ำกว่า 30 ไม้ = สรุปไม่ได้** · วัดผลจากกำไรเฉลี่ยต่อไม้ ไม่ใช่ win rate · หน้า Backtest ใน popup แสดงข้อจำกัด survivorship bias เสมอ
+- **ต่ำกว่า 30 ไม้ = สรุปไม่ได้** · วัดผลจากกำไรเฉลี่ยต่อไม้ ไม่ใช่ win rate · แท็บ Backtest ใน side panel แสดงข้อจำกัด survivorship bias เสมอ
 - ข้อมูล 1000 แท่ง 15m (~10 วัน) ต่อเหรียญ → ได้ไม่เกินราว 7 ไม้ ผลจากเหรียญเดียวจึงมักขึ้น "น้อยเกินกว่าจะสรุป"
 
 ### 6. แจ้งเตือน (v0.3): Telegram
@@ -141,7 +141,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - selector ของหน้าเว็บอยู่ไฟล์เดียว (`src/content/anchors.ts`) · Dexscreener เปลี่ยนหน้าเว็บ → UI อาจย้าย/หาย (ขึ้นป้ายแทน) แต่ผลเช็คความปลอดภัยไม่เปลี่ยน · `npm run check:anchors` เช็คก่อนออกทุกเวอร์ชัน
 - ตรวจรูปแบบ response ทุก API · timeout 15 วิ · retry 5xx/network สูงสุด 3 ครั้ง · 429 พักคิวของ API นั้น
 - service worker ถูก kill กลางคันก็ทำต่อได้ (state อยู่ใน storage, handler รันซ้ำได้) · storage มี schema version + migration
-- ถ้ามีอะไรแปลก: popup → Settings → Diagnostics → Copy
+- ถ้ามีอะไรแปลก: side panel → Settings → Diagnostics → Copy
 
 ## ข้อจำกัดที่ควรรู้
 
@@ -149,7 +149,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - ตัวเลขของกฎมาจากการทดสอบบนเหรียญที่ยังรอดถึงวันทดสอบ (**survivorship bias**) → stop กว้างและการถือนานดูดีเกินจริง
 - Backtest ใช้ได้แค่เหรียญที่เปิดดู และ 1000 แท่ง 15m (~10 วัน) ไม่พอสำหรับข้อสรุปทางสถิติ · ใช้ต้นทุนคงที่ % ต่อขา ยังไม่รวม slippage ตามขนาดไม้
 - extension ไม่รู้ว่าคุณซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น
-- GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูจำนวนนาทีต่อรอบใน popup) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
+- GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูเวลาสแกนล่าสุดท้าย side panel) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
 
 ## พัฒนา
 
@@ -185,9 +185,9 @@ src/
                errlog, watchlist scan (chrome.alarms), notifications
   content/     ตารางมุมกราฟ / ป้ายสำรอง (Shadow DOM), anchors.ts = selector ของหน้าเว็บทั้งหมด, model.ts = ข้อความในตาราง
   page/        page script (MAIN world ทุก frame): หากราฟ TradingView, exportData, วาด/ลบเส้น
-  popup/       watchlist / backtest / ตั้งค่า / วินิจฉัย
+  sidepanel/   side panel: holding / watching / backtest / ตั้งค่า / วินิจฉัย
   shared/      message types, DOM helper (ใส่ข้อความด้วย textContent เท่านั้น), ตัว render backtest
-static/        manifest.json, popup.html/css, icons, _locales
+static/        manifest.json, sidepanel.html/css, icons, _locales (ฟอนต์คัดลอกจาก @fontsource ตอน build)
 scripts/       build, zip, release, live-check, check-anchors, icons (ไฟล์ .ts รันผ่าน scripts/run-ts.mjs)
 .claude/skills/dexscreener-native-ui/  กฎหน้าตา UI บนหน้า Dexscreener
 .github/       workflow ออก GitHub Release เมื่อ push tag v*

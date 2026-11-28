@@ -18,7 +18,7 @@ MV3 extension that screens meme coins on Dexscreener pair pages (v0.3): six Dexs
 - `src/background/` — service worker: API client (`api.ts`, `http.ts`, `queue.ts`, `cache.ts`), `analyze.ts`, `watchlist.ts` (scan incl. holdings), `trades.ts` (presses, history), `alerts.ts` + `telegram.ts`, `backtest.ts`, `storage.ts` (sync / local, migrations), `errlog.ts`
 - `src/content/` — chart-corner card and fallback badge (`overlay.ts`, `model.ts`, `styles.ts`, `tokens.ts`), signal arrows + cache (`arrows.ts`); **all page selectors and globals live in `anchors.ts`**
 - `src/page/` — MAIN-world script that finds the TradingView chart, reads candles (`exportData`) and draws shapes as a keyed diff, touching only its own ids (`agent.ts`)
-- `src/popup/` — Holding / Watching / Settings tabs + Backtest / Diagnostics / About pages (`index.ts`, `model.ts`, `settingsTab.ts`)
+- `src/sidepanel/` — Chrome side panel (replaces the popup, `docs/side-panel-spec.md`): Holding / Watching / Backtest / Settings tabs + Diagnostics / About (`index.ts`, `store.ts`, `shell.ts`, `model.ts`, `theme.ts`, `pages/`), styles in `static/sidepanel.css`
 - `tests/` — vitest; fixtures are real API responses in `tests/fixtures/`
 
 ## Commands

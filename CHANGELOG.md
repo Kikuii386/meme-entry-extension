@@ -3,6 +3,25 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.0] — 2026-11-28
+
+หน้าตาใหม่ทั้งหมดอยู่ใน [docs/side-panel-spec.md](docs/side-panel-spec.md) · แบบ: `docs/design/side-panel/`
+
+### เปลี่ยน — side panel แทน popup
+- กดไอคอนบน toolbar → เปิด side panel ของ Chrome (permission `sidePanel`) · ลบ popup (`src/popup`, `popup.html`, `popup.css`) · panel เปิดค้างได้ระหว่างสลับแท็บ
+- 4 แท็บ: `Holding n` · `Watching n` · `Backtest` · `Settings` · หัว: `Telegram on / off`, ปุ่มสลับธีม · ท้าย: `Last scan HH:MM`, `Stop n%`
+- ข้อมูลอัปเดตเองเมื่อ storage เปลี่ยน โดยไม่สร้างหน้าใหม่: ตำแหน่ง scroll, ข้อความ / focus ในช่องวางลิงก์, กลุ่มที่เปิดใน Watching และหน้าย่อยยังอยู่
+- Holding: การ์ดต่อไม้ (ป้ายคำสั่ง `Sell 10%` / `Sell All` / `Stop Hit`, % ถ้าปิดตอนนี้, Entry, Stop, แถบขายแล้ว 9 ช่อง) · หัวหน้า `n up` / `n down`
+- Watching: ช่องวางลิงก์บรรทัดเดียว (ปุ่ม Clear, Add) · 3 กลุ่มพับได้ `Ready to buy` / `Waiting` / `No trade` (เปิดทีละกลุ่ม จำไว้) · `Unwatch` ขึ้นเมื่อ hover / focus · เหรียญที่ข้อมูลไม่ครบหรือยังไม่เช็คอยู่ท้าย Waiting
+- No trade แสดงเหตุผลสั้น (`Pool < 4d`, `Liq < $5K` …) — `safeNote` เก็บเหตุผลภาษาอังกฤษแทนชื่อข้อภาษาไทย (เหรียญเดิมเปลี่ยนเมื่อสแกนรอบถัดไป)
+- Backtest เป็นแท็บ ตามแท็บที่เปิดอยู่ · แถวผล + baseline วันละครั้ง · `How trades ended` (Back to entry / Sold 9/9 / Stop / Still open) · ผลล่าสุดแสดงเมื่อเป็นคู่เดียวกับแท็บที่เปิด
+- Settings: Trading (Stop loss, Show values as) · Chart (สวิตช์ลูกศร) · Appearance (Theme) · Telegram (ล่างสุด, `Topic n`) · Diagnostics / About · ไม่แสดง Card opacity แล้ว (ค่าเดิมยังเก็บไว้)
+
+### เพิ่ม
+- ธีม Terra สว่าง / มืด · ตั้งค่า `theme` = System / Light / Dark (ค่าเริ่มต้น System ตามเครื่อง) · ไม่กะพริบตอนเปิด
+- ฟอนต์ Fraunces + DM Sans รวมในตัว extension (OFL) ไม่โหลดจาก Google · devDependencies `@fontsource/fraunces`, `@fontsource/dm-sans`
+- Motion ตาม spec §6 (fade หน้า, accordion, สวิตช์, แถบ backtest) · `prefers-reduced-motion` → ไม่มี animation
+
 ## [0.3.0] — 2026-11-28
 
 กฎใหม่ทั้งหมดอยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md)

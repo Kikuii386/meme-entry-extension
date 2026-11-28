@@ -8,7 +8,11 @@ import type { BacktestReport } from '../src/core/backtest';
 import { backtestRows, candleDays, chainShortName, costNote, exitBreakdown, fewTradesNote, holdingCards, runStopPct, watchGroups } from '../src/sidepanel/model';
 import { watchingView } from '../src/sidepanel/pages/watching';
 import { backtestView } from '../src/sidepanel/pages/backtest';
-import { parseStopPct, settingsView } from '../src/sidepanel/pages/settings';
+import { parseStopPct, settingsView, subPageView } from '../src/sidepanel/pages/settings';
+import { holdingView } from '../src/sidepanel/pages/holding';
+import { buildShell } from '../src/sidepanel/shell';
+import { parsePairLinks } from '../src/core/parse';
+import { fixture } from './helpers';
 import type { SavedBacktest } from '../src/shared/backtestView';
 import { S } from '../src/sidepanel/store';
 import { installChromeMock } from './chromeMock';
@@ -366,5 +370,119 @@ describe('motion (spec §6)', () => {
   it('focus ring 2 px clay, offset 2, :focus-visible only', () => {
     expect(css).toContain(':focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }');
     expect(css).toContain(':focus { outline: none; }');
+  });
+});
+
+// ---------- moved from the popup tests (the data is the same; only the rendering changed) ----------
+
+const P = 'HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8';
+
+describe('Watching takes Dexscreener pair links only', () => {
+  it('several links (new lines, spaces, commas), de-duplicated; with or without https / www / query', () => {
+    const r = parsePairLinks(`https://dexscreener.com/solana/${P}\nhttps://www.dexscreener.com/solana/${P.toLowerCase()}?x=1, dexscreener.com/base/0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed`);
+    expect(r.refs).toEqual([{ chain: 'solana', pair: P }, { chain: 'base', pair: '0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed' }]);
+    expect(r.rejected).toEqual([]);
+  });
+  it('a CA or any other text is refused (the pool is never guessed)', () => {
+    const r = parsePairLinks(`DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 hello https://dexscreener.com/new-pairs/solana https://dexscreener.com/solana/${P}`);
+    expect(r.refs).toHaveLength(1);
+    expect(r.rejected).toEqual(['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', 'hello', 'https://dexscreener.com/new-pairs/solana']);
+  });
+});
+
+describe('trade lifecycle (v0.3 spec §8.5)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const run = async <T>(p: Promise<T>) => {
+    for (let k = 0; k < 120; k++) {
+      const done = await Promise.race([p.then(() => true, () => true), Promise.resolve(false)]);
+      if (done) break;
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    return p;
+  };
+
+  it('Entered moves the coin from Watching to Holding (not counted in the 50); Closed puts it back', async () => {
+    const env = installChromeMock();
+    const dex = fixture('dex-tokens-pumpswap.json');
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(dex))) as unknown as typeof fetch;
+    const bg = await import('../src/background/index');
+    await run(bg.whenReady());
+    const ref = { chain: 'solana', pair: dex.pairs[0].pairAddress };
+    await run(bg.handleForTests({ type: 'wl:add', ref }));
+    expect(Object.keys(env.sync).filter((k) => k.startsWith('w:'))).toHaveLength(1);
+    const out = (await run(bg.handleForTests({ type: 'trade:act', action: { kind: 'enter', ref, symbol: 'JOB/SOL', entry: 1 } }))) as { trade: UserTrade };
+    expect(Object.keys(env.sync).filter((k) => k.startsWith('w:'))).toHaveLength(0);
+    const st = (await run(bg.handleForTests({ type: 'pop:state' }))) as { holdings: unknown[]; list: unknown[] };
+    expect(st.holdings).toHaveLength(1);
+    expect(st.list).toHaveLength(0);
+    await run(bg.handleForTests({ type: 'trade:act', action: { kind: 'close', id: out.trade.id, px: 1.1 } }));
+    expect(Object.keys(env.sync).filter((k) => k.startsWith('w:'))).toHaveLength(1);
+  });
+
+  it('Watching full: Closed with "Close and remove" does not put it back', async () => {
+    const env = installChromeMock();
+    const dex = fixture('dex-tokens-pumpswap.json');
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(dex))) as unknown as typeof fetch;
+    const bg = await import('../src/background/index');
+    await run(bg.whenReady());
+    const ref = { chain: 'solana', pair: dex.pairs[0].pairAddress };
+    const out = (await run(bg.handleForTests({ type: 'trade:act', action: { kind: 'enter', ref, symbol: 'JOB/SOL', entry: 1 } }))) as { trade: UserTrade };
+    await run(bg.handleForTests({ type: 'trade:act', action: { kind: 'close', id: out.trade.id, px: 1.1, rewatch: false } }));
+    expect(Object.keys(env.sync).filter((k) => k.startsWith('w:'))).toHaveLength(0);
+  });
+});
+
+describe('shell (spec §4)', () => {
+  beforeEach(() => {
+    S.tab = 'watching';
+    S.state = { holdings: [], list: [], lastScan: Date.UTC(2026, 10, 28, 7, 15) };
+    S.settings = normalizeSettings({ stopPct: 45 });
+  });
+  it('tabs with counts, the selected one marked; Telegram on only when set up and sending from here; footer', () => {
+    S.tg = { token: 'x', chatId: '-1', threadId: null, ready: true, sendFromHere: false, status: { lastOkAt: null, lastError: null, lastErrorAt: null } };
+    const sh = buildShell({ pick() {}, flipTheme() {} });
+    expect([...sh.root.querySelectorAll('.tab')].map((t) => t.textContent)).toEqual(['Holding 0', 'Watching 0', 'Backtest', 'Settings']);
+    expect(sh.root.querySelector('.tab[aria-selected="true"]')!.textContent).toBe('Watching 0');
+    expect(sh.root.querySelector('.tg')!.textContent).toBe('Telegram off');
+    expect(sh.root.querySelector('button.icon')!.getAttribute('aria-label')).toBe('Switch theme');
+    expect(sh.root.querySelector('footer')!.textContent).toMatch(/^Last scan \d{2}:\d{2}Stop 45%$/);
+    S.tg = { ...S.tg, sendFromHere: true };
+    sh.update();
+    expect(sh.root.querySelector('.tg')!.textContent).toBe('Telegram on');
+    expect(sh.root.querySelector('.dot.on')).not.toBeNull();
+  });
+});
+
+describe('rendered text: no emoji, no ALL-CAPS, long text only in About', () => {
+  it('every page', () => {
+    installChromeMock();
+    const w = (id: string, o: Partial<WatchItem>): WatchItem => ({ id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true, last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, supply: 1e9, ...o });
+    S.state = {
+      holdings: [{ trade: { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'FLOAT/SOL', entry: 0.001, entryT: 1, sold: [{ t: 2, px: 0.002 }], undo: null }, state: { pending: 'sellAll', price: 0.0009, at: 1 } }],
+      list: [w('A', { sig: 'entry' }), w('B', {}), w('C', { safe: 'fail', safeNote: 'Pool < 4d' })],
+      lastScan: 1,
+    };
+    S.settings = normalizeSettings(undefined);
+    S.tg = null;
+    S.pair = null;
+    const pages = [holdingView(), watchingView({ refresh() {} }), backtestView({ refresh() {} }), settingsView({ open() {}, refresh() {}, setTheme() {} }), subPageView('diag', { back() {}, refresh() {} })];
+    const shell = buildShell({ pick() {}, flipTheme() {} });
+    for (const el of [shell.root, ...pages.map((p) => p.root)]) {
+      const t = el.textContent ?? '';
+      expect(t).not.toMatch(/\p{Extended_Pictographic}/u);
+      expect(t).not.toMatch(/[\u0E00-\u0E7F]/); // Thai explanations live in About only
+      const words = t.replace(/[A-Z0-9]+\/[A-Z0-9]+/g, ''); // pair names are symbols
+      expect((words.match(/\b[A-Z]{3,}\b/g) ?? []).filter((x) => !['RSI', 'ETH', 'ARB', 'AVAX', 'POL', 'BSC'].includes(x))).toEqual([]);
+    }
+    expect(pages[0].root.textContent).toContain('Sell All');
+    expect(css).not.toMatch(/text-transform|box-shadow|gradient/);
+    const about = subPageView('about', { back() {}, refresh() {} }).root.textContent ?? '';
+    expect(about).toMatch(/survivorship/);
+    expect(about).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });

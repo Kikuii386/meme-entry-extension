@@ -5,9 +5,9 @@ import { TOGGLE_ROWS } from '../../content/overlay';
 import { STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
 import { diagText } from '../../shared/diag';
-import { h, setAttr } from '../../shared/dom';
+import { h, setAttr, type Child } from '../../shared/dom';
 import { send } from '../../shared/messages';
-import { renderAbout } from '../../popup/settingsTab';
+import { LIMITATIONS } from '../../core/safety';
 import type { View } from '../shell';
 import { errText, S, saveSettings, saveToggles, type SubPage } from '../store';
 import { field, section, segmented, switchRow, text, titleRow } from '../ui';
@@ -117,11 +117,22 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
   return { root, update, destroy: () => sentTimer && clearTimeout(sentTimer) };
 }
 
+/** About: the only place for long text (Thai, as before) */
+export function aboutBody(): Child {
+  return [
+    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m และบอกจุดขายตามกฎ (ขาย 1/10 เมื่อ RSI > 80, คืนทุน, stop) — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
+    h('p', null, 'ข้อมูล: Dexscreener (ราคา/ตลาด), แท่งเทียนจากกราฟบนหน้าเหรียญหรือ GeckoTerminal 15m, ส่งแจ้งเตือนผ่าน Telegram Bot API เมื่อตั้งค่าไว้ — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย'),
+    h('p', { class: 'sec' }, 'ข้อจำกัด'),
+    h('ul', null, LIMITATIONS.map((t) => h('li', null, t))),
+    h('p', { class: 'note' }, 'ไม่ใช่คำแนะนำทางการเงิน ไม่รับประกันกำไร เหรียญมีมเหลือศูนย์ได้'),
+  ];
+}
+
 /** Diagnostics / About: the existing content, with Back */
 export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(): void }): View {
   const back = h('button', { type: 'button', class: 'ghost back', on: { click: () => a.back() } }, 'Back');
   const title = titleRow(p === 'diag' ? 'Diagnostics' : 'About', back);
-  if (p === 'about') return { root: h('div', { class: 'page about' }, title, h('div', { class: 'prose' }, renderAbout())), update() {} };
+  if (p === 'about') return { root: h('div', { class: 'page about' }, title, h('div', { class: 'prose' }, aboutBody())), update() {} };
 
   const copy = h('button', { type: 'button', class: 'ghost', on: { click: () => void doCopy() } }, 'Copy');
   const clear = h('button', { type: 'button', class: 'ghost', on: { click: () => void send({ type: 'diag:clear' }).then(() => send({ type: 'diag:get' })).then((d) => { S.diag = d; a.refresh(); }, () => undefined) } }, 'Clear log');

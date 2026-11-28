@@ -2,7 +2,7 @@
 // four tabs with counts, the scrolling `main`, and the footer (Last scan · Stop n%). Built once;
 // update() only changes text and states.
 import { h, setAttr } from '../shared/dom';
-import { lastScanText } from '../popup/model';
+import { lastScanText } from './model';
 import { S, TABS, type Tab } from './store';
 import { icon, ICON, text } from './ui';
 

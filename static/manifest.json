@@ -3,7 +3,7 @@
   "name": "__MSG_extName__",
   "short_name": "Dexie Entry",
   "description": "__MSG_extDescription__",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "default_locale": "th",
   "minimum_chrome_version": "120",
   "icons": {
