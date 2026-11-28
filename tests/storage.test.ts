@@ -32,7 +32,8 @@ describe('schema version + migration', () => {
     expect((p.set.settings as { costPerLegPct: number }).costPerLegPct).toBe(2); // user values kept
     const list = p.set.watchlist as { id: string; above: number | null; tf: string; safe: string | null }[];
     expect(list.map((w) => w.id)).toEqual(['solana:A', 'base:0xB']);
-    expect(list[1]).toMatchObject({ above: null, tf: 'auto', safe: null });
+    expect(list[1]).toMatchObject({ above: null, safe: null });
+    expect('tf' in list[1]).toBe(false); // v0.3: always 15m
     expect(p.set.lastBacktest).not.toHaveProperty('positionUsd');
     expect(p.set.lastBacktest).not.toHaveProperty('liquidityUsd');
     expect(p.set.alertLog).toHaveLength(100);

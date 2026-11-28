@@ -3,7 +3,7 @@ import type { FullResult } from '../src/background/analyze';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Candle } from '../src/core/types';
 import { installChromeMock } from './chromeMock';
-import { fixture, pullbackSeries } from './helpers';
+import { dropSeries, fixture } from './helpers';
 
 export const PAIR = 'HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8';
 const now = () => Date.now();
@@ -23,10 +23,11 @@ export function cleanPair(): Record<string, unknown> {
     info: { socials: [{ type: 'twitter', url: 'https://x.com/x' }] },
   };
 }
-/** pullback setup whose last bar is ~30 s old */
-export function liveCandles(): Candle[] {
-  const cs = pullbackSeries();
-  const shift = Math.floor(now() / 1000) - cs[cs.length - 1].t - 30;
+/** Drop 15m signal whose forming bar is the current 15m bar (shifted by whole bars: Bangkok days stay aligned) */
+export function liveCandles(drop: number | null = 0.85): Candle[] {
+  const cs = dropSeries({ drop });
+  const nowBar = Math.floor(now() / 1000 / 900) * 900;
+  const shift = nowBar - cs[cs.length - 1].t;
   return cs.map((c) => ({ ...c, t: c.t + shift }));
 }
 export const gtBody = (cs: Candle[]) => ({ data: { attributes: { ohlcv_list: cs.slice().reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) } } });
@@ -55,8 +56,7 @@ export async function analyze(w: World, chart?: unknown): Promise<{ r: FullResul
   installChromeMock();
   const calls = serve(w);
   const { runFull } = await import('../src/background/analyze');
-  // TF fixed at 5m: the scripted pullback series is a 5m chart
-  const p = runFull({ type: 'pair', chain: 'solana', addr: PAIR }, { ...DEFAULT_SETTINGS, tf: '5m' }, 'high', undefined, chart as never);
+  const p = runFull({ type: 'pair', chain: 'solana', addr: PAIR }, DEFAULT_SETTINGS, 'high', chart as never);
   p.catch(() => undefined);
   for (let k = 0; k < 300; k++) {
     const done = await Promise.race([p.then(() => true, () => true), Promise.resolve(false)]);

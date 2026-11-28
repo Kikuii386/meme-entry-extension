@@ -1,4 +1,19 @@
-import type { TfSetting } from './types';
+import type { TfKey } from './types';
+
+/** v0.3: one timeframe for everything (no auto TF, no TF choice) */
+export const STRATEGY_TF: TfKey = '15m';
+export const STRATEGY_TF_SEC = 900;
+
+/** Drop 15m entry (v0.3 spec §2) — fixed, not editable in the UI */
+export interface EntryParams {
+  /** close ≤ close 288 bars ago × drop3d */
+  drop3d: number;
+  /** close ≤ close 96 bars ago × drop24h */
+  drop24h: number;
+  bars3d: number;
+  bars24h: number;
+}
+export const ENTRY: EntryParams = { drop3d: 0.87, drop24h: 0.91, bars3d: 288, bars24h: 96 };
 
 /** One rung of the exit ladder: sell `frac` of the position at a net gain of `r` × R. */
 export interface Rung {
@@ -6,7 +21,7 @@ export interface Rung {
   frac: number;
 }
 
-/** Pullback Ladder parameters. All values are starting points for testing (SPEC §5). */
+/** Exit (ladder) parameters. All values are starting points for testing. */
 export interface StrategyParams {
   /** SL = min(zoneLow × (1 − zoneBuffer), entry − slAtrMult × ATR) */
   slAtrMult: number;
@@ -26,8 +41,6 @@ export interface StrategyParams {
   hotRsi: number;
   /** exit if T1 is not reached within this many hours (converted to bars) */
   timeStopHours: number;
-  /** pullback "touch" tolerance above max(EMA20, VWAP) */
-  zoneTolerance: number;
 }
 
 export const RUNGS = 8;
@@ -51,7 +64,6 @@ export function ladderProblem(ladder: Rung[], moonbagFrac: number): string | nul
 export interface Settings {
   /** trading cost per leg in percent (fee + base slippage) */
   costPerLegPct: number;
-  tf: TfSetting;
   scanIntervalMin: 1 | 2 | 5;
   /** backtest: extra bars between signal and fill */
   latencyBars: number;
@@ -95,12 +107,10 @@ export const DEFAULT_STRATEGY: StrategyParams = {
   trailAtrMultHot: 2,
   hotRsi: 85,
   timeStopHours: 24,
-  zoneTolerance: 0.015,
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   costPerLegPct: 1.5,
-  tf: 'auto',
   scanIntervalMin: 2,
   latencyBars: 0,
   strategy: DEFAULT_STRATEGY,
@@ -117,13 +127,11 @@ export function normalizeSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Settings>;
   const s = (r.strategy && typeof r.strategy === 'object' ? r.strategy : {}) as Partial<StrategyParams>;
   const d = DEFAULT_STRATEGY;
-  const tfs: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
   const iv = Number(r.scanIntervalMin);
   const ov = (r.overlay && typeof r.overlay === 'object' ? r.overlay : {}) as Partial<OverlaySettings>;
   const targets: TargetsDrawn[] = ['t1', 't1-3', 'all'];
   return {
     costPerLegPct: num(r.costPerLegPct, DEFAULT_SETTINGS.costPerLegPct, 0, 50),
-    tf: tfs.includes(r.tf as TfSetting) ? (r.tf as TfSetting) : 'auto',
     scanIntervalMin: iv === 1 || iv === 2 || iv === 5 ? iv : DEFAULT_SETTINGS.scanIntervalMin,
     latencyBars: Math.round(num(r.latencyBars, 0, 0, 10)),
     strategy: {
@@ -136,7 +144,6 @@ export function normalizeSettings(raw: unknown): Settings {
       trailAtrMultHot: num(s.trailAtrMultHot, d.trailAtrMultHot, 0.1, 50),
       hotRsi: num(s.hotRsi, d.hotRsi, 50, 100),
       timeStopHours: num(s.timeStopHours, d.timeStopHours, 0.1, 24 * 30),
-      zoneTolerance: num(s.zoneTolerance, d.zoneTolerance, 0, 0.5),
     },
     overlay: {
       opacity: num(ov.opacity, DEFAULT_OVERLAY.opacity, 0.4, 1),

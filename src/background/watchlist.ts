@@ -7,13 +7,13 @@
 //  - price alerts are cleared in the same write that queues the notification
 //  - notification ids are derived from the alert, so a repeat replaces instead of duplicating
 
-import { pickTF, poolAgeHours } from '../core/chains';
 import { fmtPrice } from '../core/format';
 import { parseMany, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
-import { analyzeChart, marketFlags } from '../core/strategy';
-import type { DexPair, TfKey } from '../core/types';
+import { analyzeChart, bkkClock, bkkDay } from '../core/strategy';
+import { fmtSignedPct } from '../core/format';
+import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
   chartsPerCycle, MAX_WL, normalizeList, normalizeMeta,
@@ -129,7 +129,6 @@ function makeItem(pair: DexPair): WatchItem {
     token: pair.baseToken.address,
     symbol: pair.baseToken.symbol,
     created: pair.pairCreatedAt ?? null,
-    tf: 'auto',
     above: null,
     below: null,
     setup: true,
@@ -234,7 +233,7 @@ export async function processBulk(): Promise<void> {
   if (addedAny) void scan();
 }
 
-export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'above' | 'below' | 'setup' | 'tf'>>): Promise<void> {
+export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'above' | 'below' | 'setup'>>): Promise<void> {
   const price = (v: number | null | undefined) => (v == null || !Number.isFinite(v) || v <= 0 ? null : v);
   return mutate((list) => {
     const w = list.find((x) => x.id === id);
@@ -242,7 +241,6 @@ export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'above' | 
     if ('above' in patch) w.above = price(patch.above);
     if ('below' in patch) w.below = price(patch.below);
     if (typeof patch.setup === 'boolean') w.setup = patch.setup;
-    if (patch.tf) w.tf = patch.tf;
   });
 }
 export const removeItem = (id: string) => mutate((list) => {
@@ -305,14 +303,14 @@ export async function scan(): Promise<void> {
     for (let k = 0; k < count; k++) {
       const w = queue[(meta.chartPtr + k) % queue.length];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
-      const res = await checkChart(w, settings, pairData.get(`${w.chain}:${w.pair.toLowerCase()}`));
+      const res = await checkChart(w);
       const fresh = await mutate((items): Alert | null => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return null;
         x.status = res.status;
         x.hot = res.hot;
         x.checked = Date.now();
-        if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe per setup@candle
+        if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
         x.lastSetup = res.setupKey;
         return res.notify ? [...res.notify, { chain: x.chain, pair: x.pair }, res.setupKey] : null;
       });
@@ -339,34 +337,35 @@ interface ChartCheck {
   notify?: [string, string];
 }
 
-export async function checkChart(w: WatchItem, settings: Settings, pair: DexPair | undefined): Promise<ChartCheck> {
-  const ageH = poolAgeHours(w.created);
-  const tfKey: TfKey | null = w.tf === 'auto' ? pickTF(ageH) : w.tf;
-  if (!tfKey) return { status: Number.isFinite(ageH) ? 'pool อายุ < 2 ชม. — ยังไม่สแกนกราฟ' : '❔ ไม่ทราบอายุ pool — เลือก TF เองถ้าจะสแกน', hot: false };
-  if (!Number.isFinite(ageH)) return { status: `${tfKey}: ❔ ไม่ทราบอายุ pool — ไม่แจ้ง setup`, hot: false };
+/**
+ * Drop 15m on GeckoTerminal 15m of the same pool (v0.3 spec §2, §4). Notifies the day's signal once:
+ * the first bar of the Asia/Bangkok day that met the condition, with its bar time.
+ */
+export async function checkChart(w: WatchItem): Promise<ChartCheck> {
   try {
-    const { value: cs } = await fetchCandles(w.chain, w.pair, tfKey, 'low');
-    if (!cs.length) return { status: `${tfKey}: ❔ ไม่มีแท่งเทียน`, hot: false };
-    const ch = analyzeChart(cs, tfKey, { costPerLegFrac: settings.costPerLegPct / 100, strategy: settings.strategy });
-    if (ch.insufficient) return { status: `${tfKey}: ข้อมูลไม่พอ (${ch.bars} แท่ง)`, hot: false };
-    if (ch.stale) return { status: `${tfKey}: ไม่มีการเทรดช่วงหลัง`, hot: false };
-    const waits = [...(ch.signal?.waits ?? []), ...(pair ? marketFlags(pair) : [])];
-    if (ch.setup && !waits.length && ch.plan) {
-      const P = ch.plan;
-      // ✅ only when the safety summary passed and the chart data is complete; otherwise 🟡 (fail-safe)
-      const cautions = [w.safe !== 'pass' ? 'มีข้อควรระวัง/ข้อมูลไม่ครบด้านความปลอดภัย' : '', ...(ch.dataWarnings ?? [])].filter(Boolean);
-      const icon = cautions.length ? '🟡' : '✅';
-      return {
-        status: `${tfKey}: ${icon} ${ch.setup.name} · SL ${fmtPrice(P.sl)}`,
-        hot: true,
-        setupKey: `${ch.setup.name}@${ch.barTime}`,
-        notify: [
-          `${icon} ${w.symbol}: เกิด setup ${ch.setup.name} (${tfKey})`,
-          `เข้า ~${fmtPrice(P.entry)} · SL ${fmtPrice(P.sl)} · T1 ${fmtPrice(P.targets[0]?.price)}${cautions.length ? ' · ⚠️ ' + cautions.join(', ') : ''}`,
-        ],
-      };
-    }
-    return { status: `${tfKey}: ${waits.length ? 'รอ — ' + waits[0] : 'ยังไม่มี setup'}`, hot: false };
+    const { value: cs } = await fetchCandles(w.chain, w.pair, '15m', 'low');
+    if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false };
+    const ch = analyzeChart(cs);
+    if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false };
+    if (ch.stale) return { status: 'ไม่มีการเทรดช่วงหลัง', hot: false };
+    const d = ch.drop!;
+    const sig = ch.todaySignal;
+    // ❔ in the filters or thin candles: still shown / notified, but never as a clean ✅ (fail-safe)
+    const cautions = [w.safe !== 'pass' ? 'ข้อมูลตัวกรองไม่ครบ' : '', ...(ch.dataWarnings ?? [])].filter(Boolean);
+    const icon = cautions.length ? '🟡' : '✅';
+    const status = ch.entry
+      ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
+      : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
+    if (!sig) return { status, hot: !!ch.entry };
+    return {
+      status,
+      hot: !!ch.entry,
+      setupKey: `drop@${bkkDay(sig.t)}`,
+      notify: [
+        `${icon} ${w.symbol}: Drop 15m (แท่ง ${bkkClock(sig.t)})`,
+        `เข้าที่ราคาเปิดแท่งถัดไป · ตอนนี้ ${fmtPrice(ch.price)}${cautions.length ? ' · ⚠️ ' + cautions.join(', ') : ''}`,
+      ],
+    };
   } catch (e) {
     return { status: e instanceof HttpError && e.status === 429 ? '❔ API กราฟเต็มโควต้า — รอรอบหน้า' : `❔ ดึงกราฟไม่ได้ (${errMsg(e)})`, hot: false };
   }

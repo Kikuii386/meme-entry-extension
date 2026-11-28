@@ -1,4 +1,4 @@
-// Single-coin backtest of the Pullback Ladder vs baselines (SPEC §7).
+// Single-coin backtest of the Drop 15m entry vs baselines (SPEC §7, v0.3 spec §9).
 // Question answered: is the mean net return per trade positive after costs — and
 // does it beat random entries under the same filters? (Not: what is the win rate.)
 //
@@ -17,7 +17,8 @@ import { sanitizeCandles } from './candles';
 import { mean } from './indicators';
 import { ladderPlan, targetGain, trailK } from './plan';
 import type { StrategyParams } from './settings';
-import { computeIndicators, evaluateBar, MIN_BARS, type Indicators } from './strategy';
+import { computeIndicators, daySignals, type Indicators } from './strategy';
+import { ENTRY } from './settings';
 import type { Candle } from './types';
 
 export interface BtConfig {
@@ -323,7 +324,7 @@ function walk(ind: Indicators, cfg: BtConfig, signal: SignalFn, exit: ExitFn): T
   const n = ind.c.length;
   const trades: Trade[] = [];
   // only closed bars: the last candle may still be forming
-  for (let i = MIN_BARS - 1; i < n - 1; i++) {
+  for (let i = ENTRY.bars3d; i < n - 1; i++) {
     const s = signal(i);
     if (!s.go) continue;
     const e = i + 1 + cfg.latencyBars;
@@ -342,10 +343,11 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const ind = computeIndicators(cs);
   const n = cs.length;
   const c = cfg.costPerLegFrac;
-  const evals = ind.c.map((_, i) => (i >= MIN_BARS - 1 ? evaluateBar(ind, i, cfg.strategy) : null));
   const ladderExit: ExitFn = (pos) => simulateLadder(ind, pos, cfg, c);
 
-  const pullback: SignalFn = (i) => ({ go: !!evals[i]?.entry && !evals[i]!.waits.length, zoneLow: evals[i]?.zoneLow ?? 0 });
+  // Drop 15m: the first bar of each Asia/Bangkok day that meets the condition (v0.3 spec §2)
+  const drops = new Set(daySignals(ind.t, ind.c, n - 2));
+  const pullback: SignalFn = (i) => ({ go: drops.has(i), zoneLow: zoneLowAt(ind, i) });
   const breakout: SignalFn = (i) => {
     const lvl = Math.max(...ind.h.slice(i - 20, i));
     const avgV = mean(ind.v.slice(i - 20, i));
@@ -354,22 +356,22 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
 
   const ladder = walk(ind, cfg, pullback, ladderExit);
   const results: BtResult[] = [
-    { key: 'ladder', short: 'Ladder 9 ★', name: 'Pullback + ladder 9 ท่อนแบบ R (กลยุทธ์หลัก)', stats: stats(ladder), trades: ladder },
+    { key: 'ladder', short: 'Ladder 9 ★', name: 'Drop 15m + ladder 9 ท่อนแบบ R', stats: stats(ladder), trades: ladder },
     // baselines keep only their stats (message/storage size)
-    { key: 'ladder3', short: 'Ladder 3', name: 'Pullback + ladder 3 ขั้นแบบเดิม (1.5R ⅓, +30% ⅓, trail 3 ATR)', stats: stats(walk(ind, cfg, pullback, (pos) => simulateLadder3(ind, pos, cfg, c))), trades: [] },
-    { key: 'fixedTp', short: 'TP คงที่', name: 'Pullback + TP 1.5R/3R แบบเดิมของแอป', stats: stats(walk(ind, cfg, pullback, (pos) => simulateFixedTp(ind, pos, c))), trades: [] },
+    { key: 'ladder3', short: 'Ladder 3', name: 'Drop 15m + ladder 3 ขั้นแบบเดิม (1.5R ⅓, +30% ⅓, trail 3 ATR)', stats: stats(walk(ind, cfg, pullback, (pos) => simulateLadder3(ind, pos, cfg, c))), trades: [] },
+    { key: 'fixedTp', short: 'TP คงที่', name: 'Drop 15m + TP 1.5R/3R แบบเดิมของแอป', stats: stats(walk(ind, cfg, pullback, (pos) => simulateFixedTp(ind, pos, c))), trades: [] },
     { key: 'breakout', short: 'Breakout', name: 'ปิดเหนือ high 20 แท่ง + Volume ≥ 2.5× (ทางออก ladder)', stats: stats(walk(ind, cfg, breakout, ladderExit)), trades: [] },
   ];
   // random entries under the same filters (no wait flag on the bar), ladder exits
   let random: RandomBaseline | null = null;
-  const eligible = evals.filter((e, i) => e && !e.waits.length && i < n - 2).length;
+  const eligible = Math.max(0, n - 2 - ENTRY.bars3d);
   if (ladder.length && eligible) {
     const prob = Math.min(1, ladder.length / eligible);
     const runs = cfg.randomRuns ?? 200;
     const next = rng(cfg.seed ?? 42);
     const avgs: number[] = [];
     for (let k = 0; k < runs; k++) {
-      const tr = walk(ind, cfg, (i) => ({ go: !!evals[i] && !evals[i]!.waits.length && next() < prob, zoneLow: zoneLowAt(ind, i) }), ladderExit);
+      const tr = walk(ind, cfg, (i) => ({ go: next() < prob, zoneLow: zoneLowAt(ind, i) }), ladderExit);
       if (tr.length) avgs.push(stats(tr).avgPct);
     }
     if (avgs.length) {

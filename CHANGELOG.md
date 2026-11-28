@@ -12,6 +12,13 @@
 - ลบ RugCheck, Honeypot.is, mint, freeze, LP lock, holder, socials, "pool < 2 ชม. → Wait" และ host permission `api.rugcheck.xyz` / `api.honeypot.is`
 - เพิ่ม Tron ในรายการเชนที่ดึงแท่งเทียนจาก GeckoTerminal
 
+### เปลี่ยน — จุดเข้า Drop 15m (spec §2)
+- แท่ง 15m ปิด ≤ ราคาปิด 288 แท่งก่อน × 0.87 **และ** ≤ ราคาปิด 96 แท่งก่อน × 0.91 → เข้าที่ราคาเปิดแท่งถัดไป
+- การ์ดขึ้น `Entry` ทุกแท่งที่เข้าเงื่อนไข · แจ้งเตือน / backtest นับ **วันละ 1 สัญญาณ** ตามวัน Asia/Bangkok (แท่งแรกของวันที่เข้าเงื่อนไข) พร้อมเวลาแท่ง
+- `Buy below` = min(ราคาปิด 288 แท่งก่อน × 0.87, 96 แท่งก่อน × 0.91) · การ์ด Wait: `24h`, `Buy below`, `3d / 24h`
+- 15m เสมอ: ลบ TF อัตโนมัติ, ตัวเลือก TF (การ์ด, popup, watchlist) · GeckoTerminal ดึง 1000 แท่ง (เดิม 300) เพื่อให้มีราคาย้อนหลัง 3 วัน + วันนี้ · กราฟที่หยาบกว่า 15m → ใช้ GeckoTerminal และแสดง `Chart TF 1h`
+- ลบ Pullback EMA20/VWAP, สัญญาณให้รอทั้งหมด (RSI > 80, ไล่ราคา, ยืดเกิน, volume หาย, ไส้บน, ขาลง, +500% 24h, Buy/Sell 1h) และเส้น `Watch EMA20/VWAP`
+
 ## [0.2.0] — 2026-11-25
 
 ### เปลี่ยน — กลยุทธ์: Ladder 9 ท่อนแบบ R

@@ -1,10 +1,10 @@
 import { netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
 import { parseGtOhlcv } from '../src/core/candles';
 import { DEFAULT_STRATEGY } from '../src/core/settings';
-import { bar, fixture, lastClose, pullbackSeries, scenario } from './helpers';
+import { bar, fixture, lastClose, scenario, swingSeries } from './helpers';
 
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
-  tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0,
+  tfSec: 900, costPerLegFrac: 0.015, latencyBars: 0,
   strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
 });
 
@@ -14,7 +14,7 @@ describe('cost math', () => {
     expect(netReturn(1, [{ px: 1, frac: 1 }], 0.015)).toBeCloseTo(0.985 / 1.015 - 1);
   });
   it('uses only the fixed cost per leg and says size slippage is not included', () => {
-    const r = runBacktest(pullbackSeries(), cfg({ costPerLegFrac: 0.02 }));
+    const r = runBacktest(swingSeries(), cfg({ costPerLegFrac: 0.02 }));
     expect(r.legCostPct).toBeCloseTo(2);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
   });
@@ -58,10 +58,10 @@ describe('ladder execution', () => {
   });
 
   it('exits on the time stop when stage 1 is not reached', () => {
-    const flat = Array.from({ length: 300 }, () => bar(E, E * 1.005, E * 0.995, E));
+    const flat = Array.from({ length: 120 }, () => bar(E, E * 1.005, E * 0.995, E));
     const t = runBacktest(scenario(flat), cfg()).results[0].trades[0];
     expect(t.exits.every((x) => x.reason === 'time')).toBe(true);
-    expect(t.exitIdx - t.entryIdx + 1).toBe(288); // 24h of 5m bars
+    expect(t.exitIdx - t.entryIdx + 1).toBe(96); // 24h of 15m bars
   });
 
   it('respects latency bars', () => {

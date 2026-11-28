@@ -1,6 +1,5 @@
 import { fmtPrice } from '../core/format';
 import { normalizeSettings, type Settings } from '../core/settings';
-import type { TfSetting } from '../core/types';
 import { h, replaceChildren, type Child } from '../shared/dom';
 import { reportError, send } from '../shared/messages';
 import { chartCycleInfo, MAX_WL, normalizeList, normalizeMeta, type AlertLogEntry, type WatchItem, type WlMeta } from '../shared/watch';
@@ -202,24 +201,16 @@ function renderTable(): HTMLElement {
         },
       },
     });
-  const tfSel = (w: WatchItem) => h('select', {
-    style: 'padding:2px', on: { change: (e) => void send({ type: 'wl:update', id: w.id, patch: { tf: (e.target as HTMLSelectElement).value as TfSetting } }) },
-  }, ...(['auto', '5m', '15m', '1h', '4h'] as const).map((t) => {
-    const o = h('option', { value: t }, t === 'auto' ? 'auto' : t);
-    o.selected = w.tf === t;
-    return o;
-  }));
   return h('div', { style: 'overflow-x:auto' }, h('table', null,
     h('thead', null, h('tr', null,
       h('th', null, 'เหรียญ'), h('th', { class: 'num' }, 'ราคา'), h('th', { class: 'num' }, '24h'), h('th', null, 'ปลอดภัย'),
-      h('th', null, 'สัญญาณกราฟ'), h('th', null, 'TF'), h('th', null, 'แจ้ง ≥'), h('th', null, 'แจ้ง ≤'), h('th', { title: 'แจ้งเมื่อเกิด setup' }, '🔔'), h('th', null, ''))),
+      h('th', null, 'สัญญาณกราฟ'), h('th', null, 'แจ้ง ≥'), h('th', null, 'แจ้ง ≤'), h('th', { title: 'แจ้งเมื่อเกิดสัญญาณ Drop 15m' }, '🔔'), h('th', null, ''))),
     h('tbody', null, S.list.map((w) => h('tr', { class: w.safe === 'fail' ? 'unsafe' : w.hot ? 'hot' : '' },
       h('td', { class: 'sym' }, h('a', { class: 'sym', href: `https://dexscreener.com/${encodeURIComponent(w.chain)}/${encodeURIComponent(w.pair)}` }, w.symbol), h('span', { class: 'note' }, w.chain)),
       h('td', { class: 'num mono' }, w.last ? fmtPrice(w.last) : '–'),
       h('td', { class: 'num' }, w.ch24 == null ? '–' : h('span', { class: w.ch24 >= 0 ? 'pos' : 'neg' }, `${w.ch24 >= 0 ? '+' : ''}${Math.round(w.ch24)}%`)),
       h('td', { title: w.safeNote }, w.safe ? sIcon[w.safe] : '…'),
       h('td', { class: 'status', title: w.checked ? `เช็คล่าสุด ${new Date(w.checked).toLocaleTimeString('th-TH')}` : '' }, w.status || '–'),
-      h('td', null, tfSel(w)),
       h('td', null, num(w, 'above')),
       h('td', null, num(w, 'below')),
       h('td', null, h('input', { type: 'checkbox', checked: w.setup, on: { change: (e) => void send({ type: 'wl:update', id: w.id, patch: { setup: (e.target as HTMLInputElement).checked } }) } })),

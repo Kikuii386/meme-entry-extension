@@ -1,6 +1,5 @@
 import type { ParsedInput } from '../core/parse';
 import type { SafetyLevel } from '../core/safety';
-import type { TfSetting } from '../core/types';
 
 export const MAX_WL = 50;
 /** GeckoTerminal spacing (keyless ~10 calls/min) */
@@ -13,7 +12,6 @@ export interface WatchItem {
   token: string;
   symbol: string;
   created: number | null;
-  tf: TfSetting;
   above: number | null;
   below: number | null;
   /** notify on new setups (and scan the chart at all) */
@@ -24,7 +22,7 @@ export interface WatchItem {
   safeNote: string;
   status: string;
   hot: boolean;
-  /** `${setupName}@${candleTime}` of the last notified setup */
+  /** `drop@${bangkokDay}` of the last notified Drop signal (one per day) */
   lastSetup: string | null;
   checked: number | null;
   addedAt: number;
@@ -70,7 +68,6 @@ export function chartCycleInfo(listLen: number, eligible: number, intervalMin: n
 
 // ---------- normalisation (storage may hold old-schema or corrupted values) ----------
 
-const TF_SETTINGS: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
 const fin = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const pos = (v: unknown): number | null => {
   const n = fin(v);
@@ -92,7 +89,6 @@ export function normalizeItem(x: unknown): WatchItem | null {
     token: s(r.token),
     symbol: s(r.symbol, '?') || '?',
     created: fin(r.created),
-    tf: TF_SETTINGS.includes(r.tf as TfSetting) ? (r.tf as TfSetting) : 'auto',
     above: pos(r.above),
     below: pos(r.below),
     setup: typeof r.setup === 'boolean' ? r.setup : true,

@@ -1,7 +1,6 @@
 import { normalizeSettings, type Settings } from '../core/settings';
 import { parsePairPath } from '../core/parse';
 import type { FullResult } from '../background/analyze';
-import type { TfKey, TfSetting } from '../core/types';
 import { reportError, send, type PairRef } from '../shared/messages';
 import type { DrawResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
@@ -21,8 +20,6 @@ import { HOST_TAG, Overlay } from './overlay';
 //  - one overlay only: a second copy of this script does nothing, and a copy whose extension was
 //    reloaded (context gone) tears itself down
 
-/** storage key kept from the old panel so the chosen TF survives the update */
-const UI_KEY = 'panelUi';
 const REFRESH_MS = 60_000;
 
 let current: PairRef | null = null;
@@ -42,25 +39,12 @@ const bridge = new PageBridge();
 const overlay = new Overlay({
   onWatch: () => void watch(),
   onBacktest: () => void backtest(),
-  onTf: (tf) => {
-    overlay.set({ tf });
-    void saveUi();
-    if (current) void load(current);
-  },
 });
 
 function logOnce(key: string, message: string): void {
   if (logged.has(key)) return;
   logged.add(key);
   reportError(key, new Error(message));
-}
-
-async function saveUi(): Promise<void> {
-  try {
-    await chrome.storage.local.set({ [UI_KEY]: { tf: overlay.state.tf } });
-  } catch {
-    /* extension context gone */
-  }
 }
 
 let stopped = false;
@@ -101,11 +85,11 @@ const pastKey = (ref: PairRef, tf: string) => `${ref.chain}|${ref.pair.toLowerCa
 
 /** the backtest for the past-trade markers: reuse it for this pair + TF, otherwise run one (not saved for the popup) */
 async function pastBacktest(ref: PairRef, full: FullResult): Promise<SavedBacktest | null> {
-  if (!settings.overlay.pastTrades || !full.tfKey || !chartTf || chartTf !== full.tfKey) return null;
+  if (!settings.overlay.pastTrades || !chartTf || chartTf !== full.tfKey) return null;
   const key = pastKey(ref, full.tfKey);
   if (past?.key === key) return past.saved;
   try {
-    const saved = await send({ type: 'backtest:run', ref, tf: full.tfKey, save: false });
+    const saved = await send({ type: 'backtest:run', ref, save: false });
     past = { key, saved };
     return saved;
   } catch {
@@ -114,7 +98,7 @@ async function pastBacktest(ref: PairRef, full: FullResult): Promise<SavedBackte
 }
 
 async function draw(full: FullResult, state: State, ref?: PairRef): Promise<void> {
-  const cached = ref && full.tfKey && past?.key === pastKey(ref, full.tfKey) ? past.saved : null;
+  const cached = ref && past?.key === pastKey(ref, full.tfKey) ? past.saved : null;
   await drawShapes(full, state, cached);
   // first time on this pair + TF: draw the lines now, add the markers once the backtest is back
   if (ref && !cached && settings.overlay.pastTrades) {
@@ -160,8 +144,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     overlay.set({ anchor, fallback: !anchor || overlay.state.fallback });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
     else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
-    const tf = overlay.state.tf === 'auto' ? undefined : (overlay.state.tf as TfKey);
-    const full = await send({ type: 'analyze:full', ref, tf, chart: payload });
+    const full = await send({ type: 'analyze:full', ref, chart: payload });
     if (my !== seq) return;
     shown = ref;
     const model = tableModel(full);
@@ -186,10 +169,9 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
 async function backtest(): Promise<void> {
   if (!current) return;
   const ref = current;
-  const tf = overlay.state.tf === 'auto' ? undefined : (overlay.state.tf as TfKey);
   overlay.set({ backtest: 'running' });
   try {
-    const saved = await send({ type: 'backtest:run', ref, tf });
+    const saved = await send({ type: 'backtest:run', ref });
     if (sameRef(ref, current)) {
       overlay.set({ backtest: saved });
       past = { key: pastKey(ref, saved.tfKey), saved }; // the markers follow the backtest the user just ran
@@ -245,13 +227,6 @@ async function init(): Promise<void> {
   if (!claimInstance(window as unknown as Record<string, unknown>, () => !stopped && contextAlive())) return;
   // overlays left by an earlier (now dead) copy of the extension, and the old floating panel
   for (const el of document.querySelectorAll(`${HOST_TAG}, meme-entry-panel`)) el.remove();
-  try {
-    const r = await chrome.storage.local.get(UI_KEY);
-    const ui = r[UI_KEY] as { tf?: TfSetting } | undefined;
-    if (ui?.tf) overlay.state.tf = ui.tf;
-  } catch {
-    /* ignore */
-  }
   await loadSettings();
   bridge.onChartChanged(() => {
     // symbol / interval changed on the chart: our drawings are already gone; analyse again once the

@@ -34,17 +34,6 @@ export const TFS: Record<TfKey, TfSpec> = {
   '4h': { tf: 'hour', agg: 4, sec: 14400 },
 };
 
-/** Pools younger than this never get a trade signal (SPEC §4: most rugs happen in the first ~93 min). */
-export const MIN_AGE_HOURS = 2;
-
-/** Auto timeframe by pool age. Returns null when the pool is too young to trade. */
-export function pickTF(ageH: number): TfKey | null {
-  if (!Number.isFinite(ageH) || ageH < MIN_AGE_HOURS) return null; // unknown age → treat as too young
-  if (ageH < 24) return '5m';
-  if (ageH < 168) return '15m';
-  return '1h';
-}
-
 export function poolAgeHours(pairCreatedAt: number | null | undefined, nowMs = Date.now()): number {
   return pairCreatedAt ? (nowMs - pairCreatedAt) / 3.6e6 : Infinity;
 }

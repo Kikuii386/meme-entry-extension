@@ -85,7 +85,7 @@ async function handle(req: Request): Promise<unknown> {
           void logError('chart data', e);
         }
       }
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', req.tf, chart);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart);
       return res;
     }
     case 'wl:add':
@@ -99,7 +99,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'wl:clear':
       return clearList();
     case 'backtest:run':
-      return backtestPair(req.ref, req.tf, req.save !== false);
+      return backtestPair(req.ref, req.save !== false);
     case 'wl:scanNow':
       void scan();
       return { started: true };

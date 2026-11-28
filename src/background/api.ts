@@ -83,11 +83,12 @@ export async function loadPoolContext(inp: ParsedInput, priority: Priority = 'hi
   return { ...ctx, fetchedAt: at };
 }
 
-/** 300 most recent candles from GeckoTerminal, oldest first. TTL follows the timeframe. */
+/** 1000 most recent candles from GeckoTerminal (the API's maximum: ~10 days of 15m — the entry needs 3 days
+ *  back plus today), oldest first. TTL follows the timeframe. */
 export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high'): Promise<Fresh<Candle[]>> {
   const net = CHAIN_TO_GT[chain] || chain;
   const tf = TFS[tfKey];
-  const url = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=300&currency=usd`;
+  const url = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=1000&currency=usd`;
   return cache.get(`gt:${net}:${pool}:${tfKey}`, TTL.candles(tf.sec), () =>
     request(queues.gt, 'GeckoTerminal', url, gtOhlcvResponse, priority).then(candlesFromGt),
   );

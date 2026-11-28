@@ -1,6 +1,7 @@
 import { chartsPerCycle, chartCycleInfo } from '../src/shared/watch';
 import { installChromeMock } from './chromeMock';
-import { fixture, pullbackSeries } from './helpers';
+import { fixture } from './helpers';
+import { liveCandles } from './world';
 
 const PUMP_PAIR = 'HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8';
 
@@ -9,7 +10,7 @@ function gtBody(cs: { t: number; o: number; h: number; l: number; c: number; v: 
 }
 
 /** fetch mock routing by host; `price` lets a test move the pair price between scans */
-function mockFetch(state: { price: string; candles?: ReturnType<typeof pullbackSeries> }) {
+function mockFetch(state: { price: string; candles?: ReturnType<typeof liveCandles> }) {
   const dex = fixture('dex-tokens-pumpswap.json');
   globalThis.fetch = vi.fn(async (u: string) => {
     let body: unknown;
@@ -42,7 +43,7 @@ describe('watchlist (background)', () => {
 
   it('fires one-shot price alerts and clears the level', async () => {
     const env = installChromeMock();
-    const state = { price: '0.002', candles: pullbackSeries() };
+    const state = { price: '0.002', candles: liveCandles() };
     mockFetch(state);
     const wl = await import('../src/background/watchlist');
     await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
@@ -62,26 +63,21 @@ describe('watchlist (background)', () => {
     expect(env.notifications).toHaveLength(1); // not repeated
   });
 
-  it('notifies a new setup once per setup@candle', async () => {
+  it('notifies the Drop 15m signal of the day once (one per Bangkok day)', async () => {
     const env = installChromeMock();
-    const cs = pullbackSeries();
-    // make the candles "live" so they are not stale
-    const shift = Math.floor(Date.now() / 1000) - cs[cs.length - 1].t - 30;
-    for (const c of cs) c.t += shift;
-    mockFetch({ price: '0.002', candles: cs });
+    mockFetch({ price: '0.002', candles: liveCandles() });
     const wl = await import('../src/background/watchlist');
     await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
-    const [item] = await wl.getList();
-    await wl.updateItem(item.id, { tf: '5m' });
     await wl.scan();
-    const setupNotes = env.notifications.filter((n) => n.title.includes('setup'));
-    expect(setupNotes).toHaveLength(1);
+    const notes = env.notifications.filter((n) => n.title.includes('Drop 15m'));
+    expect(notes).toHaveLength(1);
+    expect(notes[0].title).toMatch(/แท่ง \d{2}:\d{2}/); // the signal bar time, Asia/Bangkok
     const [after] = await wl.getList();
     expect(after.hot).toBe(true);
-    expect(after.lastSetup).toContain('@');
-    // candles are cached/identical → same key → no second notification
+    expect(after.lastSetup).toMatch(/^drop@\d+$/);
+    // same day → same key → no second notification
     await wl.scan();
-    expect(env.notifications.filter((n) => n.title.includes('setup'))).toHaveLength(1);
+    expect(env.notifications.filter((n) => n.title.includes('Drop 15m'))).toHaveLength(1);
   }, 20_000);
 });
 
@@ -97,25 +93,18 @@ describe('scan budget', () => {
 describe('watchlist fail-safe', () => {
   beforeEach(() => vi.resetModules());
 
-  it('a setup shows ✅ only when safety fully passed; otherwise 🟡 (incl. unknown)', async () => {
+  it('a Drop shows ✅ only when the filters fully passed; otherwise 🟡 (incl. unknown)', async () => {
     installChromeMock();
-    const cs = pullbackSeries();
-    const shift = Math.floor(Date.now() / 1000) - cs[cs.length - 1].t - 30;
-    for (const c of cs) c.t += shift;
-    mockFetch({ price: '0.002', candles: cs });
+    mockFetch({ price: '0.002', candles: liveCandles() });
     const wl = await import('../src/background/watchlist');
-    const { DEFAULT_SETTINGS } = await import('../src/core/settings');
     const { normalizeItem } = await import('../src/shared/watch');
     const item = (safe: 'pass' | 'warn' | null) =>
-      normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe, created: Date.now() - 10 * 3600_000 })!;
-    expect((await wl.checkChart(item('pass'), DEFAULT_SETTINGS, undefined)).status).toMatch(/^5m: ✅/);
+      normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe, created: Date.now() - 5 * 86400_000 })!;
+    expect((await wl.checkChart(item('pass'))).status).toMatch(/^✅ Drop 15m/);
     for (const safe of ['warn', null] as const) {
-      const r = await wl.checkChart(item(safe), DEFAULT_SETTINGS, undefined);
-      expect(r.status).toMatch(/^5m: 🟡/);
+      const r = await wl.checkChart(item(safe));
+      expect(r.status).toMatch(/^🟡 Drop 15m/);
       expect(r.notify![0]).toMatch(/^🟡/);
     }
-    // unknown pool age: never scanned on auto TF
-    const noAge = normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe: 'pass', created: null })!;
-    expect((await wl.checkChart(noAge, DEFAULT_SETTINGS, undefined)).status).toContain('ไม่ทราบอายุ pool');
   });
 });

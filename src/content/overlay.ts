@@ -2,7 +2,6 @@
 // bottom-right when the chart can't be found or the table can't be placed (§5).
 // It only places and renders; what it shows comes from model.ts.
 import type { FullResult } from '../background/analyze';
-import type { TfSetting } from '../core/types';
 import { h, replaceChildren, type Child } from '../shared/dom';
 import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
@@ -18,7 +17,6 @@ export const BADGE_INSET = 16;
 export interface OverlayCallbacks {
   onWatch(): void;
   onBacktest(): void;
-  onTf(tf: TfSetting): void;
 }
 
 export interface OverlayState {
@@ -30,14 +28,12 @@ export interface OverlayState {
   /** true once we gave up looking for the chart (→ badge even without an anchor) */
   fallback: boolean;
   opacity: number;
-  tf: TfSetting;
   drawIssue: string | null;
   backtest: ExpandedContext['backtest'];
   /** feedback for the last action ("Added to watchlist") */
   note: string | null;
 }
 
-const TFS: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
 
 export type Placement = { mode: 'table'; top: number; right: number; maxHeight: number } | { mode: 'badge' } | { mode: 'hidden' };
@@ -64,7 +60,7 @@ export class Overlay {
   private ro: ResizeObserver | null = null;
   private raf = 0;
   state: OverlayState = {
-    model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82, tf: 'auto',
+    model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82,
     drawIssue: null, backtest: null, note: null,
   };
 
@@ -258,9 +254,6 @@ export class Overlay {
       h('button', { disabled: !has, on: { click: () => this.cb.onWatch() } }, 'Add to watchlist'),
       h('button', { disabled: !has || s.backtest === 'running', on: { click: () => this.cb.onBacktest() } }, 'Run backtest'),
     ));
-    parts.push(h('div', { class: 'acts tfs' },
-      h('span', { class: 'muted' }, 'TF'),
-      TFS.map((tf) => h('button', { class: tf === s.tf ? 'on' : '', on: { click: () => this.cb.onTf(tf) } }, tf))));
     if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
     return h('div', { class: 'more' }, parts);
   }

@@ -2,7 +2,7 @@
 // a restarted worker recovers what a killed one left behind.
 import type { BulkProgress, WlMeta } from '../src/shared/watch';
 import { installChromeMock } from './chromeMock';
-import { fixture, pullbackSeries } from './helpers';
+import { dropSeries, fixture } from './helpers';
 
 const PUMP_PAIR = 'HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8';
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -14,7 +14,7 @@ function mockApis() {
     const res = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s });
     if (u.includes('api.dexscreener.com')) return res(u.includes(BONK) || u.includes(bonk.pairs[3].pairAddress) ? bonk : dex);
     if (u.includes('geckoterminal')) {
-      const cs = pullbackSeries();
+      const cs = dropSeries();
       return res({ data: { attributes: { ohlcv_list: cs.reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) } } });
     }
     return res({}, 404);

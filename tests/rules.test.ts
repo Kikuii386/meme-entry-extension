@@ -15,11 +15,11 @@ import { DEFAULT_SETTINGS, DEFAULT_STRATEGY, ladderProblem, ladderSum, normalize
 import { analyzeChart } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
 import { renderSettingsTab } from '../src/popup/settingsTab';
-import { bar, fixture, lastClose, pullbackSeries, scenario } from './helpers';
+import { bar, dropSeries, fixture, lastClose, scenario, swingSeries } from './helpers';
 
 const COST = 0.015; // 1.5% per leg
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
-  tfSec: 300, costPerLegFrac: COST, latencyBars: 0, strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
+  tfSec: 900, costPerLegFrac: COST, latencyBars: 0, strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
 });
 /** the one ladder trade of a scripted scenario */
 const trade = (bars: ReturnType<typeof bar>[], over: Partial<BtConfig> = {}) => {
@@ -34,7 +34,7 @@ const BE = E * (1 + 2 * COST); // breakeven = entry + round-trip cost
 /** T(r) for the scenario's trade: needs the SL the backtest chose (it depends on the pullback low / ATR) */
 const targetPx = (sl: number, r: number) => E * (1 + 2 * COST + r * ((E - sl) / E + 2 * COST));
 /** run once on a flat bar to learn the trade's SL */
-const slOf = () => trade([ENTRY_BAR, bar(E, E * 1.001, E * 0.999, E)], { strategy: { ...DEFAULT_STRATEGY, timeStopHours: 300 / 3600 } }).sl;
+const slOf = () => trade([ENTRY_BAR, bar(E, E * 1.001, E * 0.999, E)], { strategy: { ...DEFAULT_STRATEGY, timeStopHours: 900 / 3600 } }).sl;
 const SL = slOf();
 const T = (r: number) => targetPx(SL, r);
 const rungs = (t: ReturnType<typeof trade>) => t.exits.map((x) => (x.reason === 'target' ? `T${x.n}` : x.reason));
@@ -130,12 +130,12 @@ describe('rule: after T1 — breakeven floor, trail with k = 3 (2 when RSI > 85)
 });
 
 describe('rule: time stop — T1 not reached within 24 h → sell everything', () => {
-  it('sells all pieces, moonbag included, at the close of bar 288 (5m)', () => {
-    const flat = Array.from({ length: 300 }, () => bar(E, E * 1.005, E * 0.995, E));
+  it('sells all pieces, moonbag included, at the close of bar 96 (15m)', () => {
+    const flat = Array.from({ length: 120 }, () => bar(E, E * 1.005, E * 0.995, E));
     const t = trade(flat);
     expect(t.exits.every((x) => x.reason === 'time')).toBe(true);
     expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1, 12);
-    expect(t.exitIdx - t.entryIdx + 1).toBe(288);
+    expect(t.exitIdx - t.entryIdx + 1).toBe(96);
   });
 });
 
@@ -194,7 +194,7 @@ describe('rule: ladder settings must add up to 100%', () => {
 
 describe('rule: backtest compares the 9-piece ladder with the old 3-stage ladder, fixed TP and random; ≥ 30 trades to conclude', () => {
   it('reports ladder 9 (main), ladder 3, TP 1.5R / 3R, breakout and a random baseline', () => {
-    const r = runBacktest(parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json')), cfg({ tfSec: 900 }));
+    const r = runBacktest(swingSeries(), cfg());
     expect(r.results.map((x) => x.key)).toEqual(['ladder', 'ladder3', 'fixedTp', 'breakout']);
     expect(r.random).not.toBeNull();
   });
@@ -225,20 +225,20 @@ function mkPair(over: Partial<DexPair> = {}): DexPair {
   };
 }
 const ctxOf = (pair: DexPair): PoolContext => ({ pair, totalLiq: pair.liquidity?.usd || 0, poolCount: 1, others: 0 });
-const series = pullbackSeries();
-const chart = analyzeChart(series, '5m', { nowSec: series[series.length - 1].t + 60, costPerLegFrac: COST });
+const series = dropSeries();
+const chart = analyzeChart(series, { nowSec: series[series.length - 1].t + 60 });
 const PASS: CheckItem[] = [{ label: 'ok', status: 'pass', detail: '' }];
 
 describe('rule: six filters on Dexscreener data only (v0.3 spec §1)', () => {
-  it('the test chart is a clean setup (✅ with all checks passing)', () => {
-    expect(chart.setup).toBeTruthy();
-    expect(decide(PASS, chart, []).cls).toBe('go');
+  it('the test chart is a clean Drop signal (✅ with all checks passing)', () => {
+    expect(chart.entry).toBe(true);
+    expect(decide(PASS, chart).cls).toBe('go');
   });
   it('a clean coin: six passing items, no other source asked', () => {
     const items = safetyChecks(ctxOf(mkPair()), 5 * 24);
     expect(items.map((x) => x.ui?.name)).toEqual(['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']);
     expect(items.every((x) => x.status === 'pass')).toBe(true);
-    expect(decide(items, chart, []).cls).toBe('go');
+    expect(decide(items, chart).cls).toBe('go');
   });
   it('any filter fail → ❌ (No trade), overriding a clean setup', () => {
     const fails: [Partial<DexPair>, number][] = [
@@ -249,16 +249,16 @@ describe('rule: six filters on Dexscreener data only (v0.3 spec §1)', () => {
       [{ liquidity: { usd: 10_000 }, marketCap: 1e6 }, 120],
       [{ txns: { h24: { buys: 31, sells: 0 } } }, 120],
     ];
-    for (const [over, ageH] of fails) expect(decide(safetyChecks(ctxOf(mkPair(over)), ageH), chart, []).cls).toBe('no');
+    for (const [over, ageH] of fails) expect(decide(safetyChecks(ctxOf(mkPair(over)), ageH), chart).cls).toBe('no');
   });
   it('pool younger than 4 days is a fail (no more "< 2 h → wait"), unknown age is ❔', () => {
     expect(safetyChecks(ctxOf(mkPair()), 1).find((x) => x.ui?.name === 'Pool age')?.ui?.reason).toBe('Pool < 4d');
     expect(safetyChecks(ctxOf(mkPair()), Infinity).find((x) => x.ui?.name === 'Pool age')?.status).toBe('unknown');
-    expect(decide(safetyChecks(ctxOf(mkPair()), Infinity), chart, []).cls).not.toBe('go');
+    expect(decide(safetyChecks(ctxOf(mkPair()), Infinity), chart).cls).not.toBe('go');
   });
   it('missing data is ❔ and never ✅', () => {
     for (const over of [{ quoteToken: undefined }, { marketCap: undefined, fdv: undefined }, { txns: {} }] as Partial<DexPair>[]) {
-      expect(decide(safetyChecks(ctxOf(mkPair(over)), 120), chart, []).cls).not.toBe('go');
+      expect(decide(safetyChecks(ctxOf(mkPair(over)), 120), chart).cls).not.toBe('go');
     }
   });
 });
@@ -292,18 +292,14 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     expect(root.textContent).not.toMatch(/ขนาดไม้|USD/);
   });
 
-  it('the chart overlay shows loss in % / R only, and a far SL is only a "Stop distance Over 30%" warning', () => {
+  it('the chart overlay shows prices and % only', () => {
     const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
-    const far = { ...chart, plan: ladderPlan(1, 0.5, 0.05, 300, COST, DEFAULT_STRATEGY) };
     const r: FullResult = {
-      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], mflagShort: [], missing: [], asOf: {},
-      verdict: decide(PASS, chart, []), candleSource: 'geckoterminal', chartScale: null,
+      ctx, ageH: 120, safety: PASS, tfKey: '15m', chart, missing: [], asOf: {},
+      verdict: decide(PASS, chart), candleSource: 'geckoterminal', chartScale: null,
     };
     const rows = [...tableModel(r).rows, ...expandedRows(r)];
     const text = rows.map((x) => `${x.label} ${x.value} ${x.extra ?? ''}`).join('\n');
-    expect(rows.find((x) => x.label === 'Stop')?.extra).toBe('\u221250.5%');
-    expect(text).toMatch(/1R with costs \u2212\d+\.\d%/);
-    expect(rows.find((x) => x.label === 'Stop distance')?.value).toBe('Over 30%');
     expect(text).not.toMatch(/\$|USD|size|ขนาดไม้/i);
   });
 
@@ -329,7 +325,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
   });
 
   it('the backtest uses the fixed cost per leg only and says size slippage is not included', () => {
-    const r = runBacktest(pullbackSeries(), cfg());
+    const r = runBacktest(swingSeries(), cfg());
     expect(r.legCostPct).toBe(COST * 100);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
     expect(DEFAULT_SETTINGS.costPerLegPct).toBe(1.5);
@@ -339,8 +335,8 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
 // ---------- random baseline ----------
 
 describe('rule: random baseline is reproducible from its seed', () => {
-  const cs = parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json'));
-  const run = (seed: number) => runBacktest(cs, cfg({ tfSec: 900, seed, randomRuns: 100 })).random;
+  const cs = swingSeries();
+  const run = (seed: number) => runBacktest(cs, cfg({ seed, randomRuns: 100 })).random;
 
   it('same seed → identical result, regardless of runs in between', () => {
     const a = run(42);
@@ -357,7 +353,7 @@ describe('rule: random baseline is reproducible from its seed', () => {
   });
 
   it('defaults to a fixed seed when none is given', () => {
-    const noSeed = () => runBacktest(cs, { ...cfg({ tfSec: 900, randomRuns: 100 }), seed: undefined }).random;
+    const noSeed = () => runBacktest(cs, { ...cfg({ randomRuns: 100 }), seed: undefined }).random;
     expect(noSeed()).toEqual(noSeed());
     expect(noSeed()).toEqual(run(42));
   });

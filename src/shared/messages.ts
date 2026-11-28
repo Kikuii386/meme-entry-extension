@@ -1,7 +1,6 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
-import type { TfKey, TfSetting } from '../core/types';
 
 export interface PairRef {
   chain: string;
@@ -11,14 +10,14 @@ export interface PairRef {
 /** content / popup → background */
 export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
-  | { type: 'analyze:full'; ref: PairRef; tf?: TfKey; chart?: unknown }
+  | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'wl:bulkAdd'; text: string }
-  | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean; tf?: TfSetting } }
+  | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean } }
   | { type: 'wl:remove'; id: string }
   | { type: 'wl:clear' }
   | { type: 'wl:scanNow' }
-  | { type: 'backtest:run'; ref: PairRef; tf?: TfKey; save?: boolean }
+  | { type: 'backtest:run'; ref: PairRef; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }
   | { type: 'diag:log'; source: string; message: string; detail?: string };

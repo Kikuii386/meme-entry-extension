@@ -11,9 +11,9 @@ import type { SavedBacktest } from '../src/shared/backtestView';
 import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
 import { OVERLAY_CSS } from '../src/content/styles';
 import { DEFAULT_OVERLAY } from '../src/core/settings';
-import { analyze, cleanPair, world, type World } from './world';
+import { analyze, cleanPair, liveCandles, world, type World } from './world';
 
-const noop = { onWatch() {}, onBacktest() {}, onTf() {} };
+const noop = { onWatch() {}, onBacktest() {} };
 const NUM = String.raw`\d+\.\d+`;
 
 async function result(change: (w: World) => void = () => {}): Promise<FullResult> {
@@ -32,31 +32,28 @@ describe('table states (exact strings)', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: 6 rows — setup + TF, entry price, stop, T1, next targets, safety', async () => {
+  it('Entry: Drop 15m, entry price, 3d / 24h, safety', async () => {
     const r = await result();
     const m = tableModel(r);
     expect(m.state).toBe('entry');
     const L = lines(m);
-    expect(L).toHaveLength(6);
-    expect(L[0]).toBe('Entry | Pullback 5m');
+    expect(L[0]).toBe('Entry | Drop 15m');
     expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
-    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −${NUM}%$`));
-    expect(L[3]).toMatch(new RegExp(`^T1 \\| ${NUM} \\| \\+${NUM}%$`));
-    expect(L[4]).toMatch(/^Next \| \+\d+% {2}\+\d+% {2}\+\d+%$/); // T2, T3, T4
-    expect(L[5]).toBe('Safety | Passed');
+    expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
+    expect(L.at(-1)).toBe('Safety | Passed');
     expect(m.rows[0].labelTone).toBe('up');
-    expect(m.badge.map((b) => b.text).join('   ')).toMatch(new RegExp(`^Entry   Pullback 5m   Stop −${NUM}%$`));
+    expect(m.badge.map((b) => b.text).join('   ')).toBe('Entry   Drop 15m');
   });
 
-  it('Wait: ≤ 4 rows — the reason replaces the setup, price to watch, stop if entered', async () => {
-    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
+  it('Wait: ≤ 4 rows — 24h change, Buy below with distance, 3d / 24h, safety', async () => {
+    const r = await result((w) => { w.candles = liveCandles(null); });
     const m = tableModel(r);
     expect(m.state).toBe('wait');
     const L = lines(m);
     expect(L.length).toBeLessThanOrEqual(4);
-    expect(L[0]).toBe('Wait | +620% 24h');
-    expect(L[1]).toMatch(new RegExp(`^Watch \\| ${NUM} \\| (EMA20|VWAP)$`));
-    expect(L[2]).toMatch(new RegExp(`^Stop if entered \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[0]).toMatch(new RegExp(`^Wait \\| 24h [+−]?${NUM}%$`));
+    expect(L[1]).toMatch(new RegExp(`^Buy below \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| [+−]?${NUM}% \\| [+−]?${NUM}%$`));
     expect(L[3]).toBe('Safety | Passed');
     expect(m.rows[0].labelTone).toBe('wait');
   });
@@ -82,7 +79,7 @@ describe('table states (exact strings)', () => {
     expect(m.state).toBe('incomplete');
     expect(lines(m)).toEqual(['Incomplete data | Quote', 'Safety | 1 unknown']);
     expect(m.rows[0].labelTone).toBe('wait');
-    expect(r.chart?.setup).toBeTruthy(); // the chart has a setup — still not shown as Entry
+    expect(r.chart?.entry).toBe(true); // the chart has a Drop signal — still not shown as Entry
   });
 
   it('Incomplete data when candles are missing', async () => {
@@ -107,7 +104,7 @@ describe('table states (exact strings)', () => {
   it('the rendered table and expanded view: no emoji, no ALL-CAPS, no sentences', async () => {
     const states = [
       await result(),
-      await result((w) => { w.pair.priceChange = { h24: 620 }; }),
+      await result((w) => { w.candles = liveCandles(null); }),
       await result((w) => { w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' }; }),
       await result((w) => { delete w.pair.quoteToken; }),
     ];
@@ -223,7 +220,7 @@ describe('placement and fallback badge', () => {
       const ov = new Overlay(noop);
       ov.set({ model: errorModel(), fallback: true, expanded: true });
       const acts = [...ov.element.querySelectorAll<HTMLElement>('.acts')];
-      expect(acts.map((a) => a.className)).toEqual(['acts two', 'acts tfs']);
+      expect(acts.map((a) => a.className)).toEqual(['acts two']);
       expect(ov.element.querySelectorAll('col')).toHaveLength(3);
       ov.destroy();
     });
@@ -253,54 +250,28 @@ describe('drawings', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: arrow, entry, stop and targets in the chart unit; nothing for other states or with drawing off', async () => {
+  it('Entry: signal arrow and entry line in the chart unit; nothing for other states or with drawing off', async () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
     const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
-    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', ...Array(5).fill('horizontal_ray')]);
-    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', expect.stringMatching(/^Stop −/), ...[1, 2, 3].map((n) => expect.stringMatching(new RegExp(`^T${n} \\+\\d`)))]);
-    expect(shapes[1].price).toBeCloseTo(r.chart!.plan!.entry * 1e9, 0);
-    expect(shapes[3].price).toBeCloseTo(r.chart!.plan!.targets[0].price * 1e9, 0);
+    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', 'horizontal_ray']);
+    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry']);
+    expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
     expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
-    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 't1' })).toHaveLength(4);
-    const all = chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 'all' });
-    expect(all.map((s) => s.text).filter((x) => x?.startsWith('T'))).toHaveLength(8); // T1…T8
-    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY).every((x) => x.text?.startsWith('Watch'))).toBe(true); // Wait draws only the Watch line
+    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY)).toEqual([]); // no Watch EMA20 / VWAP line any more
     expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
     expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
   });
 
-  it('Wait: a dashed wait-colored Watch line at the zone, only while price is above it', async () => {
-    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
-    const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
-    expect(tableModel(scaled).state).toBe('wait');
-    const zone = scaled.chart!.signal!.zoneTop;
-    const above = { ...scaled, chart: { ...scaled.chart!, info: { ...scaled.chart!.info!, price: zone * 1.05 } } };
-    const shapes = chartShapes(above, 'wait', DEFAULT_OVERLAY);
-    expect(shapes).toHaveLength(1);
-    expect(shapes[0]).toMatchObject({ shape: 'horizontal_ray', price: zone, text: expect.stringMatching(/^Watch (EMA20|VWAP)$/) });
-    expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
-    const below = { ...above, chart: { ...above.chart, info: { ...above.chart.info, price: zone * 0.97 } } };
-    expect(chartShapes(below, 'wait', DEFAULT_OVERLAY)).toEqual([]);
-    expect(chartShapes(above, 'wait', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
-    expect(chartShapes({ ...above, chartScale: null }, 'wait', DEFAULT_OVERLAY)).toEqual([]);
-    // the state changes → the next drawing set has no Watch line (each draw replaces the previous one)
-    expect(chartShapes(above, 'entry', DEFAULT_OVERLAY).some((x) => x.text?.startsWith('Watch'))).toBe(false);
-    expect(chartShapes(above, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
-  });
-
-  it('expanded view: all of T1…T8 with R and %, stop after T1, trail stop, moonbag stop', async () => {
+  it('expanded view: the Drop condition, the six filters and the data sources', async () => {
     const r = await result();
-    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null).join(' | '));
-    expect(rows.filter((x) => /^T\d /.test(x))).toHaveLength(8);
-    expect(rows).toContainEqual(expect.stringMatching(/^T1 1\.5R 20% \| \d+\.\d+ \| \+\d+\.\d%$/));
-    expect(rows).toContainEqual(expect.stringMatching(/^T8 25R 10% \| /));
-    expect(rows).toContainEqual(expect.stringMatching(/^Stop after T1 \| /));
-    expect(rows).toContainEqual(expect.stringMatching(/^Trail stop \| 3 ATR \| \u2212/));
-    expect(rows).toContain('Moonbag 10% | Stop high | \u221250%');
-    // the % column is fixed: big targets drop the decimal so nothing is cut (+723%, not +723.…)
-    for (const x of expandedRows(r).filter((x) => /^T\d /.test(x.label))) expect(x.extra!.length).toBeLessThanOrEqual(6);
+    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
+    expect(rows).toContainEqual(expect.stringMatching(/^vs 3 days ago \| −\d+\.\d% \| ≤ −13%$/));
+    expect(rows).toContainEqual(expect.stringMatching(/^vs 24h ago \| −\d+\.\d% \| ≤ −9%$/));
+    expect(rows).toContainEqual(expect.stringMatching(/^Signal today \| Bar \d{2}:\d{2}$/));
+    for (const name of ['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']) expect(rows.some((x) => x.startsWith(name))).toBe(true);
+    expect(rows).toContainEqual(expect.stringMatching(/^Candles 15m \| GeckoTerminal/));
   });
 
   it('a drawing problem shows as "Chart lines unavailable" in the expanded view', async () => {

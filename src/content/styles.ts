@@ -37,7 +37,6 @@ tr.head td.l { color: var(--text); }
 .more { border-top: 1px solid var(--line); }
 .acts { display: grid; gap: 0 8px; padding: 2px 8px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
 .acts.two { grid-template-columns: 1fr 1fr; }
-.acts.tfs { grid-template-columns: 20px repeat(6, 1fr); }
 .acts.note { overflow: hidden; text-overflow: ellipsis; }
 .acts > * { overflow: hidden; text-overflow: ellipsis; }
 button {
