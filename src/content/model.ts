@@ -6,8 +6,7 @@ import type { OverlaySettings } from '../core/settings';
 import { EXIT, stopPrice, type PendingKind } from '../core/exits';
 import { bkkClock, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
-import { MIN_TRADES } from '../core/backtest';
-import type { SavedBacktest } from '../shared/backtestView';
+import { summaryRows, type SavedBacktest } from '../shared/backtestView';
 import type { ClosedTrade, UserTrade } from '../shared/trades';
 import { barAt } from './arrows';
 import type { ShapeSpec } from '../shared/pageProtocol';
@@ -236,17 +235,13 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
 }
 
 export function backtestRows(b: SavedBacktest): Row[] {
-  const L = b.report.results[0]?.stats;
   const rows: Row[] = [{ label: 'Backtest', value: `${b.tfKey}  ${b.report.bars} bars`, head: true }];
-  if (!L || !L.trades) return [...rows, { label: 'Trades', value: '0' }];
-  const tone = (x: number): Tone | undefined => (x > 0 ? 'up' : x < 0 ? 'down' : undefined);
-  const sgn = (x: number, d = 2) => (x === 0 ? (0).toFixed(d) : `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`);
-  rows.push({ label: 'Trades', value: String(L.trades), ...(L.trades < MIN_TRADES ? { extra: 'Too few', extraTone: 'wait' as Tone } : {}) });
-  rows.push({ label: 'Win rate', value: `${Math.round(L.winRate * 100)}%` });
-  rows.push({ label: 'Average', value: `${sgn(L.avgPct)}%`, valueTone: tone(L.avgPct) });
-  const rnd = b.report.random;
-  if (rnd) rows.push({ label: 'Random', value: `${sgn(rnd.meanAvgPct)}%`, valueTone: tone(rnd.meanAvgPct) });
-  if (rnd?.beatShare != null) rows.push({ label: 'Random beats it', value: `${Math.round(rnd.beatShare * 100)}%`, valueTone: rnd.beatShare <= 0.1 ? 'up' : 'wait' });
+  const tones: Record<string, Tone> = { up: 'up', down: 'down', wait: 'wait' };
+  for (const [label, value, t] of summaryRows(b.report)) {
+    const row: Row = { label, value, valueTone: t ? tones[t] : undefined };
+    if (label === 'Trades' && t === 'wait') Object.assign(row, { valueTone: undefined, extra: 'Too few', extraTone: 'wait' as Tone });
+    rows.push(row);
+  }
   return rows;
 }
 

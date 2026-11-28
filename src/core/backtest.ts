@@ -1,6 +1,7 @@
 // Single-coin backtest of the v0.3 rules (v0.3 spec §2, §3, §9).
-// Question answered: is the mean net return per trade positive after costs — and does it beat
-// entries without the Drop condition under the same exits? (Not: what is the win rate.)
+// Question answered: is the mean net return per trade positive after costs — and does it beat entering
+// once a day without any condition (a random bar of each day, same exits)? Not: what is the win rate.
+// Summary: trades, mean, median, % winners, total profit ÷ total loss, mean without the 5 best trades.
 //
 // Execution model
 //  - entry: the Drop 15m signal of each Asia/Bangkok day (first qualifying closed bar) → fill at the
@@ -15,7 +16,7 @@ import { sanitizeCandles } from './candles';
 import { simulateExits, type ExitReason, type Leg } from './exits';
 import { mean, rsiArr } from './indicators';
 import { ENTRY } from './settings';
-import { daySignals } from './strategy';
+import { bkkDay, bkkDayStart, daySignals } from './strategy';
 import type { Candle } from './types';
 
 export interface BtConfig {
@@ -57,7 +58,10 @@ export interface BtStats {
   /** mean net return per trade, % */
   avgPct: number;
   medianPct: number;
+  /** share of trades that ended with a net profit */
   winRate: number;
+  /** mean net return per trade without the 5 best trades, %; null with 5 trades or fewer */
+  avgEx5Pct: number | null;
   /** null when there are no losing trades */
   profitFactor: number | null;
   /** max drawdown of the cumulative per-trade % (fixed size), in % of position */
@@ -73,6 +77,7 @@ export interface BtResult {
   trades: Trade[];
 }
 
+/** "enter once a day without a condition + the same exits" (owner, 28 Nov: a random bar of each day, 200 seeded runs) */
 export interface RandomBaseline {
   runs: number;
   /** runs that produced at least one trade */
@@ -81,9 +86,12 @@ export interface RandomBaseline {
   p5: number;
   p50: number;
   p95: number;
-  /** share of random runs whose mean %/trade ≥ the strategy's — lower is better for the strategy */
+  /** share of runs whose mean %/trade ≥ the strategy's — lower is better for the strategy */
   beatShare: number | null;
 }
+
+/** trades dropped from the top for "mean without the best" */
+export const DROP_BEST = 5;
 
 export interface BacktestReport {
   bars: number;
@@ -121,7 +129,7 @@ export function stats(all: Trade[]): BtStats {
   const trades = all.filter((t) => Number.isFinite(t.ret)); // numeric guard
   const rets = trades.map((t) => t.ret * 100);
   const n = rets.length;
-  if (!n) return { trades: 0, avgPct: 0, medianPct: 0, winRate: 0, profitFactor: null, maxDDPct: 0, totalPct: 0 };
+  if (!n) return { trades: 0, avgPct: 0, medianPct: 0, winRate: 0, avgEx5Pct: null, profitFactor: null, maxDDPct: 0, totalPct: 0 };
   const sorted = rets.slice().sort((a, b) => a - b);
   const median = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
   const wins = rets.filter((x) => x > 0);
@@ -138,6 +146,7 @@ export function stats(all: Trade[]): BtStats {
     avgPct: mean(rets),
     medianPct: median,
     winRate: wins.length / n,
+    avgEx5Pct: n > DROP_BEST ? mean(sorted.slice(0, n - DROP_BEST)) : null,
     profitFactor: lossSum > 0 ? wins.reduce((a, b) => a + b, 0) / lossSum : null,
     maxDDPct: dd,
     totalPct: eq,
@@ -171,6 +180,23 @@ function tradesFor(bars: Bars, rsi: (number | null)[], signals: number[], cfg: B
   return out;
 }
 
+/**
+ * [first, last] closed-bar index of every Asia/Bangkok day that could have had a signal — the same days
+ * daySignals looks at (the day's 00:00 bar is in the data and has 288 bars before it).
+ */
+export function dayBars(t: readonly number[], lastClosed: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i <= lastClosed; i++) {
+    const d = bkkDay(t[i]);
+    if (t[i] !== bkkDayStart(d) || i < ENTRY.bars3d) continue;
+    let j = i;
+    while (j + 1 <= lastClosed && bkkDay(t[j + 1]) === d) j++;
+    out.push([i, j]);
+    i = j;
+  }
+  return out;
+}
+
 export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const { candles: cs, quality } = sanitizeCandles(raw, cfg.tfSec);
   const n = cs.length;
@@ -183,17 +209,15 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
     { key: 'drop', short: 'Drop 15m ★', name: 'Drop 15m + ขาย 1/10 ที่ RSI > 80 + breakeven + stop + moonbag', stats: stats(main), trades: main },
   ];
 
-  // random entries (any closed bar with 3 days of history) under the same exits
+  // baseline: one random closed bar of every day that could have had a signal, the same exits
   let random: RandomBaseline | null = null;
-  const eligible = Math.max(0, n - 2 - ENTRY.bars3d);
-  if (main.length && eligible) {
-    const prob = Math.min(1, main.length / eligible);
+  const days = dayBars(bars.t, n - 2);
+  if (days.length) {
     const runs = cfg.randomRuns ?? 200;
     const next = rng(cfg.seed ?? 42);
     const avgs: number[] = [];
     for (let k = 0; k < runs; k++) {
-      const picks: number[] = [];
-      for (let i = ENTRY.bars3d; i < n - 2; i++) if (next() < prob) picks.push(i);
+      const picks = days.map(([a, b]) => a + Math.floor(next() * (b - a + 1)));
       const tr = tradesFor(bars, rsi, picks, cfg);
       if (tr.length) avgs.push(stats(tr).avgPct);
     }
@@ -221,8 +245,8 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   if (L.trades === 0) verdict = 'ไม่มีสัญญาณในช่วงข้อมูลนี้ — สรุปอะไรไม่ได้';
   else if (L.trades < MIN_TRADES) verdict = `มีแค่ ${L.trades} ไม้ (ต้อง ≥ ${MIN_TRADES}) — น้อยเกินกว่าจะสรุป`;
   else if (L.avgPct <= 0) verdict = 'กำไรเฉลี่ยต่อไม้หลังหักต้นทุน ≤ 0 — กลยุทธ์ไม่ทำเงินบนเหรียญนี้';
-  else if (random && random.beatShare != null && random.beatShare > 0.1) verdict = 'กำไรเฉลี่ยเป็นบวก แต่ random entry ทำได้ใกล้เคียง — ยังไม่เห็น edge จากจุดเข้า';
-  else verdict = 'กำไรเฉลี่ยเป็นบวกและชนะ random entry — ยังต้องยืนยันบนหลายเหรียญรวมเหรียญที่ตายแล้ว';
+  else if (random && random.beatShare != null && random.beatShare > 0.1) verdict = 'กำไรเฉลี่ยเป็นบวก แต่เข้าวันละครั้งแบบไม่มีเงื่อนไขทำได้ใกล้เคียง — ยังไม่เห็น edge จากจุดเข้า';
+  else verdict = 'กำไรเฉลี่ยเป็นบวกและชนะการเข้าวันละครั้งแบบไม่มีเงื่อนไข — ยังต้องยืนยันบนหลายเหรียญรวมเหรียญที่ตายแล้ว';
 
   return { bars: n, from: cs[0]?.t ?? 0, to: cs[n - 1]?.t ?? 0, tfSec: cfg.tfSec, legCostPct: c * 100, results, random, verdict, warnings };
 }

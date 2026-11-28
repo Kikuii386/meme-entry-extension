@@ -1,4 +1,6 @@
-import { netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
+import { dayBars, DROP_BEST, netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
+import { bkkDay, bkkDayStart } from '../src/core/strategy';
+import { summaryRows } from '../src/shared/backtestView';
 import { parseGtOhlcv } from '../src/core/candles';
 import { bar, fixture, lastClose, scenario, swingSeries } from './helpers';
 
@@ -103,3 +105,33 @@ it('rng is deterministic and in [0,1)', () => {
     expect(x).toBeLessThan(1);
   }
 });
+
+describe('v0.3 summary and baseline (spec §9)', () => {
+  const tr = (ret: number) => ({ ret }) as Trade;
+  it('mean without the 5 best trades; null with 5 or fewer', () => {
+    const s = stats([0.5, 0.4, 0.3, 0.2, 0.1, -0.1, -0.2].map(tr));
+    expect(s.avgEx5Pct).toBeCloseTo(-15, 9); // only −10% and −20% are left
+    expect(stats([0.1, 0.2, 0.3, 0.4, 0.5].map(tr)).avgEx5Pct).toBeNull();
+    expect(DROP_BEST).toBe(5);
+  });
+  it('baseline: one random bar on every day that could have had a signal, same exits, reproducible', () => {
+    const cs = swingSeries();
+    const t = cs.map((x) => x.t);
+    const days = dayBars(t, cs.length - 2);
+    for (const [a, b] of days) {
+      expect(t[a]).toBe(bkkDayStart(bkkDay(t[a]))); // starts at 00:00 Bangkok
+      expect(bkkDay(t[b])).toBe(bkkDay(t[a]));
+      expect(a).toBeGreaterThanOrEqual(288);
+    }
+    const r1 = runBacktest(cs, cfg({ randomRuns: 30 }));
+    const r2 = runBacktest(cs, cfg({ randomRuns: 30 }));
+    expect(r1.random).toEqual(r2.random);
+    expect(r1.random!.runs).toBe(30);
+  });
+  it('the popup summary has the spec rows, in order', () => {
+    const r = runBacktest(swingSeries(), cfg({ randomRuns: 20 }));
+    expect(summaryRows(r).map((x) => x[0])).toEqual(['Trades', 'Average', 'Median', 'Winners', 'Profit / loss', 'Without best 5', 'Baseline', 'Baseline beats it']);
+    expect(summaryRows(r)[0][2]).toBe('wait'); // fewer than 30 trades
+  });
+});
+

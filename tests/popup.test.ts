@@ -95,6 +95,22 @@ describe('the popup look', () => {
   });
 });
 
+describe('backtest page (v0.3 spec §9)', () => {
+  it('shows the summary, the baseline and the survivorship limit; no emoji', async () => {
+    const { runBacktest } = await import('../src/core/backtest');
+    const { renderBacktest } = await import('../src/shared/backtestView');
+    const { swingSeries } = await import('./helpers');
+    const report = runBacktest(swingSeries(), { tfSec: 900, costPerLegFrac: 0.015, latencyBars: 0, stopFrac: 0.5, randomRuns: 20, seed: 1 });
+    const el = renderBacktest({ at: 0, symbol: 'X', chain: 'solana', pair: 'P', tfKey: '15m', latencyBars: 0, report });
+    const text = el.textContent ?? '';
+    expect(text).toMatch(/Without best 5/);
+    expect(text).toMatch(/Baseline = enter once a day at a random bar/);
+    expect(text).toMatch(/survivorship/);
+    expect(text).toMatch(/ต้อง ≥ 30/);
+    expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+});
+
 describe('trade lifecycle (v0.3 spec §8.5)', () => {
   beforeEach(() => {
     vi.resetModules();
