@@ -9,6 +9,7 @@ import { aggregate } from '../src/core/chartData';
 import { RSI_WARMUP_BARS } from '../src/core/exits';
 import { createAgent } from '../src/page/agent';
 import { swingSeries } from './helpers';
+import { TOKENS } from '../src/content/tokens';
 
 const ON = { entry: true, sell: true, closed: false };
 /** chart bars in a market-cap unit (×1e6), as the page script exports them */
@@ -69,6 +70,14 @@ describe('arrow computation', () => {
     expect(barAt([100, 200, 300], 300)).toBe(300);
     expect(barAt([100, 200, 300], 99)).toBeNull();
     expect(barAt([100, 200, 300], 9999)).toBe(300);
+  });
+});
+
+describe('arrow colors', () => {
+  it('entry arrows use --up, sell arrows use --wait', () => {
+    const shapes = arrowShapes({ e: { 1000: 1 }, s: { 2000: 2 } }, ON, { from: 0, to: 3000 });
+    expect(shapes.find((s) => s.key === 'e:1000')!.overrides).toMatchObject({ arrowColor: TOKENS.up, color: TOKENS.up });
+    expect(shapes.find((s) => s.key === 's:2000')!.overrides).toMatchObject({ arrowColor: TOKENS.wait, color: TOKENS.wait });
   });
 });
 

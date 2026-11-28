@@ -107,7 +107,7 @@ export function arrowShapes(cache: ArrowCache, toggles: ArrowToggles, range: { f
   if (toggles.sell) {
     for (const [k, px] of Object.entries(cache.s)) {
       const t = Number(k);
-      if (inRange(t)) out.push({ key: `s:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
+      if (inRange(t)) out.push({ key: `s:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.wait, color: TOKENS.wait, showLabel: false } });
     }
   }
   return out.sort((a, b) => a.time - b.time || a.key.localeCompare(b.key));
