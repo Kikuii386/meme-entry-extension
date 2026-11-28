@@ -86,7 +86,7 @@ describe('background storage', () => {
     const ref = { chain: 'solana', pair: 'PAIR1' };
     const { trade } = await tr.applyTrade({ kind: 'enter', ref, symbol: 'RINGS', entry: 0.000731 }, T0);
     expect(trade).toMatchObject({ entry: 0.000731, entryT: T0 });
-    expect(env.store[`trade:${trade!.id}`]).toBeTruthy();
+    expect(env.sync[`trade:${trade!.id}`]).toBeTruthy();
     await expect(tr.applyTrade({ kind: 'enter', ref: { chain: 'solana', pair: 'pair1' }, symbol: 'RINGS', entry: 1 })).rejects.toThrow(/ถืออยู่/);
     await tr.applyTrade({ kind: 'sold', id: trade!.id, px: 0.0009 }, T0 + 1000);
     expect((await tr.tradeFor(ref))!.sold).toEqual([{ t: T0 + 1000, px: 0.0009 }]);
@@ -94,7 +94,7 @@ describe('background storage', () => {
     expect(out.closed).toMatchObject({ id: trade!.id, closePx: 0.0008 });
     expect(await tr.tradeFor(ref)).toBeNull();
     expect(await tr.closedTrades()).toHaveLength(1);
-    expect(env.store[`trade:${trade!.id}`]).toBeUndefined();
+    expect(env.sync[`trade:${trade!.id}`]).toBeUndefined();
   });
 
   it('Undo of Entered removes the trade; a press on a trade closed elsewhere fails clearly', async () => {

@@ -275,7 +275,7 @@ function checkUrl(): void {
 
 async function loadSettings(): Promise<void> {
   try {
-    settings = normalizeSettings((await chrome.storage.local.get('settings')).settings);
+    settings = normalizeSettings((await chrome.storage.sync.get('settings')).settings);
     overlay.set({ opacity: settings.overlay.opacity });
   } catch {
     /* defaults */
@@ -315,7 +315,9 @@ async function init(): Promise<void> {
       const { full, model } = overlay.state;
       if (full && model) void draw(full, model.state);
     }
-    if (area === 'local' && changes.settings) void loadSettings().then(() => current && load(current));
+    if (area === 'sync' && changes.settings) void loadSettings().then(() => current && load(current));
+    // a press or Watch / Unwatch on another computer (or the popup): the open card follows
+    else if (area === 'sync' && current && !loading && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void load(current);
   });
   timers.push(setInterval(() => {
     if (current && document.visibilityState === 'visible' && !loading) void load(current);

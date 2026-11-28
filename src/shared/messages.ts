@@ -1,6 +1,7 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
+import type { WatchItem } from './watch';
 import type { TradeAction, TradeOutcome } from '../background/trades';
 
 /** what the popup sees of the Telegram setup (the token only masked) */
@@ -22,6 +23,7 @@ export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
   | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
   | { type: 'wl:add'; ref: PairRef }
+  | { type: 'wl:list' }
   | { type: 'trade:act'; action: TradeAction }
   | { type: 'tg:get' }
   | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
@@ -42,6 +44,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'analyze:safety' ? SafetyResult :
   R extends 'analyze:full' ? FullResult :
   R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' } :
+  R extends 'wl:list' ? WatchItem[] :
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :

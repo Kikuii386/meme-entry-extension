@@ -76,7 +76,7 @@ describe('emit: de-dup, who sends, retries', () => {
 
   it('sends once per key, only from the computer with "Send alerts from this computer" on', async () => {
     const env = installChromeMock();
-    env.store.telegram = { token: TOKEN, chatId: '-1001' };
+    env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     const calls = tgFetch();
     const { emit } = await import('../src/background/alerts');
     expect(await run(emit({ key: 'P|1|entry', text: 'Entry  X/SOL  Solana' }))).toBe(true);
@@ -98,14 +98,13 @@ describe('emit: de-dup, who sends, retries', () => {
 
   it('retries 3 times, then logs a scrubbed error and shows it in the diagnostics status — never the token', async () => {
     const env = installChromeMock();
-    env.store.telegram = { token: TOKEN, chatId: '-1001' };
+    env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     env.store.sendFromHere = true;
     const calls = tgFetch(502);
     const { emit } = await import('../src/background/alerts');
     await run(emit({ key: 'P|3|stop', text: 'Stop hit  X/SOL  0.1 (−50%)' }));
     expect(calls).toHaveLength(4); // 1 + 3 retries
-    const { telegram: _cfg, ...rest } = env.store; // the setting itself is the only place it may be
-    expect(JSON.stringify(rest)).not.toContain(TOKEN.split(':')[1]);
+    expect(JSON.stringify(env.store)).not.toContain(TOKEN.split(':')[1]); // only the (synced) setting holds it
     expect((env.store.telegramStatus as { lastError: string }).lastError).toMatch(/HTTP 502/);
     expect((env.store.errorLog as { source: string }[])[0].source).toBe('Telegram');
   });
@@ -132,7 +131,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
 
   it('a strong run after the entry sends Sell 1/10 for each RSI > 80 bar, with the bar time and Sold n/9', async () => {
     const env = installChromeMock();
-    env.store.telegram = { token: TOKEN, chatId: '-1001' };
+    env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     env.store.sendFromHere = true;
     const now = Math.floor(Date.now() / 1000 / 900) * 900;
     const n = 120;
@@ -148,7 +147,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
       }
       return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: cs.slice().reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) } } }));
     }) as unknown as typeof fetch;
-    env.store['trade:u1'] = { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'RINGS/SOL', entry: 1, entryT: (now - 45 * 900) * 1000, sold: [], undo: null };
+    env.sync['trade:u1'] = { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'RINGS/SOL', entry: 1, entryT: (now - 45 * 900) * 1000, sold: [], undo: null };
     const wl = await import('../src/background/watchlist');
     const { DEFAULT_SETTINGS } = await import('../src/core/settings');
     const p = wl.scanHoldings(DEFAULT_SETTINGS);

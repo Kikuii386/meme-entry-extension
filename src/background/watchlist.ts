@@ -23,14 +23,14 @@ import { openTrades } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
-  chartsPerCycle, MAX_WL, normalizeList, normalizeMeta,
+  chartsPerCycle, joinItems, MAX_WL, normalizeMeta, splitItem, WATCH_PREFIX,
   type AlertLogEntry, type BulkProgress, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { fetchCandles, fetchPairs } from './api';
 import { runSafety } from './analyze';
 import { logError } from './errlog';
 import { errMsg, HttpError } from './http';
-import { ALERT_LOG_MAX, KEYS, loadSettings, safeSet } from './storage';
+import { ALERT_LOG_MAX, KEYS, loadSettings, safeSet, syncSet } from './storage';
 
 export const ALARM = 'wl-scan';
 
@@ -43,19 +43,34 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** the list: what the user chose (sync, one key per coin) joined with this computer's scan state */
 export async function getList(): Promise<WatchItem[]> {
-  const r = await chrome.storage.local.get(KEYS.watchlist);
-  return normalizeList(r[KEYS.watchlist]);
+  const all = (await chrome.storage.sync.get(null)) as Record<string, unknown>;
+  const defs = Object.entries(all).filter(([k]) => k.startsWith(WATCH_PREFIX)).map(([, v]) => v);
+  const st = (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
+  return joinItems(defs, st && typeof st === 'object' ? (st as Record<string, unknown>) : {});
 }
 async function getMeta(): Promise<WlMeta> {
   const r = await chrome.storage.local.get(KEYS.wlMeta);
   return normalizeMeta(r[KEYS.wlMeta]);
 }
+/** run `fn` on the list, then write back: changed coins to sync (by key), the scan state to local */
 function mutate<T>(fn: (list: WatchItem[]) => T): Promise<T> {
   return locked(async () => {
     const list = await getList();
+    const before = new Map(list.map((w) => [w.id, JSON.stringify(splitItem(w).def)]));
     const out = fn(list);
-    await safeSet({ [KEYS.watchlist]: list });
+    const set: Record<string, unknown> = {};
+    const state: Record<string, unknown> = {};
+    for (const w of list) {
+      const { def, state: st } = splitItem(w);
+      if (before.get(w.id) !== JSON.stringify(def)) set[`${WATCH_PREFIX}${w.id}`] = def;
+      state[w.id] = st;
+    }
+    const gone = [...before.keys()].filter((id) => !list.some((w) => w.id === id)).map((id) => `${WATCH_PREFIX}${id}`);
+    await syncSet(set);
+    if (gone.length) await chrome.storage.sync.remove(gone);
+    await safeSet({ [KEYS.watchState]: state });
     await syncAlarm(list.length);
     return out;
   });

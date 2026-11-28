@@ -149,3 +149,27 @@ export function normalizeMeta(x: unknown): WlMeta {
       : null,
   };
 }
+
+// ---------- sync split (v0.3 spec §8) ----------
+// What the user chose (the coin, alert levels, the switch) syncs, one key per coin (`w:<id>`, sync allows
+// 8 KB per key). What the scan writes every cycle (price, status…) stays on this computer.
+
+export const WATCH_PREFIX = 'w:';
+export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked'>;
+
+export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
+  const { id, chain, pair, token, symbol, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked } = w;
+  return { def: { id, chain, pair, token, symbol, created, above, below, setup, addedAt }, state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked } };
+}
+
+/** defs from sync + scan state from this computer → the list, oldest first, de-duplicated, ≤ 50 */
+export function joinItems(defs: unknown[], states: Record<string, unknown>): WatchItem[] {
+  const items = defs.map((d) => {
+    const id = (d && typeof d === 'object' ? String((d as Record<string, unknown>).id ?? '') : '');
+    const st = (states[id] && typeof states[id] === 'object' ? states[id] : {}) as Record<string, unknown>;
+    return normalizeItem({ ...st, ...(d as Record<string, unknown>) });
+  }).filter((x): x is WatchItem => !!x);
+  items.sort((a, b) => a.addedAt - b.addedAt);
+  return normalizeList(items);
+}

@@ -139,3 +139,32 @@ export function pressClosed(t: UserTrade, px: number, at: number): ClosedTrade |
   const { undo: _u, ...rest } = t;
   return { ...rest, closedT: at, closePx: px, result: tradeResult(t.entry, t.sold, px) };
 }
+
+// ---------- recently closed buffer in sync (v0.3 spec §8) ----------
+// Closing puts a short copy in sync (`rc:<id>`, at most 50, oldest dropped); every computer merges the
+// buffer into its own full history (by tradeId). No import / export.
+
+export const RECENT_PREFIX = 'rc:';
+export const RECENT_MAX = 50;
+
+/** short form for sync (8 KB per key, 100 KB in all) */
+export function toCompact(c: ClosedTrade): Record<string, unknown> {
+  return { i: c.id, c: c.chain, p: c.pair, s: c.symbol, e: c.entry, et: c.entryT, so: c.sold.map((x) => [x.t, x.px]), ct: c.closedT, cp: c.closePx, r: c.result };
+}
+
+export function fromCompact(x: unknown): ClosedTrade | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const sold = Array.isArray(r.so) ? r.so.map((v) => (Array.isArray(v) ? { t: v[0], px: v[1] } : null)) : [];
+  return normalizeClosed({ id: r.i, chain: r.c, pair: r.p, symbol: r.s, entry: r.e, entryT: r.et, sold, closedT: r.ct, closePx: r.cp, result: r.r });
+}
+
+/** Pure: the local history with every buffered trade it does not have yet, oldest first. */
+export function mergeHistory(history: ClosedTrade[], buffer: ClosedTrade[]): ClosedTrade[] {
+  const ids = new Set(history.map((c) => c.id));
+  const out = [...history];
+  for (const c of buffer) if (!ids.has(c.id)) {
+    out.push(c);
+    ids.add(c.id);
+  }
+  return out.sort((a, b) => a.closedT - b.closedT);
+}

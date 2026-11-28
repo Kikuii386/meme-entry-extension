@@ -1,17 +1,25 @@
-// chrome.storage.local access for the service worker:
+// Storage for the service worker (v0.3 spec §8):
+//  - chrome.storage.sync (same Google account, every computer): settings, Telegram setup, the watchlist
+//    (one key per coin), open trades (one key per trade), the recently-closed buffer, the arrow switches
+//  - chrome.storage.local (this computer): scan state, full trade history, "send from this computer",
+//    arrow cache, alert keys, logs
 //  - SCHEMA_VERSION + stepwise migrations (pure planMigration, applied by runMigrations)
-//  - safeSet: on "quota exceeded", prune logs / the saved backtest and retry once
+//  - safeSet: on "quota exceeded", prune logs / the saved backtest and retry once; syncSet writes only
+//    keys whose value changed (sync allows 120 writes / min, 8 KB per key, 100 KB in all)
 // Everything important lives here, never only in memory (MV3 workers are killed at will).
 
 import { normalizeSettings, type Settings } from '../core/settings';
 import { ERROR_LOG_MAX } from '../shared/diag';
-import { normalizeList, normalizeMeta } from '../shared/watch';
+import { normalizeList, normalizeMeta, splitItem, WATCH_PREFIX } from '../shared/watch';
+import { normalizeTrade } from '../shared/trades';
 import { logError } from './errlog';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const KEYS = {
   schema: 'schemaVersion',
+  /** local scan state of the watchlist (price, status…), by item id */
+  watchState: 'watchState',
   settings: 'settings',
   watchlist: 'watchlist',
   wlMeta: 'watchlistMeta',
@@ -82,8 +90,39 @@ export async function pruneArrowCaches(nowSec = Date.now() / 1000): Promise<numb
   return old.length;
 }
 
+/** keys that live in chrome.storage.sync (exact keys and prefixes) */
+export const SYNC_KEYS = [KEYS.settings, KEYS.telegram, 'arrowToggles'] as const;
+export const SYNC_PREFIXES = [WATCH_PREFIX, 'trade:', 'rc:'] as const;
+export const isSyncKey = (k: string) => (SYNC_KEYS as readonly string[]).includes(k) || SYNC_PREFIXES.some((p) => k.startsWith(p));
+
+export class SyncFullError extends Error {
+  constructor(detail: string) {
+    super(`ซิงค์ข้ามเครื่องเต็ม/เขียนถี่เกิน (${detail}) — ลองใหม่อีกครั้ง หรือลบเหรียญใน Watching`);
+    this.name = 'SyncFullError';
+  }
+}
+
+/** Write to sync only what changed; quota / rate errors become a clear error (and a local log entry). */
+export async function syncSet(items: Record<string, unknown>): Promise<void> {
+  const keys = Object.keys(items);
+  if (!keys.length) return;
+  const cur = await chrome.storage.sync.get(keys);
+  const changed: Record<string, unknown> = {};
+  for (const k of keys) if (JSON.stringify(cur[k]) !== JSON.stringify(items[k])) changed[k] = items[k];
+  if (!Object.keys(changed).length) return;
+  try {
+    await chrome.storage.sync.set(changed);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/quota|MAX_WRITE|QUOTA_BYTES/i.test(msg)) throw e;
+    const err = new SyncFullError(msg.slice(0, 80));
+    void logError('storage sync', err);
+    throw err;
+  }
+}
+
 export async function loadSettings(): Promise<Settings> {
-  const r = await chrome.storage.local.get(KEYS.settings);
+  const r = await chrome.storage.sync.get(KEYS.settings);
   return normalizeSettings(r[KEYS.settings]);
 }
 
@@ -94,6 +133,8 @@ export interface MigrationPlan {
   to: number;
   set: Record<string, unknown>;
   remove: string[];
+  /** written to chrome.storage.sync — merged with what another computer may already have put there */
+  syncSet: Record<string, unknown>;
   notes: string[];
 }
 
@@ -124,7 +165,45 @@ function v1to2(d: Record<string, unknown>, plan: MigrationPlan): void {
   plan.set[KEYS.errors] = Array.isArray(d[KEYS.errors]) ? (d[KEYS.errors] as unknown[]).slice(0, ERROR_LOG_MAX) : [];
 }
 
-const STEPS: Record<number, (d: Record<string, unknown>, plan: MigrationPlan) => void> = { 1: v1to2 };
+/**
+ * v2 → v3 (v0.3 spec §8): settings, Telegram setup, the watchlist (split into one sync key per coin + local
+ * scan state) and open trades move from local to sync; the local copies are removed.
+ */
+function v2to3(d: Record<string, unknown>, plan: MigrationPlan): void {
+  // anything an earlier step meant to write locally moves on with it
+  const move = (k: string) => {
+    plan.remove.push(k);
+    delete plan.set[k];
+  };
+  if (d[KEYS.settings] !== undefined) {
+    plan.syncSet[KEYS.settings] = normalizeSettings(d[KEYS.settings]);
+    move(KEYS.settings);
+  }
+  if (d[KEYS.telegram] !== undefined) {
+    plan.syncSet[KEYS.telegram] = d[KEYS.telegram];
+    move(KEYS.telegram);
+  }
+  if (d[KEYS.watchlist] !== undefined) {
+    const list = normalizeList(d[KEYS.watchlist]);
+    const state: Record<string, unknown> = {};
+    for (const w of list) {
+      const { def, state: st } = splitItem(w);
+      plan.syncSet[`${WATCH_PREFIX}${w.id}`] = def;
+      state[w.id] = st;
+    }
+    move(KEYS.watchlist);
+    plan.set[KEYS.watchState] = state;
+    if (list.length) plan.notes.push(`watchlist ${list.length} เหรียญ → ซิงค์`);
+  }
+  for (const [k, v] of Object.entries(d)) {
+    if (!k.startsWith('trade:')) continue;
+    const t = normalizeTrade(v);
+    if (t) plan.syncSet[k] = t;
+    move(k);
+  }
+}
+
+const STEPS: Record<number, (d: Record<string, unknown>, plan: MigrationPlan) => void> = { 1: v1to2, 2: v2to3 };
 
 /**
  * Pure: what to write to bring `data` (a full storage snapshot) to SCHEMA_VERSION.
@@ -135,7 +214,7 @@ export function planMigration(data: Record<string, unknown>): MigrationPlan | nu
   const stored = data[KEYS.schema];
   const from = typeof stored === 'number' && Number.isInteger(stored) ? stored : Object.keys(data).length ? 1 : SCHEMA_VERSION;
   if (from > SCHEMA_VERSION) return { error: `ข้อมูลมาจากเวอร์ชันใหม่กว่า (schema ${from} > ${SCHEMA_VERSION}) — ไม่แตะข้อมูล` };
-  const plan: MigrationPlan = { from, to: SCHEMA_VERSION, set: {}, remove: [], notes: [] };
+  const plan: MigrationPlan = { from, to: SCHEMA_VERSION, set: {}, remove: [], syncSet: {}, notes: [] };
   if (from === SCHEMA_VERSION) {
     if (stored === SCHEMA_VERSION) return null;
     plan.set[KEYS.schema] = SCHEMA_VERSION; // fresh install: just stamp the version
@@ -161,6 +240,23 @@ export async function runMigrations(): Promise<MigrationPlan | null> {
   if ('error' in plan) {
     void logError('migration', plan.error);
     return null;
+  }
+  // trades moved to sync must not come back as "Entered" / "Sold" alerts: mark them as already sent
+  const now = Date.now();
+  const sent = ((await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent] ?? {}) as Record<string, number>;
+  for (const v of Object.values(plan.syncSet)) {
+    const t = normalizeTrade(v);
+    if (!t) continue;
+    sent[`${t.pair}|${t.id}|entered`] = now;
+    t.sold.forEach((_, i) => { sent[`${t.pair}|${t.id}|sold${i + 1}`] = now; });
+  }
+  plan.set[KEYS.alertSent] = sent;
+  // sync first: a value another computer already put there wins (it is newer than this local copy)
+  const keys = Object.keys(plan.syncSet);
+  if (keys.length) {
+    const have = await chrome.storage.sync.get(keys);
+    const fresh = Object.fromEntries(Object.entries(plan.syncSet).filter(([k]) => have[k] === undefined));
+    await syncSet(fresh);
   }
   if (plan.remove.length) await chrome.storage.local.remove(plan.remove);
   await safeSet(plan.set);

@@ -39,7 +39,7 @@ export function scrub(text: string, token: string): string {
 }
 
 export async function loadTelegram(): Promise<TelegramConfig> {
-  return normalizeTelegram((await chrome.storage.local.get(KEYS.telegram))[KEYS.telegram]);
+  return normalizeTelegram((await chrome.storage.sync.get(KEYS.telegram))[KEYS.telegram]);
 }
 
 export async function sendsFromHere(): Promise<boolean> {

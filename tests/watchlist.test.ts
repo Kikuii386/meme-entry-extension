@@ -43,7 +43,7 @@ describe('watchlist (background)', () => {
 
   it('fires one-shot price alerts and clears the level', async () => {
     const env = installChromeMock();
-    env.store.settings = { chromeNotify: true };
+    env.sync.settings = { chromeNotify: true };
     const { setNotifier } = await import('../src/background/alerts');
     setNotifier((await import('../src/background/watchlist')).notify);
     const state = { price: '0.002', candles: liveCandles() };
@@ -68,7 +68,7 @@ describe('watchlist (background)', () => {
 
   it('alerts the Drop 15m signal of the day once (one per Bangkok day), as a Chrome notification when that switch is on', async () => {
     const env = installChromeMock();
-    env.store.settings = { chromeNotify: true };
+    env.sync.settings = { chromeNotify: true };
     mockFetch({ price: '0.002', candles: liveCandles() });
     const { setNotifier } = await import('../src/background/alerts');
     const wl = await import('../src/background/watchlist');

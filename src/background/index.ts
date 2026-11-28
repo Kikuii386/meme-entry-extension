@@ -4,10 +4,9 @@
 //    unfinished work every time a new worker instance starts
 import { parseChartPayload, type ChartPayload } from '../core/chartData';
 import type { ParsedInput } from '../core/parse';
-import { normalizeSettings } from '../core/settings';
 import type { DiagInfo } from '../shared/diag';
 import type { PairRef, Request, Response } from '../shared/messages';
-import { normalizeList, normalizeMeta } from '../shared/watch';
+import { normalizeMeta } from '../shared/watch';
 import { runFull, runSafety } from './analyze';
 import { cache, queues } from './api';
 import { backtestPair } from './backtest';
@@ -17,12 +16,13 @@ import { KEYS, runMigrations } from './storage';
 import {
   addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
-import { applyTrade, closedTrades, TRADE_PREFIX, tradeFor } from './trades';
+import { applyTrade, closedTrades, mergeRecentIntoHistory, TRADE_PREFIX, tradeFor } from './trades';
+import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testText } from '../shared/alertText';
 import { samePair } from '../shared/trades';
-import { pruneArrowCaches } from './storage';
+import { loadSettings, pruneArrowCaches, syncSet } from './storage';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
 setNotifier(notify);
@@ -40,6 +40,8 @@ const ready: Promise<void> = (async () => {
     void logError('startup', e);
   }
   await pruneArrowCaches().catch((e) => void logError('startup', e));
+  // trades closed on other computers while this one was off
+  await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
 })();
 
 // ---- keep the MV3 service worker alive while API queues have work ----
@@ -65,8 +67,8 @@ async function telegramView() {
 }
 
 async function diagnostics(): Promise<DiagInfo> {
-  const r = await chrome.storage.local.get([KEYS.schema, KEYS.settings, KEYS.watchlist, KEYS.wlMeta, KEYS.errors]);
-  const list = normalizeList(r[KEYS.watchlist]);
+  const r = await chrome.storage.local.get([KEYS.schema, KEYS.wlMeta, KEYS.errors]);
+  const list = await getList();
   const byChain: Record<string, number> = {};
   for (const w of list) byChain[w.chain] = (byChain[w.chain] ?? 0) + 1;
   const { bulk, ...meta } = normalizeMeta(r[KEYS.wlMeta]);
@@ -74,7 +76,7 @@ async function diagnostics(): Promise<DiagInfo> {
     version: chrome.runtime.getManifest().version,
     schemaVersion: typeof r[KEYS.schema] === 'number' ? (r[KEYS.schema] as number) : null,
     userAgent: navigator.userAgent,
-    settings: normalizeSettings(r[KEYS.settings]),
+    settings: await loadSettings(),
     watchlist: { count: list.length, byChain, unsafe: list.filter((w) => w.safe === 'fail').length },
     meta: { ...meta, bulk: bulk ? { ...bulk, pending: bulk.pending.length } : null },
     queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
@@ -88,9 +90,9 @@ async function handle(req: Request): Promise<unknown> {
   await ready;
   switch (req.type) {
     case 'analyze:safety':
-      return runSafety(toInput(req.ref), normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]));
+      return runSafety(toInput(req.ref), await loadSettings());
     case 'analyze:full': {
-      const settings = normalizeSettings((await chrome.storage.local.get(KEYS.settings))[KEYS.settings]);
+      const settings = await loadSettings();
       // candles read from the page are untrusted: validated here, unit-checked in runFull
       let chart: ChartPayload | undefined;
       if (req.chart !== undefined) {
@@ -108,6 +110,8 @@ async function handle(req: Request): Promise<unknown> {
     }
     case 'wl:add':
       return addRef(req.ref);
+    case 'wl:list':
+      return getList();
     case 'trade:act':
       return applyTrade(req.action);
     case 'tg:get':
@@ -115,7 +119,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'tg:save': {
       const cur = await loadTelegram();
       const next = normalizeTelegram({ token: req.token ?? cur.token, chatId: req.chatId ?? cur.chatId });
-      await chrome.storage.local.set({ [KEYS.telegram]: next });
+      await syncSet({ [KEYS.telegram]: next });
       if (typeof req.sendFromHere === 'boolean') await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
       return telegramView();
     }
@@ -169,7 +173,9 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
+  if (area === 'sync' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
+  // a trade closed here or elsewhere: fold the synced buffer into this computer's full history
+  if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith(RECENT_PREFIX))) void ready.then(() => mergeRecentIntoHistory()).catch((e) => void logError('sync', e));
   // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
   void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
   if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());

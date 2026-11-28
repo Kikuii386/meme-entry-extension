@@ -40,8 +40,9 @@ describe('MV3: recovery after a killed worker', () => {
     env.store.watchlistMeta = { chartPtr: 0, lastScan: null, scanning: true, scanStatus: 'เช็คกราฟ X…', bulk: null };
     const bg = await import('../src/background/index');
     await bg.whenReady();
-    expect(env.store.schemaVersion).toBe(2);
-    expect(env.store.settings).not.toHaveProperty('positionUsd');
+    expect(env.store.schemaVersion).toBe(3);
+    expect(env.sync.settings).not.toHaveProperty('positionUsd'); // moved to sync by the v3 migration
+    expect(env.store.settings).toBeUndefined();
     expect(meta(env.store).scanning).toBe(false);
   });
 

@@ -27,9 +27,9 @@ const S = {
 const app = document.getElementById('app')!;
 
 async function loadAll(): Promise<void> {
-  const r = await chrome.storage.local.get(['settings', 'watchlist', 'watchlistMeta', 'alertLog', 'lastBacktest', 'popupTab']);
-  S.settings = normalizeSettings(r.settings);
-  S.list = normalizeList(r.watchlist);
+  const r = await chrome.storage.local.get(['watchlistMeta', 'alertLog', 'lastBacktest', 'popupTab']);
+  S.settings = normalizeSettings((await chrome.storage.sync.get('settings')).settings);
+  S.list = normalizeList(await send({ type: 'wl:list' }).catch(() => []));
   S.meta = r.watchlistMeta ? normalizeMeta(r.watchlistMeta) : null;
   S.log = Array.isArray(r.alertLog) ? r.alertLog : [];
   S.backtest = r.lastBacktest ?? null;
@@ -67,7 +67,7 @@ async function copyDiag(): Promise<void> {
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   S.settings = normalizeSettings({ ...S.settings, ...patch });
   try {
-    await chrome.storage.local.set({ settings: S.settings });
+    await chrome.storage.sync.set({ settings: S.settings });
   } catch (e) {
     S.msg = `บันทึกการตั้งค่าไม่ได้: ${e instanceof Error ? e.message : String(e)}`;
     reportError('popup: settings', e);
@@ -88,7 +88,7 @@ function rerender(): void {
 }
 document.addEventListener('focusout', () => setTimeout(() => pending && rerender(), 0));
 chrome.storage.onChanged.addListener((_c, area) => {
-  if (area !== 'local') return;
+  if (area !== 'local' && area !== 'sync') return;
   void loadAll().then(rerender);
 });
 
