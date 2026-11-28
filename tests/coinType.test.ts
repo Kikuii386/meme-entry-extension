@@ -37,13 +37,22 @@ describe('quoteAccepted (v0.3 spec §1 check 2)', () => {
   it('USDC / USDT / USD1 pass on any known chain; case does not matter', () => {
     for (const chain of Object.keys(CHAIN_QUOTES)) for (const q of ['USDC', 'usdt', 'USD1']) expect(quoteAccepted(chain, q)).toBe(true);
   });
-  it('another chain\'s coin fails', () => {
-    expect(quoteAccepted('solana', 'WETH')).toBe(false);
-    expect(quoteAccepted('base', 'SOL')).toBe(false);
+  it('any stablecoin or wrapped major passes on any chain; a meme quote fails', () => {
+    expect(quoteAccepted('solana', 'WETH')).toBe(true);
+    expect(quoteAccepted('base', 'SOL')).toBe(true);
+    expect(quoteAccepted('bsc', 'USD₮')).toBe(true);
     expect(quoteAccepted('ethereum', 'PEPE')).toBe(false);
+    expect(quoteAccepted('solana', 'JUP')).toBe(false);
   });
-  it('unknown chain or missing symbol → null (unknown)', () => {
-    expect(quoteAccepted('mystery', 'SOL')).toBeNull();
+  it('robinhood: ETH / WETH pass', () => {
+    expect(quoteAccepted('robinhood', 'WETH')).toBe(true);
+    expect(quoteAccepted('robinhood', 'ETH')).toBe(true);
+  });
+  it('USD₮ is a stablecoin', () => {
+    expect(coinKind({ symbol: 'USD₮', name: '' })).toBe('stablecoin');
+  });
+  it('a chain not in the list → pass; null only without a quote symbol', () => {
+    expect(quoteAccepted('mystery', 'XYZ')).toBe(true);
     expect(quoteAccepted('solana', '')).toBeNull();
     expect(quoteAccepted('solana', undefined)).toBeNull();
   });

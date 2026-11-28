@@ -70,11 +70,11 @@ describe('the six filters (v0.3 spec §1)', () => {
     const bad = q('solana', 'JUP');
     expect(bad.status).toBe('fail');
     expect(bad.ui?.reason).toBe('Quote JUP');
-    expect(q('bsc', 'WETH').status).toBe('fail'); // WETH is not BSC's own coin
+    expect(q('bsc', 'WETH').status).toBe('pass'); // a wrapped major is accepted on any chain
   });
-  it('2. quote: missing quote token or an unknown chain → unknown (Incomplete data), never pass', () => {
+  it('2. quote: missing quote token → unknown (Incomplete data); a chain not in the list → pass', () => {
     expect(run({ quoteToken: undefined }).find((x) => x.ui?.name === 'Quote')?.status).toBe('unknown');
-    expect(run({ chainId: 'mystery' }).find((x) => x.ui?.name === 'Quote')?.status).toBe('unknown');
+    expect(run({ chainId: 'mystery' }).find((x) => x.ui?.name === 'Quote')?.status).toBe('pass');
   });
 
   it('3. pool age: under 4 days fails "Pool < 4d"; unknown age → unknown', () => {

@@ -376,6 +376,23 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(topActions({ ...wait, watchId: 'solana:P' }, 'wait')[0].action).toBe('unwatch');
   });
 
+  it('No trade and Incomplete data also show Watch, Entered and Backtest under Safety', async () => {
+    const noTrade = await result((w) => { w.pair.quoteToken = { address: 'J', name: 'J', symbol: 'JUP' }; });
+    vi.resetModules();
+    const incomplete = await result((w) => { delete w.pair.quoteToken; });
+    for (const [r, state] of [[noTrade, 'no-trade'], [incomplete, 'incomplete']] as const) {
+      const m = tableModel(r);
+      expect(m.state).toBe(state);
+      expect(topActions(r, state).map((x) => x.action)).toEqual(['watch', 'entered', 'backtest']);
+      expect(expandedActions(r, state)).toEqual([]);
+      const ov = new Overlay(noop);
+      ov.set({ model: m, full: r, fallback: true, expanded: true });
+      const labels = [...ov.element.querySelectorAll('.acts.end button')].map((x) => x.textContent);
+      expect(labels).toEqual(['Watch', 'Entered', 'Backtest']);
+      ov.destroy();
+    }
+  });
+
   it('Wait and Entry: Watch, Entered and Backtest sit under Safety, before the card expands', async () => {
     const wait = await result((w) => { w.candles = liveCandles(null); });
     const pressed: string[] = [];

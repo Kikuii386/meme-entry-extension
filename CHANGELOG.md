@@ -3,7 +3,7 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
-## [Unreleased] — v0.3
+## [0.3.0] — 2026-11-28
 
 กฎใหม่ทั้งหมดอยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md)
 
@@ -11,6 +11,8 @@
 - แทน checklist เดิมทั้งหมด: ประเภทเหรียญ (stablecoin / wrapped / tokenized — `src/core/coinType.ts`), คู่เทรด, อายุ pool ≥ 4 วัน, liquidity ≥ $5K, Liq/MC ≥ 5% (MC ≤ $50M), ขายได้จริง · ใช้ข้อมูล Dexscreener อย่างเดียว ทุกเชน
 - ลบ RugCheck, Honeypot.is, mint, freeze, LP lock, holder, socials, "pool < 2 ชม. → Wait" และ host permission `api.rugcheck.xyz` / `api.honeypot.is`
 - เพิ่ม Tron ในรายการเชนที่ดึงแท่งเทียนจาก GeckoTerminal
+- คู่เทรด: stablecoin / wrapped ทุกตัวผ่านทุกเชน (เช่น `USD₮`, WETH บน BSC) · เพิ่ม robinhood (ETH/WETH) · เชนที่ไม่อยู่ในรายการ = ผ่าน (เดิม ❔)
+- ปุ่ม `Watch` · `Entered` · `Backtest` ใต้ Safety ขึ้นทุกสถานะยกเว้น Holding (รวม No trade / Incomplete data)
 
 ### เปลี่ยน — จุดเข้า Drop 15m (spec §2)
 - แท่ง 15m ปิด ≤ ราคาปิด 288 แท่งก่อน × 0.87 **และ** ≤ ราคาปิด 96 แท่งก่อน × 0.91 → เข้าที่ราคาเปิดแท่งถัดไป

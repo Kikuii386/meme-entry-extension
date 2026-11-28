@@ -65,7 +65,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 | # | ข้อ | ❌ ไม่ผ่านเมื่อ | เหตุผลบนการ์ด |
 |---|---|---|---|
 | 1 | ประเภทเหรียญ | stablecoin, เหรียญหลัก (BTC/ETH/SOL/BNB …) แบบ wrapped/bridged/staked, หุ้น/ทองแบบโทเคน | `Stablecoin` / `Wrapped asset` / `Tokenized asset` |
-| 2 | คู่เทรด | quote ไม่ใช่เหรียญหลักของเชน (หรือ wrapped) และไม่ใช่ USDC/USDT/USD1 | `Quote <symbol>` |
+| 2 | คู่เทรด | quote ไม่ใช่เหรียญหลักของเชน (หรือ wrapped), ไม่ใช่ USDC/USDT/USD1 และไม่ใช่ stablecoin / wrapped ตัวอื่น (ทุกเชน) · เชนที่ไม่อยู่ในรายการ = ผ่าน | `Quote <symbol>` |
 | 3 | อายุ pool | < 4 วัน | `Pool < 4d` |
 | 4 | Liquidity | < $5,000 หรือไม่มีข้อมูล | `Liq < $5K` |
 | 5 | Liq รวมทุก pool / Market cap | < 5% และ MC ≤ $50M | `Liq/MC 3%` |

@@ -174,11 +174,11 @@ function holdingModel(r: FullResult): TableModel {
  * Holding keeps one shortcut on that same row (Sold 1/10 / Closed).
  */
 export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
-  if (state !== 'wait' && state !== 'entry') return [];
+  if (state === 'holding') return [];
   return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }, { action: 'backtest' }];
 }
 
-/** buttons still inside the expanded view (Holding, and Backtest when the card has no shortcut row) */
+/** buttons still inside the expanded view (Holding only — the other states have theirs under Safety) */
 export function expandedActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
   if (state === 'holding' && r.trade) {
     return [
@@ -188,8 +188,7 @@ export function expandedActions(r: FullResult, state: State): { action: Action; 
       { action: 'undo', disabled: !r.trade.undo },
     ];
   }
-  if (state === 'wait' || state === 'entry') return [];
-  return [{ action: 'backtest' }];
+  return [];
 }
 
 /** The background call failed: nothing to judge on. */

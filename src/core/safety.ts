@@ -41,7 +41,7 @@ export function safetyChecks(ctx: PoolContext, ageH: number): CheckItem[] {
   const kind = coinKind(pair.baseToken);
   if (kind) {
     const why = COIN_KIND_REASON[kind];
-    add('ประเภทเหรียญ', 'fail', `${pair.baseToken.symbol} เป็น ${why} ไม่ใช่ meme coin`, { name: 'Coin type', value: why, reason: why });
+    add('ประเภทเหรียญ', 'fail', `${pair.baseToken.symbol} เป็น ${why}`, { name: 'Coin type', value: why, reason: why });
   } else add('ประเภทเหรียญ', 'pass', 'ไม่ใช่ stablecoin / wrapped / tokenized', { name: 'Coin type', value: 'Token' });
 
   // 2. quote token

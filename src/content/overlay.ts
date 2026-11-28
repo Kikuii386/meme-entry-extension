@@ -281,10 +281,10 @@ export class Overlay {
     this.cb.onAction(a);
   }
 
-  /** the row under Safety: Wait/Entry show Watch, Entered, Backtest; Holding shows one shortcut */
+  /** the row under Safety: every state but Holding shows Watch, Entered, Backtest; Holding shows one shortcut */
   private renderShortcut(): HTMLElement | null {
     const s = this.state;
-    if ((s.model?.state === 'wait' || s.model?.state === 'entry') && s.full) {
+    if (s.model && s.model.state !== 'holding' && s.full) {
       if (s.editing?.kind === 'entered') return this.priceBox();
       return h('div', { class: 'acts end' }, topActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled)));
     }

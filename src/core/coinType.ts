@@ -11,7 +11,7 @@ export const COIN_KIND_REASON: Record<CoinKind, string> = {
 };
 
 const STABLE_SYMBOLS = new Set([
-  'USDT', 'USDC', 'USD1', 'DAI', 'USDS', 'USDE', 'SUSDE', 'FDUSD', 'PYUSD', 'TUSD', 'USDD', 'FRAX', 'FRXUSD', 'LUSD', 'GUSD',
+  'USDT', 'USD₮', 'USDC', 'USD1', 'DAI', 'USDS', 'USDE', 'SUSDE', 'FDUSD', 'PYUSD', 'TUSD', 'USDD', 'FRAX', 'FRXUSD', 'LUSD', 'GUSD',
   'USDP', 'BUSD', 'USDB', 'CRVUSD', 'GHO', 'USDY', 'SUSD', 'USD0', 'RLUSD', 'USDG', 'USDX', 'USDH', 'USDL', 'USDM', 'DOLA',
   'MIM', 'EURC', 'EURT', 'EURS', 'AEUR', 'XSGD', 'UST', 'USTC', 'USDT0', 'USDBC', 'USDC.E', 'USDT.E', 'AUSD', 'USDA', 'HYUSD', 'USR',
 ]);
@@ -78,12 +78,21 @@ export const CHAIN_QUOTES: Record<string, string[]> = {
   hyperevm: ['HYPE', 'WHYPE'],
   monad: ['MON', 'WMON'],
   tron: ['TRX', 'WTRX'],
+  robinhood: ETH_L2,
 };
 
-/** true / false; null when the chain is not in CHAIN_QUOTES or the quote symbol is missing */
+/**
+ * true when the quote is the chain's own coin (or its wrapped form), USDC / USDT / USD1, or any
+ * stablecoin / wrapped major (coinKind) on any chain; true on a chain not in CHAIN_QUOTES.
+ * null only when the quote symbol is missing.
+ */
 export function quoteAccepted(chainId: string, quoteSymbol: string | undefined): boolean | null {
+  const raw = (quoteSymbol ?? '').trim();
+  const q = raw.toUpperCase();
+  if (!q) return null;
+  const kind = coinKind({ symbol: raw, name: '' });
+  if (kind === 'stablecoin' || kind === 'wrapped') return true;
   const list = CHAIN_QUOTES[chainId];
-  const q = (quoteSymbol ?? '').trim().toUpperCase();
-  if (!list || !q) return null;
+  if (!list) return true;
   return list.includes(q) || STABLE_QUOTES.includes(q);
 }
