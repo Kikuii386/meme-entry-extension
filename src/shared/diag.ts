@@ -31,7 +31,7 @@ export interface DiagInfo {
 export function diagText(d: DiagInfo, now = Date.now()): string {
   const iso = (t: number) => new Date(t).toISOString();
   const lines = [
-    `Meme Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
+    `Dexie Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
     `UA: ${d.userAgent}`,
     `settings: ${JSON.stringify(d.settings)}`,
     `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,

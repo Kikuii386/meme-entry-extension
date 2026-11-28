@@ -147,7 +147,7 @@ describe('local error log', () => {
       watchlist: { count: 3, byChain: { solana: 2, base: 1 }, unsafe: 1 }, meta: {}, queues: { gt: { pending: 1, waitMs: 0 } }, cacheEntries: 4,
       errors: [{ at: 0, last: 0, source: 'GeckoTerminal', message: 'HTTP 503', count: 3 }],
     }, 0);
-    expect(txt).toContain('Meme Entry 0.1.0 · schema 2');
+    expect(txt).toContain('Dexie Entry 0.1.0 · schema 2');
     expect(txt).toContain('watchlist: 3 (solana 2, base 1)');
     expect(txt).toContain('[GeckoTerminal] HTTP 503 ×3');
     expect(fetchSpy).not.toHaveBeenCalled();

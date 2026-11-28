@@ -1,4 +1,4 @@
-# Meme Entry — Chrome extension สำหรับ Dexscreener
+# Dexie Entry — Chrome extension สำหรับ Dexscreener
 
 ## ติดตั้ง
 
@@ -16,13 +16,13 @@
 
 **อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
 - ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
-- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Meme Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่)
+- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่)
 
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 
 macOS: ถ้าไม่เห็นแจ้งเตือน ให้เปิดสิทธิ์แจ้งเตือนของ Google Chrome ใน System Settings → Notifications
 
-## Meme Entry ทำอะไร
+## Dexie Entry ทำอะไร
 
 ตารางเล็กที่มุมกราฟบนหน้า pair ของ Dexscreener (หน้าตาแบบ indicator ของ TradingView) + เส้นและลูกศรบนกราฟ ที่ทำ 4 อย่าง:
 

@@ -58,5 +58,5 @@ export const soldText = (name: string, sold: number) => `Sold ${sold}/9  ${name}
 export const closedText = (name: string, result: number | null) =>
   `Closed  ${name}${result != null && Number.isFinite(result) ? `  ${fmtSignedPct(result)}` : ''}`;
 
-/** `Test  Meme Entry` */
-export const testText = () => 'Test  Meme Entry  alerts from this computer';
+/** `Test  Dexie Entry` */
+export const testText = () => 'Test  Dexie Entry  alerts from this computer';

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "short_name": "Meme Entry",
+  "short_name": "Dexie Entry",
   "description": "__MSG_extDescription__",
   "version": "0.3.0",
   "default_locale": "th",
