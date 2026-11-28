@@ -38,7 +38,7 @@ describe('Holding rows', () => {
     expect(r.url).toBe('https://dexscreener.com/solana/P1');
   });
   it('a pending rule replaces Sold n/9, with its color; no price yet → –', () => {
-    expect(holdingRows([{ trade: t(), state: { pending: 'sell1', price: 1, at: 1 } }])[0].status).toEqual({ text: 'Sell 1/10', tone: 'up' });
+    expect(holdingRows([{ trade: t(), state: { pending: 'sell1', price: 1, at: 1 } }])[0].status).toEqual({ text: 'Sell 10%', tone: 'up' });
     expect(holdingRows([{ trade: t(), state: { pending: 'sellAll', price: 1, at: 1 } }])[0].status).toEqual({ text: 'Sell all', tone: 'down' });
     expect(holdingRows([{ trade: t(), state: { pending: 'stop', price: 0.5, at: 1 } }])[0].status).toEqual({ text: 'Stop hit', tone: 'down' });
     expect(line(holdingRows([{ trade: t({ chain: 'ethereum', symbol: 'PEPE/WETH' }), state: null }])[0])).toBe('PEPE/WETH  Eth  Sold 0/9  –');

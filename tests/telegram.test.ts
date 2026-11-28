@@ -22,7 +22,7 @@ describe('alert texts match the spec (plain text, no emoji, no middle dot)', () 
   it('exact strings', () => {
     expect(all[0]).toBe('Entry  RINGS/SOL  Solana\nBar 14:15  Price 0.000731  3d −15.2%  24h −10.4%\nStop 0.000366 (−50%)\nhttps://dexscreener.com/solana/PAIR1');
     expect(all[1]).toBe('Entered  RINGS/SOL  Entry 0.000731  Stop 0.000366');
-    expect(all[2]).toBe('Sell 1/10  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9');
+    expect(all[2]).toBe('Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9');
     expect(all[3]).toBe('Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731');
     expect(all[4]).toBe('Stop hit  RINGS/SOL  0.000366 (−50%)');
     expect(all[5]).toBe('Sold 4/9  RINGS/SOL');
@@ -129,7 +129,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('a strong run after the entry sends Sell 1/10 for each RSI > 80 bar, with the bar time and Sold n/9', async () => {
+  it('a strong run after the entry sends Sell 10% for each RSI > 80 bar, with the bar time and Sold n/9', async () => {
     const env = installChromeMock();
     env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     env.store.sendFromHere = true;
@@ -153,9 +153,9 @@ describe('held trades are scanned every cycle and alert their rules', () => {
     const p = wl.scanHoldings(DEFAULT_SETTINGS);
     for (let k = 0; k < 120; k++) await vi.advanceTimersByTimeAsync(1000);
     expect(await p).toBe(1);
-    const sells = texts.filter((t) => t.startsWith('Sell 1/10'));
+    const sells = texts.filter((t) => t.startsWith('Sell 10%'));
     expect(sells.length).toBeGreaterThan(0);
-    for (const t of sells) expect(t).toMatch(/^Sell 1\/10 {2}RINGS\/SOL {2}Bar \d{2}:\d{2} {2}RSI \d+ {2}Sold 0\/9$/);
+    for (const t of sells) expect(t).toMatch(/^Sell 10% {2}RINGS\/SOL {2}Bar \d{2}:\d{2} {2}RSI \d+ {2}Sold 0\/9$/);
     const again = texts.length;
     const p2 = wl.scanHoldings(DEFAULT_SETTINGS);
     for (let k = 0; k < 20; k++) await vi.advanceTimersByTimeAsync(1000);

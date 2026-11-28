@@ -18,7 +18,7 @@ export type State = 'entry' | 'wait' | 'holding' | 'no-trade' | 'incomplete';
 /** buttons on the card (v0.3 spec §5) — text only, `--muted` → `--text` on hover */
 export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'undo' | 'backtest';
 export const ACTION_LABEL: Record<Action, string> = {
-  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 1/10', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Backtest',
+  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 10%', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Backtest',
 };
 
 export interface Row {
@@ -52,7 +52,7 @@ export const VERDICT: Record<State, { word: string; tone?: Tone }> = {
 
 /** the first row of a held trade when a rule applies (v0.3 spec §5) */
 export const PENDING: Record<PendingKind, { word: string; tone: Tone }> = {
-  sell1: { word: 'Sell 1/10', tone: 'up' },
+  sell1: { word: 'Sell 10%', tone: 'up' },
   sellAll: { word: 'Sell all', tone: 'down' },
   stop: { word: 'Stop hit', tone: 'down' },
 };
@@ -113,7 +113,7 @@ function stopRow(entry: number, stopFrac: number, fmt: (p: number) => string): R
   return { label: 'Stop', value: fmt(stopPrice(entry, stopFrac)), extra: fmtSignedPct(-stopFrac, 0), extraTone: 'down' };
 }
 
-/** "Sell 1/10  RSI > 80  now 41" */
+/** "Sell 10%  RSI > 80  now 41" */
 function sellRow(label: string, rsi: number | null | undefined): Row {
   return { label, value: `RSI > ${EXIT.sellRsi}`, extra: rsi != null && Number.isFinite(rsi) ? `now ${rsi.toFixed(0)}` : undefined, extraTone: 'muted' };
 }
@@ -150,7 +150,7 @@ export function tableModel(r: FullResult): TableModel {
       { label: entryLabel(mc), value: fmt(entry) },
       dropRow(d),
       stopRow(entry, r.stopFrac, fmt),
-      sellRow('Sell 1/10', ch.rsi),
+      sellRow('Sell 10%', ch.rsi),
       safety,
     ], 'entered');
   }
@@ -179,12 +179,12 @@ function holdingModel(r: FullResult): TableModel {
   if (sold >= 1) rows.push({ label: 'Breakeven', value: fmt(t.entry) });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
-  // its buttons (Sold 1/10, Closed) come from topActions, on the row under Safety
+  // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
   return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut: null };
 }
 
 /**
- * The row under Safety, visible before the card expands: Holding → Sold 1/10 (off once 9 are sold) and
+ * The row under Safety, visible before the card expands: Holding → Sold 10% (off once 9 are sold) and
  * Closed; every other state → Watch / Unwatch and Entered. Backtest lives in the popup.
  */
 export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
@@ -261,7 +261,7 @@ export function backtestRows(b: SavedBacktest): Row[] {
   return rows;
 }
 
-const LABEL = { showLabel: true, fontsize: 11, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
+const LABEL = { showLabel: true, fontsize: 13, horzLabelsAlign: 'right', vertLabelsAlign: 'bottom', linewidth: 1 } as const;
 
 export interface DrawContext {
   /** open times of the chart's own bars — press times are snapped to these */

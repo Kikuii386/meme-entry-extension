@@ -26,7 +26,7 @@ const CHAIN_SHORT: Record<string, string> = {
 export const chainShort = (id: string) => CHAIN_SHORT[id] ?? (id.slice(0, 1).toUpperCase() + id.slice(1, 4));
 
 const PENDING: Record<NonNullable<HoldState['pending']>, { text: string; tone: Tone }> = {
-  sell1: { text: 'Sell 1/10', tone: 'up' },
+  sell1: { text: 'Sell 10%', tone: 'up' },
   sellAll: { text: 'Sell all', tone: 'down' },
   stop: { text: 'Stop hit', tone: 'down' },
 };

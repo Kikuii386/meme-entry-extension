@@ -39,9 +39,9 @@ export function entryText(a: { name: string; chain: string; pair: string; barT: 
 export const enteredText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
   `Entered  ${name}  Entry ${val(entry, v)}  Stop ${val(stopPrice(entry, stopFrac), v)}`;
 
-/** `Sell 1/10  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` — Sold = presses so far (owner, 28 Nov) */
+/** `Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` — Sold = presses so far (owner, 28 Nov) */
 export const sell1Text = (name: string, barT: number, rsi: number, sold: number) =>
-  `Sell 1/10  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
+  `Sell 10%  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
 
 /** `Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731` */
 export const sellAllText = (name: string, barT: number, entry: number, v: ValueOpts = PRICE) =>

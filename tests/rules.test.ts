@@ -227,7 +227,7 @@ describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middl
   it('every word the card can show', () => {
     const words = [
       ...Object.values(VERDICT).map((v) => v.word), ...Object.values(PENDING).map((v) => v.word), ...Object.values(ACTION_LABEL),
-      ...TOGGLE_ROWS.map(([, l]) => l), 'Buy below', 'Entry price', '3d / 24h', 'Stop', 'Breakeven', 'Next sell', 'Sell 1/10', 'Safety', 'Passed',
+      ...TOGGLE_ROWS.map(([, l]) => l), 'Buy below', 'Entry price', '3d / 24h', 'Stop', 'Breakeven', 'Next sell', 'Sell 10%', 'Safety', 'Passed',
       'RSI > 80', 'Drop 15m', 'Watching full', 'Confirm', 'Cancel', 'On', 'Off',
     ];
     for (const w of words) {
@@ -236,7 +236,7 @@ describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middl
       expect((w.match(/\b[A-Z]{3,}\b/g) ?? []).filter((x) => x !== 'RSI')).toEqual([]);
     }
     expect(Object.values(VERDICT).map((v) => v.word)).toEqual(['Entry', 'Wait', 'Holding', 'No trade', 'Incomplete data']);
-    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 1/10', 'Sell all', 'Stop hit']);
+    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 10%', 'Sell all', 'Stop hit']);
   });
 });
 

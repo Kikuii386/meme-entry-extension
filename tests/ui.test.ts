@@ -42,7 +42,7 @@ describe('table states (exact strings)', () => {
     expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`)); // market cap by default
     expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
     expect(L[3]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
-    expect(L[4]).toMatch(/^Sell 1\/10 \| RSI > 80 \| now \d+$/);
+    expect(L[4]).toMatch(/^Sell 10% \| RSI > 80 \| now \d+$/);
     expect(L[5]).toBe('Safety | Passed');
     expect(L).toHaveLength(6);
     expect(m.rows[0].labelTone).toBe('up');
@@ -331,7 +331,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     return (await analyze(w, undefined, held(over))).r;
   };
 
-  it('Holding: Sold n/9, entry, stop, next sell with RSI now, safety — and the shortcut is Sold 1/10', async () => {
+  it('Holding: Sold n/9, entry, stop, next sell with RSI now, safety — and the shortcut is Sold 10%', async () => {
     const r = await holding();
     const m = tableModel(r);
     expect(m.state).toBe('holding');
@@ -353,12 +353,12 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(L[3]).toBe(`Breakeven | ${L[1].split(' | ')[1]}`);
   });
 
-  it('a rule that applies replaces the first row: Sell 1/10 (up) → Sold 1/10; Sell all / Stop hit (down) → Closed', async () => {
+  it('a rule that applies replaces the first row: Sell 10% (up) → Sold 10%; Sell all / Stop hit (down) → Closed', async () => {
     const r = await holding();
     const withPending = (kind: 'sell1' | 'sellAll' | 'stop') => tableModel({ ...r, exit: { ...r.exit!, pending: { kind, t: r.chart!.barTime! } } });
     const s1 = withPending('sell1');
-    expect(s1.rows[0]).toMatchObject({ label: 'Sell 1/10', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
-    expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 1/10 + Closed)
+    expect(s1.rows[0]).toMatchObject({ label: 'Sell 10%', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
+    expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 10% + Closed)
     for (const [kind, word] of [['sellAll', 'Sell all'], ['stop', 'Stop hit']] as const) {
       const m = withPending(kind);
       expect(m.rows[0]).toMatchObject({ label: word, labelTone: 'down' });
@@ -436,7 +436,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     iframe.remove();
   });
 
-  it('Holding: Sold 1/10 and Closed on the row under Safety; pressing them does not expand the card', async () => {
+  it('Holding: Sold 10% and Closed on the row under Safety; pressing them does not expand the card', async () => {
     const r = await holding();
     const pressed: string[] = [];
     const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
@@ -452,13 +452,13 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const card = ov.element.querySelector<HTMLElement>('.tbl')!;
     const last = card.lastElementChild as HTMLElement;
     expect(last.className).toBe('acts end');
-    expect([...last.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Sold 1/10', 'Closed']);
+    expect([...last.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Sold 10%', 'Closed']);
     last.querySelector('button')!.click();
     expect(pressed).toEqual(['sold']);
     expect(ov.state.expanded).toBe(false);
     ov.set({ full: { ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } } });
     const sold = ov.element.querySelector<HTMLButtonElement>('.tbl .acts.end button')!;
-    expect(sold.textContent).toBe('Sold 1/10');
+    expect(sold.textContent).toBe('Sold 10%');
     expect(sold.disabled).toBe(true); // all 9 sold
     ov.set({ expanded: true });
     expect([...ov.element.querySelectorAll('.acts.three button')].map((b) => b.textContent)).toEqual(['Edit entry', 'Undo']);

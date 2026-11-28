@@ -32,7 +32,7 @@ Use TradingView's dark-theme colors so our text and lines match the candles the 
 | `--line` | `#2A2E39` | The table's single outer border and row separators |
 | `--text` | `#D1D4DC` | Values |
 | `--muted` | `#787B86` | Labels, secondary info |
-| `--up` | `#089981` | Entry verdict, `Sell 1/10`, signal arrows, gains |
+| `--up` | `#089981` | Entry verdict, `Sell 10%`, signal arrows, gains |
 | `--down` | `#F23645` | No-trade verdict, stop, losses, failed safety |
 | `--wait` | `#F7A600` | Wait verdict, warnings |
 
@@ -62,7 +62,7 @@ Entry                Drop 15m
 Entry price          0.000731
 3d / 24h             −15.2%   −10.4%
 Stop                 0.000366   −50%
-Sell 1/10            RSI > 80   now 41
+Sell 10%            RSI > 80   now 41
 Safety               Passed
          Watch    Entered    Backtest
 ```
@@ -75,9 +75,9 @@ Stop                 0.000366   −50%
 Breakeven            0.000731          ← only after at least one sale
 Next sell            RSI > 80   now 64
 Safety               Passed
-                     Sold 1/10
+                     Sold 10%
 ```
-When a rule applies, the first row becomes `Sell 1/10` (`--up`), `Sell all` (`--down`) or `Stop hit` (`--down`) with the bar time, and the button becomes `Sold 1/10` (Sell 1/10) or `Closed` (Sell all / Stop hit).
+When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell all` (`--down`) or `Stop hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell all / Stop hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
 
 **No trade (2 rows, no button):** the first failing filter is the reason.
 ```
@@ -92,8 +92,8 @@ Rules:
 - Reasons are **≤ 3 words**: `Drop 15m`, `24h −4.2%`, `Pool < 4d`, `Liq < $5K`, `Liq/MC 3%`, `Quote JUP`, `No sells 24h`, `Stablecoin`, `No trades 40m`.
 - Prices use `fmtNum` (3 significant digits, no `$`: `0.000731`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
 - Never write sentences, explanations, advice or disclaimers in the table.
-- **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 1/10` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
-- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 1/10`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
+- **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 10%` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
+- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 10%`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
 - The card has one fixed width (320 px) collapsed and expanded; it never sizes itself to its content.
