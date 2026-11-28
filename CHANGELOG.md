@@ -7,6 +7,9 @@
 
 หน้าตาใหม่ทั้งหมดอยู่ใน [docs/side-panel-spec.md](docs/side-panel-spec.md) · แบบ: `docs/design/side-panel/`
 
+> [!IMPORTANT]
+> **Extension ID เปลี่ยนครั้งเดียวในเวอร์ชันนี้** (ตรึงเป็น `bacdgddjfhdlbilbhchicfgdbipgappl` ด้วย `key` ใน manifest) — Chrome มองเป็น extension ตัวใหม่ ข้อมูลเดิมไม่ตามมา หลังอัปเดตต้องใส่ใหม่: การตั้งค่า, Telegram (Bot token, Chat ID, Send from this computer), Watching และไม้ที่ถืออยู่ (กด `Entered` ใหม่) · ตั้งแต่นี้ทุกเครื่องได้ ID เดียวกัน ข้อมูลจึงซิงค์ผ่านบัญชี Google เดียวกันได้
+
 ### เปลี่ยน — side panel แทน popup
 - กดไอคอนบน toolbar → เปิด side panel ของ Chrome (permission `sidePanel`) · ลบ popup (`src/popup`, `popup.html`, `popup.css`) · panel เปิดค้างได้ระหว่างสลับแท็บ
 - 4 แท็บ: `Holding n` · `Watching n` · `Backtest` · `Settings` · หัว: `Telegram on / off`, ปุ่มสลับธีม · ท้าย: `Last scan HH:MM`, `Stop n%`
@@ -18,6 +21,7 @@
 - Settings: Trading (Stop loss, Show values as) · Chart (สวิตช์ลูกศร) · Appearance (Theme) · Telegram (ล่างสุด, `Topic n`) · Diagnostics / About · ไม่แสดง Card opacity แล้ว (ค่าเดิมยังเก็บไว้)
 
 ### เพิ่ม
+- `key` ใน manifest: extension ID เดียวกันทุกเครื่อง ไม่ขึ้นกับ path ของโฟลเดอร์ (private key ไม่อยู่ใน repo — Load unpacked ไม่ต้องใช้)
 - ธีม Terra สว่าง / มืด · ตั้งค่า `theme` = System / Light / Dark (ค่าเริ่มต้น System ตามเครื่อง) · ไม่กะพริบตอนเปิด
 - ฟอนต์ Fraunces + DM Sans รวมในตัว extension (OFL) ไม่โหลดจาก Google · devDependencies `@fontsource/fraunces`, `@fontsource/dm-sans`
 - Motion ตาม spec §6 (fade หน้า, accordion, สวิตช์, แถบ backtest) · `prefers-reduced-motion` → ไม่มี animation

@@ -14,9 +14,11 @@
 5. กด **Load unpacked** → เลือกโฟลเดอร์ **`meme-entry-extension`**
 6. เปิดหน้า pair บน dexscreener.com เช่น `https://dexscreener.com/solana/<pairAddress>` → ตารางเล็กจะขึ้นที่มุมขวาบน**ในกราฟ** (คลิกเพื่อดูรายละเอียด)
 
+Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `key` ใน manifest — ไม่ขึ้นกับว่าแตกไฟล์ไว้โฟลเดอร์ไหน) · Every computer gets the same extension ID, so settings, Watching and trades sync through the same Google account.
+
 **อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
 - ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
-- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่)
+- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่ — ยกเว้นตอนอัปเดตเป็น 0.4.0 ที่ ID เปลี่ยนครั้งเดียว ดู CHANGELOG)
 
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 

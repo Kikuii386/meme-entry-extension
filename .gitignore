@@ -8,3 +8,6 @@ dist/
 artifacts/
 releases/
 release-notes.md
+
+# extension signing key (pins the extension ID; never commit)
+*.pem
