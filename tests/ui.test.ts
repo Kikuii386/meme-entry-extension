@@ -258,7 +258,7 @@ describe('drawings', () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
     const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY, CTX);
-    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:entry', 'horizontal_ray', 'Entry'], ['line:stop', 'horizontal_ray', 'Stop −50%']]);
+    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:entry', 'horizontal_line', 'Entry'], ['line:stop', 'horizontal_line', 'Stop −50%']]);
     expect(shapes[0].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
     expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
     expect(shapes[0].overrides).toMatchObject({ linecolor: '#787B86', linestyle: 2 });
@@ -273,7 +273,7 @@ describe('drawings', () => {
     const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
     const shapes = chartShapes(scaled, 'wait', DEFAULT_OVERLAY, CTX);
     expect(shapes).toHaveLength(1);
-    expect(shapes[0]).toMatchObject({ key: 'line:buy', shape: 'horizontal_ray', text: 'Buy below', price: r.chart!.drop!.buyBelow });
+    expect(shapes[0]).toMatchObject({ key: 'line:buy', shape: 'horizontal_line', text: 'Buy below', price: r.chart!.drop!.buyBelow });
     expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
   });
 

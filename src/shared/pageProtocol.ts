@@ -7,7 +7,7 @@ export const CHANNEL = 'meme-entry/chart-v1';
 export interface ShapeSpec {
   /** stable id of this drawing (e.g. `e:<barTime>`, `line:stop`) — the agent draws only what changed */
   key: string;
-  shape: 'arrow_up' | 'arrow_down' | 'horizontal_ray';
+  shape: 'arrow_up' | 'arrow_down' | 'horizontal_line';
   /** bar time, unix seconds */
   time: number;
   /** in the chart's unit (price or market cap, USD or quote) */

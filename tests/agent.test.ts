@@ -43,8 +43,8 @@ function fakeChart(opts: { hang?: boolean } = {}): FakeChart {
 
 const LINES: ShapeSpec[] = [
   { key: 'e:1', shape: 'arrow_up', time: 1, price: 1, overrides: {} },
-  { key: 'line:entry', shape: 'horizontal_ray', time: 1, price: 2, text: 'Entry', overrides: {} },
-  { key: 'line:stop', shape: 'horizontal_ray', time: 1, price: 1, text: 'Stop −50%', overrides: {} },
+  { key: 'line:entry', shape: 'horizontal_line', time: 1, price: 2, text: 'Entry', overrides: {} },
+  { key: 'line:stop', shape: 'horizontal_line', time: 1, price: 1, text: 'Stop −50%', overrides: {} },
 ];
 
 function setup(chart: FakeChart) {
@@ -69,7 +69,7 @@ describe('page agent', () => {
     const r = (await agent.handle({ op: 'sync', shapes: LINES })) as DrawResult;
     expect(r).toEqual({ drawn: 3, kept: 0, removed: 0, failed: 0, error: undefined });
     const opts = chart.createShape.mock.calls[1][1];
-    expect(opts).toMatchObject({ shape: 'horizontal_ray', text: 'Entry', lock: true, disableSelection: true, disableSave: true, disableUndo: true, zOrder: 'top' });
+    expect(opts).toMatchObject({ shape: 'horizontal_line', text: 'Entry', lock: true, disableSelection: true, disableSave: true, disableUndo: true, zOrder: 'top' });
     expect(agent.ownIds()).toEqual(['id1', 'id2', 'id3']);
     agent.stop();
   });

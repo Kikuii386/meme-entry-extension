@@ -262,7 +262,7 @@ export interface DrawContext {
 }
 
 const ray = (key: string, time: number, price: number, text: string, color: string, linestyle: number): ShapeSpec =>
-  ({ key, shape: 'horizontal_ray', time, price, text, overrides: { ...LABEL, linecolor: color, textcolor: color, linestyle } });
+  ({ key, shape: 'horizontal_line', time, price, text, overrides: { ...LABEL, linecolor: color, textcolor: color, linestyle } });
 
 /**
  * Lines and the user's own arrows (v0.3 spec §6), in the chart's unit, only when the unit is known:

@@ -116,9 +116,9 @@ What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `
 
 | Shape | When | Style |
 |---|---|---|
-| `horizontal_ray` | Wait | `Buy below`, `--wait`, dashed |
-| `horizontal_ray` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
-| `horizontal_ray` | Holding after a sale | `Breakeven`, `--muted` |
+| `horizontal_line` | Wait | `Buy below`, `--wait`, dashed |
+| `horizontal_line` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
+| `horizontal_line` | Holding after a sale | `Breakeven`, `--muted` |
 | `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
 | `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |
 | `arrow_down` | `Sell signals` switch | `--up` at each closed 15m bar with RSI > 80 (not in the first 100 bars) |
