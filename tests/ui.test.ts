@@ -14,6 +14,8 @@ import { analyze, cleanPair, liveCandles, world, type World } from './world';
 
 const noop = { onAction() {}, onToggle() {} };
 const NUM = String.raw`\d+\.\d+`;
+/** a market cap as the card shows it: $1.24M */
+const MC = String.raw`\$\d+(?:\.\d+)?[KMBT]?`;
 
 async function result(change: (w: World) => void = () => {}): Promise<FullResult> {
   const w = world();
@@ -37,9 +39,9 @@ describe('table states (exact strings)', () => {
     expect(m.state).toBe('entry');
     const L = lines(m);
     expect(L[0]).toBe('Entry | Drop 15m');
-    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`)); // market cap by default
     expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
-    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −50%$`));
+    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
     expect(L[4]).toMatch(/^Sell 1\/10 \| RSI > 80 \| now \d+$/);
     expect(L[5]).toBe('Safety | Passed');
     expect(L).toHaveLength(6);
@@ -54,7 +56,7 @@ describe('table states (exact strings)', () => {
     const L = lines(m);
     expect(L.length).toBeLessThanOrEqual(4);
     expect(L[0]).toMatch(new RegExp(`^Wait \\| 24h [+−]?${NUM}%$`));
-    expect(L[1]).toMatch(new RegExp(`^Buy below \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[1]).toMatch(new RegExp(`^Buy below \\| ${MC} \\| −${NUM}%$`));
     expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| [+−]?${NUM}% \\| [+−]?${NUM}%$`));
     expect(L[3]).toBe('Safety | Passed');
     expect(m.rows[0].labelTone).toBe('wait');
@@ -249,7 +251,7 @@ describe('placement and fallback badge', () => {
       expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
       [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Entered')!.click();
       const input = ov.element.querySelector('.acts.edit input')!;
-      expect(input.getAttribute('aria-label')).toBe('Entry price');
+      expect(input.getAttribute('aria-label')).toBe('Entry MC');
       expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
       ov.destroy();
     });
@@ -335,8 +337,8 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(m.state).toBe('holding');
     const L = lines(m);
     expect(L[0]).toBe('Holding | Sold 0/9');
-    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
-    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −50%$`));
+    expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`));
+    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
     expect(L[3]).toMatch(/^Next sell \| RSI > 80 \| now \d+$/);
     expect(L[4]).toBe('Safety | Passed');
     expect(L.some((x) => x.startsWith('Breakeven'))).toBe(false);
@@ -386,8 +388,8 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const r = await holding({ sold: [{ t: Date.now(), px: 0.9 }], undo: null });
     expect(expandedActions(r, 'holding')).toEqual([{ action: 'edit' }, { action: 'undo', disabled: true }]);
     const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
-    expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Entered \\| ${NUM} \\| \\d{2}:\\d{2}$`)));
-    expect(rows).toContainEqual(expect.stringMatching(/^Sold 1 \| 0\.9\d* \| \d{2}:\d{2}$/));
+    expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Entered \\| ${MC} \\| \\d{2}:\\d{2}$`)));
+    expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Sold 1 \\| ${MC} \\| \\d{2}:\\d{2}$`)));
     vi.resetModules();
     const wait = await result((w) => { w.candles = liveCandles(null); });
     expect(topActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered']);
@@ -464,6 +466,25 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     iframe.remove();
   });
 
+  it('Show values as Price, or no supply → prices as before ("Entry price", a plain number box)', async () => {
+    const r = await result();
+    const L = lines(tableModel({ ...r, displayUnit: 'price' }));
+    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −50%$`));
+    const noSupply = { ...r, ctx: { ...r.ctx, pair: { ...r.ctx.pair, marketCap: undefined, fdv: undefined } } };
+    expect(lines(tableModel(noSupply))[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    const got: [string, number | undefined][] = [];
+    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
+    ov.set({ model: tableModel(noSupply), full: noSupply, fallback: true, expanded: true });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!.click();
+    const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    expect(box.getAttribute('aria-label')).toBe('Entry price');
+    box.value = '0.000731';
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toEqual([['entered', 0.000731]]);
+    ov.destroy();
+  });
+
   it('Closed when Watching is full: the card asks first — Close and remove, or Cancel', async () => {
     const r = { ...(await holding()), watchFull: true };
     const got: string[] = [];
@@ -480,23 +501,31 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     ov.destroy();
   });
 
-  it('Entered opens a price box with the current price; Confirm sends it, Cancel closes, a bad value is refused', async () => {
+  it('Entered opens a box with the current market cap; unchanged → the exact price, 1.24M → MC ÷ supply, Cancel closes, a bad value is refused', async () => {
     const r = await result();
+    const supply = Number(r.ctx.pair.marketCap) / Number(r.ctx.pair.priceUsd);
     const got: [string, number | undefined][] = [];
     const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
     ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
     const btn = [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!;
     btn.click();
     const input = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
-    expect(Number(input.value)).toBeCloseTo(r.chart!.price!, 6);
-    input.value = 'abc';
+    expect(input.value).toMatch(/^\d+(\.\d+)?[KMBT]$/); // e.g. 188.55M, no "$"
+    expect(input.getAttribute('aria-label')).toBe('Entry MC');
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toEqual([['entered', r.chart!.price!]]); // confirmed unchanged: the exact price, not the rounded MC
+    got.length = 0;
+    btn.click();
+    const input2 = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    input2.value = 'abc';
     [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
     expect(got).toEqual([]);
     expect(ov.element.querySelector('.acts.edit input')!.classList.contains('bad')).toBe(true);
     const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
-    box.value = '0.000731';
+    box.value = '1.24M';
     [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
-    expect(got).toEqual([['entered', 0.000731]]);
+    expect(got).toHaveLength(1);
+    expect(got[0][1]).toBeCloseTo(1.24e6 / supply, 12); // stored as a price
     expect(ov.state.editing).toBeNull();
     btn.click();
     [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click();
@@ -577,5 +606,22 @@ describe('content script: one overlay, page DOM only through anchors.ts', () => 
     expect(OVERLAY_CSS).toMatch(/border-radius: 2px/);
     const pair = cleanPair();
     expect(pair).toBeTruthy();
+  });
+});
+
+describe('market cap helpers', () => {
+  it('supply = market cap (or FDV) ÷ price; parse 1.24M / $850K / 2.1b; fmtValue falls back to the price', async () => {
+    const { supplyOf, parseCompact, fmtValue } = await import('../src/core/format');
+    expect(supplyOf({ marketCap: 1_000_000, priceUsd: '0.001' })).toBeCloseTo(1e9, 3);
+    expect(supplyOf({ fdv: 2_000_000, priceUsd: '0.001' })).toBeCloseTo(2e9, 3);
+    expect(supplyOf({ priceUsd: '0.001' })).toBeNull();
+    expect(parseCompact('1.24M')).toBeCloseTo(1.24e6, 6);
+    expect(parseCompact('$850K')).toBe(850_000);
+    expect(parseCompact('2.1b')).toBeCloseTo(2.1e9, 3);
+    expect(parseCompact('1,240,000')).toBe(1_240_000);
+    expect(parseCompact('abc')).toBeNaN();
+    expect(fmtValue(0.00124, 1e9, 'mcap')).toBe('$1.24M');
+    expect(fmtValue(0.00124, null, 'mcap')).toBe('0.00124');
+    expect(fmtValue(0.00124, 1e9, 'price')).toBe('0.00124');
   });
 });

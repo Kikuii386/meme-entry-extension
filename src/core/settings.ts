@@ -1,3 +1,4 @@
+import type { DisplayUnit } from './format';
 import type { TfKey } from './types';
 
 /** v0.3: one timeframe for everything (no auto TF, no TF choice) */
@@ -27,6 +28,8 @@ export interface Settings {
   overlay: OverlaySettings;
   /** also show alerts as Chrome notifications (v0.3 spec §7: off by default) */
   chromeNotify: boolean;
+  /** show values as market cap (default) or price — stored values stay USD prices */
+  displayUnit: DisplayUnit;
 }
 
 export interface OverlaySettings {
@@ -47,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   latencyBars: 0,
   overlay: DEFAULT_OVERLAY,
   chromeNotify: false,
+  displayUnit: 'mcap',
 };
 
 const num = (v: unknown, d: number, min = -Infinity, max = Infinity): number => {
@@ -69,5 +73,6 @@ export function normalizeSettings(raw: unknown): Settings {
       draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
     },
     chromeNotify: r.chromeNotify === true,
+    displayUnit: r.displayUnit === 'price' ? 'price' : 'mcap',
   };
 }

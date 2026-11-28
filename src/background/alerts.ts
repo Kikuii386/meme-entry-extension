@@ -5,6 +5,7 @@
 // Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
 
 import { closedText, enteredText, soldText } from '../shared/alertText';
+import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
 import { logError } from './errlog';
@@ -71,7 +72,7 @@ export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
 type Change = { oldValue?: unknown; newValue?: unknown };
 
 /** Pure: the press alerts a set of storage changes stands for. */
-export function pressAlerts(changes: Record<string, Change>, stopFrac: number): Alert[] {
+export function pressAlerts(changes: Record<string, Change>, stopFrac: number, unit: DisplayUnit = 'price'): Alert[] {
   const out: Alert[] = [];
   for (const [k, ch] of Object.entries(changes)) {
     if (k.startsWith(TRADE_PREFIX)) {
@@ -79,7 +80,7 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number): 
       const after = normalizeTrade(ch.newValue);
       if (!after) continue;
       const ref = { chain: after.chain, pair: after.pair };
-      if (!before) out.push({ key: `${after.pair}|${after.id}|entered`, text: enteredText(after.symbol, after.entry, stopFrac), ref });
+      if (!before) out.push({ key: `${after.pair}|${after.id}|entered`, text: enteredText(after.symbol, after.entry, stopFrac, { supply: after.supply, unit }), ref });
       else if (after.sold.length > before.sold.length) {
         const n = after.sold.length;
         out.push({ key: `${after.pair}|${after.id}|sold${n}`, text: soldText(after.symbol, n), ref });
@@ -101,8 +102,8 @@ const list = (v: unknown): ClosedTrade[] => (Array.isArray(v) ? v.map(normalizeC
 export async function onStorageChange(changes: Record<string, Change>): Promise<void> {
   const relevant = Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX) || k === KEYS.history);
   if (!relevant) return;
-  const { stopPct } = await loadSettings();
-  for (const a of pressAlerts(changes, stopPct / 100)) await emit(a);
+  const { stopPct, displayUnit } = await loadSettings();
+  for (const a of pressAlerts(changes, stopPct / 100, displayUnit)) await emit(a);
 }
 
 export type { UserTrade };

@@ -7,6 +7,7 @@ import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
 import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
+import { inputValue, parseCompact, supplyOf } from '../core/format';
 import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
@@ -30,6 +31,10 @@ export interface Editing {
   /** `confirm-close`: Watching is full — closing would drop the coin, so ask first (v0.3 spec §8.5) */
   kind: 'entered' | 'edit' | 'confirm-close';
   value: string;
+  /** the USD price behind the prefilled value (kept exactly when the box is confirmed unchanged) */
+  exact?: number;
+  /** the box takes a market cap (K / M / B) and divides by this supply; absent = it takes a price */
+  supply?: number;
 }
 
 export interface OverlayState {
@@ -272,8 +277,10 @@ export class Overlay {
     }
     if (a === 'entered' || a === 'edit') {
       const s = this.state;
-      const px = a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price;
-      this.set({ editing: { kind: a, value: px && px > 0 ? String(+px.toPrecision(6)) : '' } });
+      const px = (a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price) ?? 0;
+      const supply = (a === 'edit' ? s.full?.trade?.supply : undefined) ?? supplyOf(s.full?.ctx.pair);
+      const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
+      this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined } });
       return;
     }
     // the result is drawn in the expanded section
@@ -298,10 +305,13 @@ export class Overlay {
   private priceBox(): HTMLElement {
     const ed = this.state.editing!;
     const input = h('input', { type: 'text', value: ed.value });
-    input.setAttribute('aria-label', 'Entry price');
+    input.setAttribute('aria-label', ed.supply ? 'Entry MC' : 'Entry price');
     input.inputMode = 'decimal';
     const confirm = () => {
-      const v = Number(input.value.trim());
+      const raw = input.value.trim();
+      // unchanged → the exact price behind it; otherwise a market cap (1.24M) → price, or a price as typed
+      const n = parseCompact(raw);
+      const v = raw === ed.value && ed.exact ? ed.exact : ed.supply ? n / ed.supply : n;
       if (!(v > 0) || !Number.isFinite(v)) {
         input.classList.add('bad');
         return;

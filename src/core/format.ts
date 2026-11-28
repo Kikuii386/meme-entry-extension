@@ -82,3 +82,37 @@ export function ageShort(ms: number): string {
   if (s < 3600) return `${Math.round(s / 60)}m`;
   return `${+(s / 3600).toFixed(1)}h`;
 }
+
+/** how the card, the popup and the alerts show values (v0.3: market cap by default) */
+export type DisplayUnit = 'mcap' | 'price';
+
+/** token supply = market cap (or FDV) ÷ USD price; null when Dexscreener lacks either */
+export function supplyOf(pair: { marketCap?: number; fdv?: number; priceUsd?: string | number } | null | undefined): number | null {
+  const px = Number(pair?.priceUsd);
+  const mc = Number(pair?.marketCap) > 0 ? Number(pair?.marketCap) : Number(pair?.fdv);
+  return px > 0 && mc > 0 && Number.isFinite(mc / px) ? mc / px : null;
+}
+
+/**
+ * A price shown in the chosen unit: 'mcap' → market cap at that price ($1.24M), 'price' → fmtNum.
+ * Values are kept as USD prices; without a supply the price is shown as before.
+ */
+export function fmtValue(price: number | null | undefined, supply: number | null | undefined, unit: DisplayUnit): string {
+  const p = Number(price);
+  if (unit === 'mcap' && supply != null && supply > 0 && p > 0) return fmtUsd(p * supply);
+  return fmtNum(p);
+}
+
+/** the value to put in an input box: 1.24M for market cap (no "$"), the price otherwise */
+export function inputValue(price: number, supply: number | null | undefined, unit: DisplayUnit): string {
+  if (unit === 'mcap' && supply != null && supply > 0 && price > 0) return fmtUsd(price * supply).replace(/^\$/, '');
+  return price > 0 ? String(+price.toPrecision(6)) : '';
+}
+
+/** "1.24M", "$850K", "2.1b", "1,240,000" → number; NaN when it isn't one */
+export function parseCompact(text: string): number {
+  const m = text.trim().replace(/[$,\s]/g, '').match(/^(\d*\.?\d+(?:e-?\d+)?)([kmb])?$/i);
+  if (!m) return NaN;
+  const mult = { k: 1e3, m: 1e6, b: 1e9 }[(m[2] ?? '').toLowerCase() as 'k' | 'm' | 'b'] ?? 1;
+  return Number(m[1]) * mult;
+}

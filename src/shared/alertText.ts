@@ -1,7 +1,7 @@
 // Alert texts (v0.3 spec §7) — plain text, no emoji, no middle dot. Every message about a bar carries
 // the bar time (HH:MM, Asia/Bangkok) so it can be matched with the arrows on the chart.
 
-import { fmtNum, fmtSignedPct } from '../core/format';
+import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { stopPrice } from '../core/exits';
 import { bkkClock } from '../core/strategy';
 
@@ -15,31 +15,41 @@ export const pairLink = (chain: string, pair: string) => `https://dexscreener.co
 
 const stopPct = (stopFrac: number) => fmtSignedPct(-stopFrac, 0);
 
-/** `Entry  RINGS/SOL  Solana` / `Bar 14:15  Price 0.000731  3d −15.2%  24h −10.4%` / `Stop 0.000366 (−50%)` / link */
-export function entryText(a: { name: string; chain: string; pair: string; barT: number; price: number; ch3d: number; ch24h: number; stopFrac: number }): string {
+/** how values are written: market cap when the unit is 'mcap' and the supply is known, the price otherwise */
+export interface ValueOpts {
+  supply?: number | null;
+  unit: DisplayUnit;
+}
+const PRICE: ValueOpts = { unit: 'price' };
+const val = (price: number, v: ValueOpts) => fmtValue(price, v.supply, v.unit);
+const asMc = (v: ValueOpts) => v.unit === 'mcap' && v.supply != null && v.supply > 0;
+
+/** `Entry  RINGS/SOL  Solana` / `Bar 14:15  MC $1.24M  3d −15.2%  24h −10.4%` / `Stop $620K (−50%)` / link (Price … without a supply) */
+export function entryText(a: { name: string; chain: string; pair: string; barT: number; price: number; ch3d: number; ch24h: number; stopFrac: number } & Partial<ValueOpts>): string {
+  const v: ValueOpts = { supply: a.supply, unit: a.unit ?? 'price' };
   return [
     `Entry  ${a.name}  ${chainName(a.chain)}`,
-    `Bar ${bkkClock(a.barT)}  Price ${fmtNum(a.price)}  3d ${fmtSignedPct(a.ch3d)}  24h ${fmtSignedPct(a.ch24h)}`,
-    `Stop ${fmtNum(stopPrice(a.price, a.stopFrac))} (${stopPct(a.stopFrac)})`,
+    `Bar ${bkkClock(a.barT)}  ${asMc(v) ? 'MC' : 'Price'} ${val(a.price, v)}  3d ${fmtSignedPct(a.ch3d)}  24h ${fmtSignedPct(a.ch24h)}`,
+    `Stop ${val(stopPrice(a.price, a.stopFrac), v)} (${stopPct(a.stopFrac)})`,
     pairLink(a.chain, a.pair),
   ].join('\n');
 }
 
 /** `Entered  RINGS/SOL  Entry 0.000731  Stop 0.000366` */
-export const enteredText = (name: string, entry: number, stopFrac: number) =>
-  `Entered  ${name}  Entry ${fmtNum(entry)}  Stop ${fmtNum(stopPrice(entry, stopFrac))}`;
+export const enteredText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
+  `Entered  ${name}  Entry ${val(entry, v)}  Stop ${val(stopPrice(entry, stopFrac), v)}`;
 
 /** `Sell 1/10  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` — Sold = presses so far (owner, 28 Nov) */
 export const sell1Text = (name: string, barT: number, rsi: number, sold: number) =>
   `Sell 1/10  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
 
 /** `Sell all  RINGS/SOL  Bar 21:00  back to entry 0.000731` */
-export const sellAllText = (name: string, barT: number, entry: number) =>
-  `Sell all  ${name}  Bar ${bkkClock(barT)}  back to entry ${fmtNum(entry)}`;
+export const sellAllText = (name: string, barT: number, entry: number, v: ValueOpts = PRICE) =>
+  `Sell all  ${name}  Bar ${bkkClock(barT)}  back to entry ${val(entry, v)}`;
 
 /** `Stop hit  RINGS/SOL  0.000366 (−50%)` */
-export const stopText = (name: string, entry: number, stopFrac: number) =>
-  `Stop hit  ${name}  ${fmtNum(stopPrice(entry, stopFrac))} (${stopPct(stopFrac)})`;
+export const stopText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
+  `Stop hit  ${name}  ${val(stopPrice(entry, stopFrac), v)} (${stopPct(stopFrac)})`;
 
 /** `Sold 4/9  RINGS/SOL` */
 export const soldText = (name: string, sold: number) => `Sold ${sold}/9  ${name}`;

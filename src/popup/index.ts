@@ -5,6 +5,7 @@ import { DEFAULT_TOGGLES, normalizeToggles, TOGGLES_KEY, type ArrowToggles } fro
 import { TOGGLE_ROWS } from '../content/overlay';
 import { parsePairPath } from '../core/parse';
 import { normalizeSettings, type Settings } from '../core/settings';
+import type { DisplayUnit } from '../core/format';
 import { renderBacktest, type SavedBacktest } from '../shared/backtestView';
 import { diagText, type DiagInfo } from '../shared/diag';
 import { h, replaceChildren, type Child } from '../shared/dom';
@@ -98,7 +99,7 @@ async function addLinks(): Promise<void> {
 
 function renderWatching(): Child {
   const list = S.state?.list ?? [];
-  const { rows, noTrade } = watchingRows(list);
+  const { rows, noTrade } = watchingRows(list, S.settings.displayUnit);
   const input = h('textarea', { rows: 1, placeholder: 'Paste Dexscreener pair links', value: S.paste, on: { input: (e) => (S.paste = (e.target as HTMLTextAreaElement).value) } });
   return [
     h('div', { class: 'add' }, input, h('button', { disabled: list.length >= MAX_WL, on: { click: () => void addLinks() } }, 'Add')),
@@ -235,7 +236,13 @@ function settingsBody(): Child {
       },
     }, S.msg)].flat() as Child[];
   const links = rows.pop();
-  return [...rows, ...chartGroup(S.toggles, (k) => void toggleArrows(k)), links];
+  return [unitRow(S.settings.displayUnit, (u) => void saveSettings({ displayUnit: u })), ...rows, ...chartGroup(S.toggles, (k) => void toggleArrows(k)), links];
+}
+
+/** Settings: "Show values as  Market cap / Price" (stored values stay prices; only the display changes) */
+export function unitRow(unit: DisplayUnit, onPick: (u: DisplayUnit) => void): HTMLElement {
+  const pick = (u: DisplayUnit, label: string) => h('button', { class: unit === u ? 'on' : '', on: { click: () => onPick(u) } }, label);
+  return h('div', { class: 'kv' }, h('span', null, 'Show values as'), h('span', null, pick('mcap', 'Market cap'), ' / ', pick('price', 'Price')));
 }
 
 // Re-render on storage changes, never while the user is typing (it would steal focus).

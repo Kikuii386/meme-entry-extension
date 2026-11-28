@@ -1,7 +1,7 @@
 // What the popup shows (v0.3 spec §8.5), as plain rows — pure, tested string by string.
 
 import { EXIT } from '../core/exits';
-import { fmtNum, fmtSignedPct } from '../core/format';
+import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { pairLink } from '../shared/alertText';
 import type { HoldState, PopupState } from '../shared/messages';
 import { tradeResult } from '../shared/trades';
@@ -54,9 +54,10 @@ const noTrade = (w: WatchItem) => w.safe === 'fail' || w.sig === 'no-trade';
 
 /**
  * Watching: Entry first, then Wait by the distance to Buy below (closest first), then coins whose data
- * is incomplete / not checked yet; No trade folds into one `No trade (n)` row.
+ * is incomplete / not checked yet; No trade folds into one `No trade (n)` row. Entry shows the market cap
+ * (default) or the price, by the setting; the price when the supply is unknown.
  */
-export function watchingRows(list: WatchItem[]): { rows: PopRow[]; noTrade: PopRow[] } {
+export function watchingRows(list: WatchItem[], unit: DisplayUnit = 'mcap'): { rows: PopRow[]; noTrade: PopRow[] } {
   const row = (w: WatchItem, status: PopRow['status'], value: PopRow['value']): PopRow =>
     ({ key: w.id, name: w.name, chain: chainShort(w.chain), status, value, url: pairLink(w.chain, w.pair), watchId: w.id });
   const entry = list.filter((w) => !noTrade(w) && w.sig === 'entry');
@@ -65,7 +66,7 @@ export function watchingRows(list: WatchItem[]): { rows: PopRow[]; noTrade: PopR
   const rest = list.filter((w) => !noTrade(w) && !entry.includes(w) && !wait.includes(w));
   return {
     rows: [
-      ...entry.map((w) => row(w, { text: 'Entry', tone: 'up' }, { text: w.last ? fmtNum(w.last) : '–' })),
+      ...entry.map((w) => row(w, { text: 'Entry', tone: 'up' }, { text: w.last ? fmtValue(w.last, w.supply, unit) : '–' })),
       ...wait.map((w) => row(w, { text: 'Wait', tone: 'wait' }, { text: `${fmtSignedPct(toBuy(w))} to buy`, tone: 'muted' })),
       ...rest.map((w) => row(w, { text: w.checked ? 'Incomplete' : 'Checking', tone: 'muted' }, { text: '' })),
     ],

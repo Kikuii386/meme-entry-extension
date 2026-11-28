@@ -215,3 +215,24 @@ describe('popup: Settings → Chart switches and Backtest this pair', () => {
     expect(el.querySelector('button')).toBeNull();
   });
 });
+
+describe('popup values as market cap (default) or price', () => {
+  const w = (over: Partial<WatchItem>) => normalizeItem({ chain: 'solana', pair: 'ABC', name: 'ABC/SOL', symbol: 'ABC', checked: 1, sig: 'entry', last: 0.000731, ...over })!;
+  it('Watching Entry shows the market cap with a supply, the price without one or with the Price setting', () => {
+    expect(watchingRows([w({ supply: 1e9 })]).rows[0].value.text).toBe('$731K');
+    expect(watchingRows([w({ supply: 1e9 })], 'price').rows[0].value.text).toBe('0.000731');
+    expect(watchingRows([w({ supply: null })]).rows[0].value.text).toBe('0.000731');
+  });
+  it('Settings: "Show values as  Market cap / Price", default Market cap', async () => {
+    installChromeMock();
+    document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'app' }));
+    const m = await import('../src/popup/index');
+    const picked: string[] = [];
+    const row = m.unitRow(DEFAULT_SETTINGS.displayUnit, (u) => picked.push(u));
+    expect(DEFAULT_SETTINGS.displayUnit).toBe('mcap');
+    expect(row.textContent).toBe('Show values asMarket cap / Price');
+    expect(row.querySelector('button.on')!.textContent).toBe('Market cap');
+    row.querySelectorAll('button')[1].click();
+    expect(picked).toEqual(['price']);
+  });
+});

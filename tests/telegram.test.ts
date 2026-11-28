@@ -163,3 +163,24 @@ describe('held trades are scanned every cycle and alert their rules', () => {
     expect(texts.length).toBe(again); // the same bars are not sent twice
   });
 });
+
+describe('alert values as market cap (default) or price', () => {
+  const v = { supply: 1e9, unit: 'mcap' as const }; // 0.000731 × 1e9 = $731K
+  it('MC with a supply: Entry, Entered, Sell all, Stop hit', () => {
+    expect(entryText({ name: 'RINGS/SOL', chain: 'solana', pair: 'P1', barT: BAR, price: 0.000731, ch3d: -0.152, ch24h: -0.104, stopFrac: 0.5, ...v }))
+      .toBe('Entry  RINGS/SOL  Solana\nBar 14:15  MC $731K  3d −15.2%  24h −10.4%\nStop $365.5K (−50%)\nhttps://dexscreener.com/solana/P1');
+    expect(enteredText('RINGS/SOL', 0.000731, 0.5, v)).toBe('Entered  RINGS/SOL  Entry $731K  Stop $365.5K');
+    expect(sellAllText('RINGS/SOL', BAR + 6 * 3600 + 2700, 0.000731, v)).toBe('Sell all  RINGS/SOL  Bar 21:00  back to entry $731K');
+    expect(stopText('RINGS/SOL', 0.000731, 0.5, v)).toBe('Stop hit  RINGS/SOL  $365.5K (−50%)');
+  });
+  it('no supply, or the Price setting → the price as before', () => {
+    const e = entryText({ name: 'X/SOL', chain: 'solana', pair: 'P1', barT: BAR, price: 0.000731, ch3d: -0.2, ch24h: -0.1, stopFrac: 0.5, supply: null, unit: 'mcap' });
+    expect(e).toContain('Price 0.000731');
+    expect(enteredText('X/SOL', 0.000731, 0.5, { supply: 1e9, unit: 'price' })).toBe('Entered  X/SOL  Entry 0.000731  Stop 0.000366');
+  });
+  it('the Entered press alert uses the supply recorded with the trade', async () => {
+    const { pressAlerts } = await import('../src/background/alerts');
+    const t = { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'RINGS/SOL', entry: 0.000731, entryT: 1, sold: [], undo: null, supply: 1e9 };
+    expect(pressAlerts({ 'trade:u1': { newValue: t } }, 0.5, 'mcap')[0].text).toBe('Entered  RINGS/SOL  Entry $731K  Stop $365.5K');
+  });
+});

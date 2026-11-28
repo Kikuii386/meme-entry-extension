@@ -32,6 +32,8 @@ export interface WatchItem {
   sig: WatchSig;
   /** Buy below at the last check (USD) */
   buyBelow: number | null;
+  /** token supply at the last scan (market cap ÷ price), to show values as market cap */
+  supply: number | null;
 }
 
 export type WatchSig = 'entry' | 'wait' | 'no-trade' | 'incomplete' | null;
@@ -113,6 +115,7 @@ export function normalizeItem(x: unknown): WatchItem | null {
     addedAt: fin(r.addedAt) ?? 0,
     sig: SIGS.includes(r.sig as WatchSig) ? (r.sig as WatchSig) : null,
     buyBelow: pos(r.buyBelow),
+    supply: pos(r.supply),
   };
 }
 
@@ -168,13 +171,13 @@ export function normalizeMeta(x: unknown): WlMeta {
 
 export const WATCH_PREFIX = 'w:';
 export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
-export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'supply'>;
 
 export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
-  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow } = w;
+  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, supply } = w;
   return {
     def: { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt },
-    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow },
+    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, supply },
   };
 }
 

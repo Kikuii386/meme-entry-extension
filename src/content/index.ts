@@ -1,5 +1,6 @@
 import { normalizeSettings, type Settings } from '../core/settings';
 import { parsePairPath } from '../core/parse';
+import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
 import type { DrawResult, ShapeSpec } from '../shared/pageProtocol';
@@ -231,7 +232,7 @@ async function act(a: Action, value?: number): Promise<void> {
       if (!value) return;
       const pr = full?.ctx.pair;
       const name = pr ? `${pr.baseToken.symbol}/${pr.quoteToken?.symbol ?? '?'}` : '?';
-      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: name, entry: value } });
+      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: name, entry: value, supply: supplyOf(pr) } });
     } else if (a === 'edit') {
       if (!value || !id) return;
       await send({ type: 'trade:act', action: { kind: 'edit', id, entry: value } });

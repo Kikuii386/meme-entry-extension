@@ -57,7 +57,7 @@ async function write(id: string, r: PressResult): Promise<UserTrade | null> {
 }
 
 export type TradeAction =
-  | { kind: 'enter'; ref: PairRef; symbol: string; entry: number }
+  | { kind: 'enter'; ref: PairRef; symbol: string; entry: number; supply?: number | null }
   | { kind: 'sold'; id: string; px: number }
   | { kind: 'edit'; id: string; entry: number }
   | { kind: 'undo'; id: string }
@@ -75,7 +75,7 @@ export function applyTrade(a: TradeAction, now = Date.now()): Promise<TradeOutco
       case 'enter': {
         if (await tradeFor(a.ref)) throw new Error('มีไม้ที่ถืออยู่ในเหรียญนี้แล้ว');
         const id = crypto.randomUUID();
-        return { trade: await write(id, pressEntered({ id, chain: a.ref.chain, pair: a.ref.pair, symbol: a.symbol, entry: a.entry, at: now })) };
+        return { trade: await write(id, pressEntered({ id, chain: a.ref.chain, pair: a.ref.pair, symbol: a.symbol, entry: a.entry, at: now, supply: a.supply })) };
       }
       case 'sold':
         return { trade: await write(a.id, pressSold(await getTrade(a.id), a.px, now)) };

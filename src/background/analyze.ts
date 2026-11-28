@@ -1,5 +1,6 @@
 import { poolAgeHours } from '../core/chains';
 import { decide } from '../core/decide';
+import type { DisplayUnit } from '../core/format';
 import type { ParsedInput } from '../core/parse';
 import { safetyChecks } from '../core/safety';
 import { STRATEGY_TF, type Settings } from '../core/settings';
@@ -32,6 +33,8 @@ export interface FullResult extends SafetyResult {
   tfKey: TfKey;
   /** stop distance from the settings (0.5 = −50%) */
   stopFrac: number;
+  /** how to show values (settings): market cap or price — the card converts, stored values stay prices */
+  displayUnit?: DisplayUnit;
   chart: ChartAnalysis | null;
   candleError?: string;
   verdict: Verdict;
@@ -124,6 +127,6 @@ export async function runFull(
   }
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
-    trade: held, exit, watchId: null, closedHere: [],
+    trade: held, exit, watchId: null, closedHere: [], displayUnit: settings.displayUnit,
   };
 }

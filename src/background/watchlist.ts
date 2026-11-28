@@ -12,7 +12,7 @@ import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay } from '../core/strategy';
-import { fmtSignedPct } from '../core/format';
+import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
 import { exitEvents, exitStatus } from '../core/exits';
 import type { HoldState } from '../shared/messages';
@@ -168,6 +168,7 @@ function makeItem(pair: DexPair): WatchItem {
     addedAt: Date.now(),
     sig: null,
     buyBelow: null,
+    supply: supplyOf(pair),
   };
 }
 
@@ -325,6 +326,7 @@ export async function scan(): Promise<void> {
         if (!Number.isFinite(price) || price <= 0) continue;
         w.last = price;
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
+        w.supply = supplyOf(p) ?? w.supply;
         const ref = { chain: w.chain, pair: w.pair };
         if (w.above != null && price >= w.above) {
           alerts.push({ key: `${w.pair}|above@${w.above}`, text: `${w.symbol} ถึง ${fmtPrice(w.above)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
@@ -347,7 +349,7 @@ export async function scan(): Promise<void> {
       const w = queue[(meta.chartPtr + k) % queue.length];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
       const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
-      const res = await checkChart(w, p, settings.stopPct / 100);
+      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit);
       const fresh = await mutate((items): Alert | null => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return null;
@@ -405,10 +407,11 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       // what the popup's Holding tab shows: the pending rule and the price for "if closed now"
       const st = exitStatus(cs, rsi, toHeld(t), stopFrac);
       holdState[t.id] = { pending: st.pending?.kind ?? null, price: cs[cs.length - 1].c, at: Date.now() };
+      const vo = { supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
         const text = ev.kind === 'sell1'
           ? sell1Text(t.symbol, ev.t, ev.rsi ?? 0, t.sold.length)
-          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, t.entry) : stopText(t.symbol, t.entry, stopFrac);
+          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, t.entry, vo) : stopText(t.symbol, t.entry, stopFrac, vo);
         await emit({ key: `${t.pair}|${ev.t}|${ev.kind}`, text, ref });
       }
     } catch (e) {
@@ -423,7 +426,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
  * Drop 15m on GeckoTerminal 15m of the same pool (v0.3 spec §2, §4). Notifies the day's signal once:
  * the first bar of the Asia/Bangkok day that met the condition, with its bar time.
  */
-export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): Promise<ChartCheck> {
+export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, unit: DisplayUnit = 'mcap'): Promise<ChartCheck> {
   try {
     const { value: cs } = await fetchCandles(w.chain, w.pair, '15m', 'low');
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
@@ -449,7 +452,7 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5): 
       setupKey: key,
       alert: {
         key: `${w.pair}|${sig.t}|entry`,
-        text: entryText({ name, chain: w.chain, pair: w.pair, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, stopFrac }),
+        text: entryText({ name, chain: w.chain, pair: w.pair, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, stopFrac, supply: supplyOf(pair) ?? w.supply, unit }),
         ref: { chain: w.chain, pair: w.pair },
       },
     };

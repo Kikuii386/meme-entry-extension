@@ -1,7 +1,7 @@
 // Analysis result → what the chart overlay shows (pure; tested string by string — skill §3).
 // The verdict itself is decided in the background; this only maps it to the four table states.
 import type { FullResult } from '../background/analyze';
-import { ageShort, fmtNum, fmtSignedPct, fmtSignedPct0 } from '../core/format';
+import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
 import { EXIT, stopPrice, type PendingKind } from '../core/exits';
 import { bkkClock, type DropCheck } from '../core/strategy';
@@ -97,8 +97,20 @@ function staleText(min: number): string {
 }
 
 /** "Stop  0.000366  −50%" */
-function stopRow(entry: number, stopFrac: number): Row {
-  return { label: 'Stop', value: fmtNum(stopPrice(entry, stopFrac)), extra: fmtSignedPct(-stopFrac, 0), extraTone: 'down' };
+/**
+ * Values are kept as USD prices and shown in the chosen unit: market cap by default (price × supply,
+ * supply = market cap ÷ price from Dexscreener; the trade's own supply once entered), the price
+ * when the supply is unknown or the setting says so.
+ */
+export function valueFmt(r: Pick<FullResult, 'ctx' | 'trade' | 'displayUnit'>): { fmt: (price: number) => string; mc: boolean } {
+  const supply = r.trade?.supply ?? supplyOf(r.ctx?.pair);
+  const unit = r.displayUnit ?? 'mcap';
+  return { fmt: (p) => fmtValue(p, supply, unit), mc: unit === 'mcap' && supply != null && supply > 0 };
+}
+const entryLabel = (mc: boolean) => (mc ? 'Entry MC' : 'Entry price');
+
+function stopRow(entry: number, stopFrac: number, fmt: (p: number) => string): Row {
+  return { label: 'Stop', value: fmt(stopPrice(entry, stopFrac)), extra: fmtSignedPct(-stopFrac, 0), extraTone: 'down' };
 }
 
 /** "Sell 1/10  RSI > 80  now 41" */
@@ -113,6 +125,7 @@ function dropRow(d: DropCheck): Row {
 
 export function tableModel(r: FullResult): TableModel {
   if (r.trade) return holdingModel(r);
+  const { fmt, mc } = valueFmt(r);
   const safety = safetyRow(r.safety);
   const fails = r.safety.filter((x) => x.status === 'fail');
   const make = (state: State, reason: string, rows: Row[], shortcut: Action | null = null): TableModel => ({
@@ -134,16 +147,16 @@ export function tableModel(r: FullResult): TableModel {
   if (ch.entry) {
     const entry = ch.price ?? 0;
     return make('entry', 'Drop 15m', [
-      { label: 'Entry price', value: fmtNum(entry) },
+      { label: entryLabel(mc), value: fmt(entry) },
       dropRow(d),
-      stopRow(entry, r.stopFrac),
+      stopRow(entry, r.stopFrac, fmt),
       sellRow('Sell 1/10', ch.rsi),
       safety,
     ], 'entered');
   }
   const price = ch.price ?? 0;
   return make('wait', `24h ${fmtSignedPct(d.ch24h)}`, [
-    { label: 'Buy below', value: fmtNum(d.buyBelow), extra: price > 0 ? fmtSignedPct(d.buyBelow / price - 1) : undefined, extraTone: 'muted' },
+    { label: 'Buy below', value: fmt(d.buyBelow), extra: price > 0 ? fmtSignedPct(d.buyBelow / price - 1) : undefined, extraTone: 'muted' },
     dropRow(d),
     safety,
   ], watch);
@@ -155,14 +168,15 @@ export function tableModel(r: FullResult): TableModel {
  */
 function holdingModel(r: FullResult): TableModel {
   const t = r.trade!;
+  const { fmt, mc } = valueFmt(r);
   const x = r.exit;
   const sold = Math.min(EXIT.maxSells, t.sold.length);
   const p = x?.pending ?? null;
   const head: Row = p
     ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
     : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
-  const rows: Row[] = [head, { label: 'Entry price', value: fmtNum(t.entry) }, stopRow(t.entry, r.stopFrac)];
-  if (sold >= 1) rows.push({ label: 'Breakeven', value: fmtNum(t.entry) });
+  const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
+  if (sold >= 1) rows.push({ label: 'Breakeven', value: fmt(t.entry) });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
   // its buttons (Sold 1/10, Closed) come from topActions, on the row under Safety
@@ -210,10 +224,11 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
   const now = ctx.now ?? Date.now();
   const rows: Row[] = [];
   const t = r.trade;
+  const { fmt } = valueFmt(r);
   if (t) {
     rows.push({ label: 'Trade', value: '', head: true });
-    rows.push({ label: 'Entered', value: fmtNum(t.entry), extra: bkkClock(t.entryT / 1000), extraTone: 'muted' });
-    t.sold.forEach((s, i) => rows.push({ label: `Sold ${i + 1}`, value: fmtNum(s.px), extra: bkkClock(s.t / 1000), extraTone: 'muted' }));
+    rows.push({ label: 'Entered', value: fmt(t.entry), extra: bkkClock(t.entryT / 1000), extraTone: 'muted' });
+    t.sold.forEach((s, i) => rows.push({ label: `Sold ${i + 1}`, value: fmt(s.px), extra: bkkClock(s.t / 1000), extraTone: 'muted' }));
   }
   rows.push({ label: 'Safety', value: '', head: true });
   for (const c of r.safety) {

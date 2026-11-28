@@ -27,6 +27,8 @@ export interface UserTrade {
   entryT: number;
   sold: SoldPress[];
   undo: UndoStep | null;
+  /** token supply at Entered (market cap ÷ price) — only to show values as market cap */
+  supply?: number;
 }
 
 export interface ClosedTrade {
@@ -92,7 +94,8 @@ export function normalizeTrade(x: unknown): UserTrade | null {
   const id = str(r.id), chain = str(r.chain), pair = str(r.pair);
   const entry = pos(r.entry), entryT = pos(r.entryT);
   if (!id || !chain || !pair || !entry || !entryT) return null;
-  return { id, chain, pair, symbol: str(r.symbol) || '?', entry, entryT, sold: normSold(r.sold), undo: normUndo(r.undo) };
+  const supply = pos(r.supply);
+  return { id, chain, pair, symbol: str(r.symbol) || '?', entry, entryT, sold: normSold(r.sold), undo: normUndo(r.undo), ...(supply ? { supply } : {}) };
 }
 
 export function normalizeClosed(x: unknown): ClosedTrade | null {
@@ -109,9 +112,10 @@ export function normalizeClosed(x: unknown): ClosedTrade | null {
 
 export type PressResult = { trade: UserTrade | null } | { error: string };
 
-export function pressEntered(p: { id: string; chain: string; pair: string; symbol: string; entry: number; at: number }): PressResult {
+export function pressEntered(p: { id: string; chain: string; pair: string; symbol: string; entry: number; at: number; supply?: number | null }): PressResult {
   if (!pos(p.entry)) return { error: 'Entry price' };
-  return { trade: { id: p.id, chain: p.chain, pair: p.pair, symbol: p.symbol, entry: p.entry, entryT: p.at, sold: [], undo: { kind: 'entered' } } };
+  const supply = pos(p.supply);
+  return { trade: { id: p.id, chain: p.chain, pair: p.pair, symbol: p.symbol, entry: p.entry, entryT: p.at, sold: [], undo: { kind: 'entered' }, ...(supply ? { supply } : {}) } };
 }
 
 export function pressSold(t: UserTrade, px: number, at: number): PressResult {
