@@ -2,6 +2,8 @@
 // Side panel (side-panel spec): theme, tokens, fonts.
 import { readFileSync } from 'node:fs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/core/settings';
+import type { UserTrade } from '../src/shared/trades';
+import { chainShortName, holdingCards } from '../src/sidepanel/model';
 import { applyTheme, bootTheme, flipTheme, followSystem, resolveTheme, THEME_LS_KEY } from '../src/sidepanel/theme';
 
 const css = readFileSync('static/sidepanel.css', 'utf8');
@@ -74,5 +76,30 @@ describe('Terra tokens and fonts (spec §2)', () => {
   });
   it('reduced motion turns every duration to 0', () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce[\s\S]*transition-duration: 0ms !important/);
+  });
+});
+
+describe('Holding (spec §5)', () => {
+  const trade = (o: Partial<UserTrade> = {}): UserTrade => ({ id: 'u1', chain: 'solana', pair: 'P1', symbol: 'FLOAT/SOL', entry: 0.001, entryT: 1, sold: [], undo: null, ...o });
+  it('chain short names: ETH, ARB, AVAX, POL, Robin; others as is', () => {
+    expect(['ethereum', 'arbitrum', 'avalanche', 'polygon', 'robinhood', 'solana', 'base', 'bsc'].map(chainShortName))
+      .toEqual(['ETH', 'ARB', 'AVAX', 'POL', 'Robin', 'Solana', 'Base', 'BSC']);
+  });
+  it('a card: pair, due rule label, P/L if closed now, entry / stop in the chosen unit, sold n/9; n up / n down by sign', () => {
+    const m = holdingCards([
+      { trade: trade({ supply: 1e9, sold: [{ t: 2, px: 0.002 }] }), state: { pending: 'sell1', price: 0.0015, at: 3 } },
+      { trade: trade({ id: 'u2', chain: 'ethereum', symbol: 'PEPE/WETH' }), state: { pending: 'stop', price: 0.0004, at: 3 } },
+      { trade: trade({ id: 'u3', symbol: 'NEW/SOL' }), state: null },
+    ], 'mcap', 0.5);
+    expect(m.up).toBe(1);
+    expect(m.down).toBe(1);
+    const [a, b, c] = m.cards;
+    expect(a).toMatchObject({ pair: 'FLOAT/SOL', chain: 'Solana', action: { text: 'Sell 10%', tone: 'moss' }, entry: '$1M', stop: '$500K', sold: 1, url: 'https://dexscreener.com/solana/P1' });
+    expect(a.pl.tone).toBe('moss');
+    expect(a.pl.text).toMatch(/^\+\d+\.\d%$/);
+    expect(b).toMatchObject({ chain: 'ETH', action: { text: 'Stop Hit', tone: 'clay' }, entry: '0.00100', stop: '0.000500' });
+    expect(b.pl.text).toMatch(/^−\d+\.\d%$/);
+    expect(c).toMatchObject({ action: null, pl: { text: '–', tone: 'muted' }, sign: 0 });
+    expect(holdingCards([{ trade: trade(), state: { pending: 'sellAll', price: 0.001, at: 1 } }], 'price', 0.5).cards[0].action).toEqual({ text: 'Sell All', tone: 'clay' });
   });
 });

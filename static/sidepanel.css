@@ -88,3 +88,24 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .ghost { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: transparent; color: var(--clay); font-weight: 600; }
 .ghost:hover, .icon:hover { background: var(--hover); }
 .ghost.outline { border: 1px solid var(--clay); }
+[hidden] { display: none !important; }
+
+/* ---------- Holding (§5) ---------- */
+.cards { display: flex; flex-direction: column; gap: 8px; }
+.card { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--s200); color: var(--ink); text-decoration: none; }
+.card:hover { background: var(--hover); }
+.card.due.moss { border-color: var(--moss); }
+.card.due.clay { border-color: var(--clay); }
+.card .l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.card .pair { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card .act { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 20px; font-weight: 600; }
+.card .act .dot { width: 6px; height: 6px; }
+.card .pl { margin-left: auto; flex: none; font-weight: 600; }
+.card .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--muted); }
+.card .facts { flex: 1; display: flex; gap: 10px; min-width: 0; white-space: nowrap; }
+.card .facts > span { flex: none; }
+.card .facts .chain { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar9 { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; width: 45px; flex: none; }
+.bar9 > span { height: 6px; border-radius: 999px; background: var(--line); }
+.bar9 > span.on { background: var(--moss); }
+.card .sold { flex: none; min-width: 22px; text-align: right; }
