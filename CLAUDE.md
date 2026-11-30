@@ -1,8 +1,8 @@
 # Meme Entry — Chrome extension for Dexscreener
 
-MV3 extension that screens meme coins on Dexscreener pair pages: safety checklist → Pullback entry → R-based ladder exits, shown as a table in the chart corner and lines drawn on the TradingView chart. Watchlist with background scanning and alerts. Single-coin backtest against baselines.
+MV3 extension that screens meme coins on Dexscreener pair pages (v0.3): six Dexscreener-only filters → Drop 15m entry → exits by rule (sell 1/10 on RSI > 80, breakeven, stop −50%, moonbag), shown as a card in the chart corner (Wait / Entry / Holding / No trade) and lines / arrows on the TradingView chart. Trades come only from the user's button presses. Watching + holdings scanned in the background, Telegram alerts, chrome.storage.sync across computers. Single-coin backtest against a once-a-day baseline.
 
-- Full rules: `SPEC.md` · entry/exit summary for the owner: `README.md` → "เงื่อนไขเข้าออก" · why the rules are what they are: `docs/research-report.md`
+- Full rules: `docs/v0.3-spec.md` (replaces SPEC.md §4–6 and the UI part of §8) and `SPEC.md` for the rest · entry/exit summary for the owner: `README.md` → "เงื่อนไขเข้าออก" · why the rules are what they are: `docs/research-report.md`
 - Open work: `docs/next-tasks.md` (read it at the start of every session)
 
 ## Talking to the owner
@@ -14,11 +14,11 @@ MV3 extension that screens meme coins on Dexscreener pair pages: safety checklis
 
 ## Layout
 
-- `src/core/` — pure logic, no DOM/Chrome: `strategy.ts` (entry + wait rules), `plan.ts` (ladder exits), `safety.ts`, `decide.ts` (verdict), `backtest.ts`, `indicators.ts`, `candles.ts`, `chartData.ts`, `settings.ts`, `schemas.ts` / `validate.ts`
-- `src/background/` — service worker: API client (`api.ts`, `http.ts`, `queue.ts`, `cache.ts`), `analyze.ts`, `watchlist.ts`, `backtest.ts`, `storage.ts`, `errlog.ts`
-- `src/content/` — chart-corner table and fallback badge (`overlay.ts`, `model.ts`, `styles.ts`, `tokens.ts`); **all page selectors and globals live in `anchors.ts`**
-- `src/page/` — MAIN-world script that finds the TradingView chart, reads candles (`exportData`) and draws shapes (`agent.ts`)
-- `src/popup/` — watchlist, backtest, settings, diagnostics tabs
+- `src/core/` — pure logic, no DOM/Chrome: `strategy.ts` (Drop 15m entry, Bangkok days), `exits.ts` (exit rules, live + backtest), `safety.ts` + `coinType.ts` (six filters), `decide.ts` (verdict), `backtest.ts`, `indicators.ts`, `candles.ts`, `chartData.ts`, `settings.ts`, `schemas.ts` / `validate.ts`
+- `src/background/` — service worker: API client (`api.ts`, `http.ts`, `queue.ts`, `cache.ts`), `analyze.ts`, `watchlist.ts` (scan incl. holdings), `trades.ts` (presses, history), `alerts.ts` + `telegram.ts`, `backtest.ts`, `storage.ts` (sync / local, migrations), `errlog.ts`
+- `src/content/` — chart-corner card and fallback badge (`overlay.ts`, `model.ts`, `styles.ts`, `tokens.ts`), signal arrows + cache (`arrows.ts`); **all page selectors and globals live in `anchors.ts`**
+- `src/page/` — MAIN-world script that finds the TradingView chart, reads candles (`exportData`) and draws shapes as a keyed diff, touching only its own ids (`agent.ts`)
+- `src/sidepanel/` — Chrome side panel (replaces the popup, `docs/side-panel-spec.md`): Holding / Watching / Backtest / Settings tabs + Diagnostics / About (`index.ts`, `store.ts`, `shell.ts`, `model.ts`, `theme.ts`, `pages/`), styles in `static/sidepanel.css`
 - `tests/` — vitest; fixtures are real API responses in `tests/fixtures/`
 
 ## Commands
@@ -36,10 +36,10 @@ Never use `npm run test:watch` in an agent session (it doesn't exit).
 
 ## Rules that must not break
 
-- **Fail-safe:** missing or malformed data → ❔ / `Incomplete data`. A verdict is never `Entry` (✅) when any data is incomplete. Any safety fail → `No trade`, overriding everything. Pools younger than 2 h → `Wait`.
+- **Fail-safe:** missing or malformed data → ❔ / `Incomplete data`. A verdict is never `Entry` (✅) when any data is incomplete. Any filter fail → `No trade`, overriding everything (pools younger than 4 days are a filter fail).
 - **Verdict = API data only.** The UI layer only places and draws; a Dexscreener page change may move or hide the UI, never change the verdict.
 - **UI:** follow `.claude/skills/dexscreener-native-ui/SKILL.md` for anything shown on Dexscreener (table, drawings, badge, copy). No floating panels, no emoji, no ALL-CAPS, TradingView palette, no layout shift on expand/collapse.
-- **APIs:** public endpoints only (Dexscreener, GeckoTerminal, RugCheck, Honeypot.is), all through the per-host queues in `src/background/` (GeckoTerminal ≈ 10 calls/min keyless). No API keys in the extension. No new host permissions without asking.
+- **APIs:** public endpoints only (Dexscreener, GeckoTerminal; Telegram Bot API from v0.3 §7), all through the per-host queues in `src/background/` (GeckoTerminal ≈ 10 calls/min keyless). No API keys in the extension. No new host permissions without asking.
 - **Backtest honesty:** signal on closed bar → fill next open; stop checked before targets in the same bar; raised stops apply from the next bar; gaps fill at the open; fixed cost per leg (default 1.5 %). Judge by mean net return per trade vs random entries, never by win rate. Fewer than 30 trades → "too few to conclude".
 - **No copying** from the colleague's extension (`~/Git/EA-Sports`, "EA Volume Breakout") without the owner's permission. Ideas are fine; write our own code.
 - Every rule change updates `SPEC.md`, the README section "เงื่อนไขเข้าออก", `CHANGELOG.md` and a test in `tests/rules.test.ts` in the same commit.

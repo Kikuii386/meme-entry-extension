@@ -25,7 +25,7 @@ export interface CandleQuality {
 
 /** a chart with more than this share of filled bars is too thin to trust (→ ❔, at most 🟡) */
 export const MAX_GAP_RATIO = 0.25;
-const MAX_BARS = 600;
+const MAX_BARS = 2000;
 
 /**
  * Make candles safe for the indicators:
@@ -33,7 +33,7 @@ const MAX_BARS = 600;
  *  - sort by time and keep the last bar of duplicate timestamps
  *  - fill missing intervals with flat bars at the previous close and zero volume
  *    (GeckoTerminal omits bars with no trades — skipping them would warp EMA/ATR and the time stop)
- *  - keep at most the last 600 bars
+ *  - keep at most the last 2000 bars
  */
 export function sanitizeCandles(cs: readonly Candle[], tfSec: number): { candles: Candle[]; quality: CandleQuality } {
   let dropped = 0;

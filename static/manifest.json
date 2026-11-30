@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "short_name": "Meme Entry",
+  "short_name": "Dexie Entry",
   "description": "__MSG_extDescription__",
-  "version": "0.2.0",
+  "version": "0.4.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyKUnqGy1jDdutlRiTAub6acPHR5gxc2Y1ha2OJY2ULc8630MoxO5NmXIXi+j69f4N1EfDQZR6vXQCSoeaFRnRJIqQHk9Yk+DXYOqeV4gWjhRcPORqwmgXiGK0qICc/UKf2Eum+qn4bDszZpH4mtaHBGD9XBPGXyKzUITElqlGmJvqqSosXONVy6RBAbg58mhnEVzQwrFteimTQaXMFbcTHJd7rz2W6rV0ndPA+euxV5w13QbaHwXGzMcJDhj9aute+cwHpVYnFLQVBqdO0j5w1b1C3FIDfLCMpMZ6slrRCJlpSXN/xC2e+x7JZb5RgDStwKUNpTHeNrdrWkce02eNwIDAQAB",
   "default_locale": "th",
   "minimum_chrome_version": "120",
   "icons": {
@@ -13,7 +14,6 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"
@@ -49,14 +49,17 @@
   "permissions": [
     "storage",
     "notifications",
-    "alarms"
+    "alarms",
+    "sidePanel"
   ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "host_permissions": [
     "https://dexscreener.com/*",
     "https://api.dexscreener.com/*",
     "https://api.geckoterminal.com/*",
-    "https://api.rugcheck.xyz/*",
-    "https://api.honeypot.is/*"
+    "https://api.telegram.org/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

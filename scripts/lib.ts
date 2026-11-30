@@ -108,7 +108,7 @@ export const zipLabel = (version: string) => `meme-entry-v${version}-ติด�
 /** Thai install note. UTF-8 with BOM + CRLF so Notepad / TextEdit open it correctly. */
 export function installText(version: string): Buffer {
   const lines = [
-    `Meme Entry v${version} — วิธีติดตั้ง (Google Chrome)`,
+    `Dexie Entry v${version} — วิธีติดตั้ง (Google Chrome)`,
     '',
     'ติดตั้งครั้งแรก',
     '1. แตกไฟล์ zip นี้ (ดับเบิลคลิก หรือคลิกขวา → Extract All / แตกไฟล์)',
@@ -119,16 +119,16 @@ export function installText(version: string): Buffer {
     '4. กด Load unpacked (โหลดส่วนขยายที่คลายการแพคแล้ว)',
     `5. เลือกโฟลเดอร์ ${EXT_FOLDER} (โฟลเดอร์ที่มีไฟล์ manifest.json อยู่ข้างใน)`,
     '6. เปิดหน้า pair บน dexscreener.com — ตารางเล็กจะขึ้นมุมขวาบนในกราฟ (คลิกเพื่อดูรายละเอียด)',
-    '   แนะนำ: กดไอคอนจิ๊กซอว์ข้างช่อง URL แล้วปักหมุด Meme Entry',
+    '   แนะนำ: กดไอคอนจิ๊กซอว์ข้างช่อง URL แล้วปักหมุด Dexie Entry',
     '',
     'วิธีอัปเดตเป็นเวอร์ชันใหม่ (เลือกอย่างใดอย่างหนึ่ง)',
     'ก. ลบตัวเก่าที่ chrome://extensions (ปุ่ม Remove) แล้วทำขั้นตอนติดตั้งใหม่กับไฟล์ zip ตัวใหม่',
     `   — วิธีนี้ Watchlist และการตั้งค่าจะหายไป`,
     `ข. แตก zip ตัวใหม่ แล้วเอาไฟล์ทั้งหมดในโฟลเดอร์ ${EXT_FOLDER} ไปแทนที่ไฟล์ในโฟลเดอร์เดิม`,
-    '   จากนั้นกดปุ่ม ⟳ (Reload) ที่การ์ด Meme Entry ใน chrome://extensions แล้วรีเฟรชหน้า Dexscreener',
+    '   จากนั้นกดปุ่ม ⟳ (Reload) ที่การ์ด Dexie Entry ใน chrome://extensions แล้วรีเฟรชหน้า Dexscreener',
     '   — วิธีนี้ Watchlist และการตั้งค่ายังอยู่',
     '',
-    'ถ้ามีปัญหา: กดไอคอน Meme Entry → แท็บ 🩺 วินิจฉัย → คัดลอกข้อมูลวินิจฉัย แล้วส่งให้ทีม',
+    'ถ้ามีปัญหา: กดไอคอน Dexie Entry → แท็บ 🩺 วินิจฉัย → คัดลอกข้อมูลวินิจฉัย แล้วส่งให้ทีม',
     '⚠️ ไม่ใช่คำแนะนำทางการเงิน',
     '',
   ];

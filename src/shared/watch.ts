@@ -1,6 +1,5 @@
 import type { ParsedInput } from '../core/parse';
 import type { SafetyLevel } from '../core/safety';
-import type { TfSetting } from '../core/types';
 
 export const MAX_WL = 50;
 /** GeckoTerminal spacing (keyless ~10 calls/min) */
@@ -12,8 +11,9 @@ export interface WatchItem {
   pair: string;
   token: string;
   symbol: string;
+  /** "BASE/QUOTE" as shown in the popup */
+  name: string;
   created: number | null;
-  tf: TfSetting;
   above: number | null;
   below: number | null;
   /** notify on new setups (and scan the chart at all) */
@@ -24,11 +24,20 @@ export interface WatchItem {
   safeNote: string;
   status: string;
   hot: boolean;
-  /** `${setupName}@${candleTime}` of the last notified setup */
+  /** `drop@${bangkokDay}` of the last notified Drop signal (one per day) */
   lastSetup: string | null;
   checked: number | null;
   addedAt: number;
+  /** what the last chart check found (v0.3 spec §8.5 sort) */
+  sig: WatchSig;
+  /** Buy below at the last check (USD) */
+  buyBelow: number | null;
+  /** token supply at the last scan (market cap ÷ price), to show values as market cap */
+  supply: number | null;
 }
+
+export type WatchSig = 'entry' | 'wait' | 'no-trade' | 'incomplete' | null;
+const SIGS: WatchSig[] = ['entry', 'wait', 'no-trade', 'incomplete'];
 
 export interface BulkProgress {
   running: boolean;
@@ -70,7 +79,6 @@ export function chartCycleInfo(listLen: number, eligible: number, intervalMin: n
 
 // ---------- normalisation (storage may hold old-schema or corrupted values) ----------
 
-const TF_SETTINGS: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
 const fin = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const pos = (v: unknown): number | null => {
   const n = fin(v);
@@ -91,8 +99,8 @@ export function normalizeItem(x: unknown): WatchItem | null {
     pair,
     token: s(r.token),
     symbol: s(r.symbol, '?') || '?',
+    name: s(r.name) || s(r.symbol, '?') || '?',
     created: fin(r.created),
-    tf: TF_SETTINGS.includes(r.tf as TfSetting) ? (r.tf as TfSetting) : 'auto',
     above: pos(r.above),
     below: pos(r.below),
     setup: typeof r.setup === 'boolean' ? r.setup : true,
@@ -105,6 +113,9 @@ export function normalizeItem(x: unknown): WatchItem | null {
     lastSetup: typeof r.lastSetup === 'string' ? r.lastSetup : null,
     checked: fin(r.checked),
     addedAt: fin(r.addedAt) ?? 0,
+    sig: SIGS.includes(r.sig as WatchSig) ? (r.sig as WatchSig) : null,
+    buyBelow: pos(r.buyBelow),
+    supply: pos(r.supply),
   };
 }
 
@@ -152,4 +163,31 @@ export function normalizeMeta(x: unknown): WlMeta {
       }
       : null,
   };
+}
+
+// ---------- sync split (v0.3 spec §8) ----------
+// What the user chose (the coin, alert levels, the switch) syncs, one key per coin (`w:<id>`, sync allows
+// 8 KB per key). What the scan writes every cycle (price, status…) stays on this computer.
+
+export const WATCH_PREFIX = 'w:';
+export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'supply'>;
+
+export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
+  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, supply } = w;
+  return {
+    def: { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt },
+    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, supply },
+  };
+}
+
+/** defs from sync + scan state from this computer → the list, oldest first, de-duplicated, ≤ 50 */
+export function joinItems(defs: unknown[], states: Record<string, unknown>): WatchItem[] {
+  const items = defs.map((d) => {
+    const id = (d && typeof d === 'object' ? String((d as Record<string, unknown>).id ?? '') : '');
+    const st = (states[id] && typeof states[id] === 'object' ? states[id] : {}) as Record<string, unknown>;
+    return normalizeItem({ ...st, ...(d as Record<string, unknown>) });
+  }).filter((x): x is WatchItem => !!x);
+  items.sort((a, b) => a.addedAt - b.addedAt);
+  return normalizeList(items);
 }

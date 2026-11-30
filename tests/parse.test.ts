@@ -1,5 +1,4 @@
 import { parseGtOhlcv } from '../src/core/candles';
-import { pickTF } from '../src/core/chains';
 import { esc, fmtPrice, fmtUsd, safeUrl } from '../src/core/format';
 import { parseInput, parseMany, parsePairPath } from '../src/core/parse';
 import { SchemaError } from '../src/core/validate';
@@ -35,19 +34,6 @@ describe('parsePairPath', () => {
     expect(parsePairPath('/new-pairs/solanaaaaaaaaaaaaaaaaaaaaaaaa')).toBeNull();
     expect(parsePairPath('/solana')).toBeNull();
     expect(parsePairPath('/')).toBeNull();
-  });
-});
-
-describe('pickTF', () => {
-  it('maps pool age to timeframe; < 2h → no trade', () => {
-    expect(pickTF(1.9)).toBeNull();
-    expect(pickTF(2)).toBe('5m');
-    expect(pickTF(30)).toBe('15m');
-    expect(pickTF(200)).toBe('1h');
-    expect(pickTF(1e6)).toBe('1h');
-    // unknown age (missing pairCreatedAt) → no auto TF, same as "too young"
-    expect(pickTF(NaN)).toBeNull();
-    expect(pickTF(Infinity)).toBeNull();
   });
 });
 

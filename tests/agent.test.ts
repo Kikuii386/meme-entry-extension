@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Page script (MAIN world): draws only through the TradingView API, removes only its own shapes,
-// and removes them when the symbol / interval changes (skill §4, §7).
+// Page script (MAIN world): draws only through the TradingView API, as a keyed diff, removes only its
+// own shapes (by id), clears them on a symbol change only (skill §4, §7; v0.3 spec §6 rules 5 and 7).
 import { PageBridge } from '../src/content/bridge';
 import { createAgent, SHAPE_TIMEOUT_MS } from '../src/page/agent';
 import type { DrawResult, ShapeSpec } from '../src/shared/pageProtocol';
@@ -17,6 +17,7 @@ interface FakeChart {
   symbol(): string;
   resolution(): string;
   exportData(): Promise<unknown>;
+  getAllShapes(): { id: string; name: string }[];
 }
 
 function fakeChart(opts: { hang?: boolean } = {}): FakeChart {
@@ -35,14 +36,15 @@ function fakeChart(opts: { hang?: boolean } = {}): FakeChart {
     symbol: () => c.sym,
     resolution: () => c.res,
     exportData: async () => fixture('tv-export-bonk.json'),
+    getAllShapes: () => [...c.shapes].map(([id, name]) => ({ id, name })),
   };
   return c;
 }
 
 const LINES: ShapeSpec[] = [
-  { shape: 'arrow_up', time: 1, price: 1, overrides: {} },
-  { shape: 'horizontal_ray', time: 1, price: 2, text: 'Entry', overrides: {} },
-  { shape: 'horizontal_ray', time: 1, price: 1.5, text: 'Stop −3.4%', overrides: {} },
+  { key: 'e:1', shape: 'arrow_up', time: 1, price: 1, overrides: {} },
+  { key: 'line:entry', shape: 'horizontal_line', time: 1, price: 2, text: 'Entry', overrides: {} },
+  { key: 'line:stop', shape: 'horizontal_line', time: 1, price: 1, text: 'Stop −50%', overrides: {} },
 ];
 
 function setup(chart: FakeChart) {
@@ -64,32 +66,72 @@ describe('page agent', () => {
   it('draws locked, unsaved shapes on top and keeps their ids', async () => {
     const chart = fakeChart();
     const agent = setup(chart);
-    const r = (await agent.handle({ op: 'draw', shapes: LINES })) as DrawResult;
-    expect(r).toEqual({ drawn: 3, failed: 0, error: undefined });
+    const r = (await agent.handle({ op: 'sync', shapes: LINES })) as DrawResult;
+    expect(r).toEqual({ drawn: 3, kept: 0, removed: 0, failed: 0, error: undefined });
     const opts = chart.createShape.mock.calls[1][1];
-    expect(opts).toMatchObject({ shape: 'horizontal_ray', text: 'Entry', lock: true, disableSelection: true, disableSave: true, disableUndo: true, zOrder: 'top' });
+    expect(opts).toMatchObject({ shape: 'horizontal_line', text: 'Entry', lock: true, disableSelection: true, disableSave: true, disableUndo: true, zOrder: 'top' });
     expect(agent.ownIds()).toEqual(['id1', 'id2', 'id3']);
     agent.stop();
   });
 
-  it('every shape is locked, past-trade arrows included', async () => {
+  it('every shape is locked, arrows included', async () => {
     const chart = fakeChart();
     const agent = setup(chart);
-    await agent.handle({ op: 'draw', shapes: [...LINES, { shape: 'arrow_down', time: 2, price: 1, text: '+12%', overrides: {} }] });
+    await agent.handle({ op: 'sync', shapes: [...LINES, { key: 'c:x:out', shape: 'arrow_down', time: 2, price: 1, text: '+12%', overrides: {} }] });
     for (const [, o] of chart.createShape.mock.calls) expect(o).toMatchObject({ lock: true, disableSelection: true, disableSave: true, disableUndo: true });
     agent.stop();
   });
 
-  it('redraw removes only our previous shapes, never the user\'s', async () => {
+  it('a sync is a diff: identical shapes are kept, unwanted ones removed by id, changed ones redrawn', async () => {
     const chart = fakeChart();
     chart.shapes.set('user1', 'trend_line');
     const agent = setup(chart);
-    await agent.handle({ op: 'draw', shapes: LINES });
-    await agent.handle({ op: 'draw', shapes: LINES.slice(0, 1) });
-    expect(chart.removeEntity.mock.calls.map((c) => c[0])).toEqual(['id1', 'id2', 'id3']);
-    expect([...chart.shapes.keys()].sort()).toEqual(['id4', 'user1']);
+    await agent.handle({ op: 'sync', shapes: LINES });
+    const r = (await agent.handle({ op: 'sync', shapes: [LINES[0], { ...LINES[1], price: 2.5 }] })) as DrawResult;
+    expect(r).toMatchObject({ kept: 1, drawn: 1, removed: 1 });
+    expect(chart.removeEntity.mock.calls.map((c) => c[0]).sort()).toEqual(['id2', 'id3']); // the moved Entry line + the dropped Stop
+    expect([...chart.shapes.keys()].sort()).toEqual(['id1', 'id4', 'user1']);
     await agent.handle({ op: 'clear' });
     expect([...chart.shapes.keys()]).toEqual(['user1']);
+    agent.stop();
+  });
+
+  it('our shapes the user removed ("Remove drawings") are put back on the next sync', async () => {
+    const chart = fakeChart();
+    const agent = setup(chart);
+    await agent.handle({ op: 'sync', shapes: LINES });
+    chart.shapes.clear(); // TradingView's "Remove drawings" took ours too
+    const r = (await agent.handle({ op: 'sync', shapes: LINES })) as DrawResult;
+    expect(r).toMatchObject({ drawn: 3, kept: 0 });
+    expect(chart.shapes.size).toBe(3);
+    agent.stop();
+  });
+
+  it('never touches the user\'s drawings: switches on / off, symbol and interval changes back and forth (v0.3 spec §6 rule 7)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const chart = fakeChart();
+    chart.shapes.set('user1', 'trend_line');
+    chart.shapes.set('user2', 'horizontal_line');
+    const agent = setup(chart);
+    const arrows: ShapeSpec[] = Array.from({ length: 5 }, (_, k) => ({ key: `e:${k}`, shape: 'arrow_up', time: k, price: 1, overrides: {} }));
+    await agent.handle({ op: 'sync', shapes: [...LINES, ...arrows] }); // switch on
+    await agent.handle({ op: 'sync', shapes: LINES }); // switch off
+    await vi.advanceTimersByTimeAsync(1600);
+    chart.res = '60';
+    await vi.advanceTimersByTimeAsync(1600);
+    chart.res = '15';
+    await vi.advanceTimersByTimeAsync(1600);
+    chart.sym = 'WIF/SOL';
+    await vi.advanceTimersByTimeAsync(1600);
+    chart.sym = 'Bonk/SOL';
+    await vi.advanceTimersByTimeAsync(1600);
+    await agent.handle({ op: 'sync', shapes: [...LINES, ...arrows] });
+    await agent.handle({ op: 'clear' });
+    expect(chart.shapes.get('user1')).toBe('trend_line');
+    expect(chart.shapes.get('user2')).toBe('horizontal_line');
+    expect(chart.removeEntity.mock.calls.map((c) => c[0])).not.toContain('user1');
+    expect(chart.removeEntity.mock.calls.map((c) => c[0])).not.toContain('user2');
+    expect('removeAllShapes' in chart).toBe(false);
     agent.stop();
   });
 
@@ -98,7 +140,7 @@ describe('page agent', () => {
     const chart = fakeChart();
     chart.shapes.set('user1', 'trend_line');
     const agent = setup(chart);
-    await agent.handle({ op: 'draw', shapes: LINES });
+    await agent.handle({ op: 'sync', shapes: LINES });
     const events: unknown[] = [];
     window.addEventListener('message', (e) => { if ((e.data as { kind?: string })?.kind === 'evt') events.push(e.data); });
     await vi.advanceTimersByTimeAsync(1600); // first check records the symbol
@@ -111,24 +153,27 @@ describe('page agent', () => {
     agent.stop();
   });
 
-  it('interval change also clears our drawings', async () => {
+  it('interval change keeps our drawings and tells the content script (it syncs again)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const chart = fakeChart();
     const agent = setup(chart);
-    await agent.handle({ op: 'draw', shapes: LINES });
+    await agent.handle({ op: 'sync', shapes: LINES });
+    const events: unknown[] = [];
+    window.addEventListener('message', (e) => { if ((e.data as { kind?: string })?.kind === 'evt') events.push(e.data); });
     await vi.advanceTimersByTimeAsync(1600);
     chart.res = '60';
     await vi.advanceTimersByTimeAsync(1600);
-    expect(chart.shapes.size).toBe(0);
+    expect(chart.shapes.size).toBe(3);
+    expect(events).toHaveLength(1);
     agent.stop();
   });
 
   it('a createShape that hangs is abandoned after 3 s and reported', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const agent = setup(fakeChart({ hang: true }));
-    const p = agent.handle({ op: 'draw', shapes: LINES.slice(0, 1) }) as Promise<DrawResult>;
+    const p = agent.handle({ op: 'sync', shapes: LINES.slice(0, 1) }) as Promise<DrawResult>;
     await vi.advanceTimersByTimeAsync(SHAPE_TIMEOUT_MS + 10);
-    expect(await p).toEqual({ drawn: 0, failed: 1, error: 'timeout' });
+    expect(await p).toEqual({ drawn: 0, kept: 0, removed: 0, failed: 1, error: 'timeout' });
     agent.stop();
   });
 
@@ -174,10 +219,10 @@ describe('page agent', () => {
     const chart = fakeChart();
     const agent = setup(chart);
     window.dispatchEvent(new MessageEvent('message', {
-      data: { ch: 'meme-entry/chart-v1', kind: 'req', id: 'x', req: { op: 'draw', shapes: LINES } },
+      data: { ch: 'meme-entry/chart-v1', kind: 'req', id: 'x', req: { op: 'sync', shapes: LINES } },
       origin: 'https://evil.example', source: window,
     }));
-    window.dispatchEvent(new MessageEvent('message', { data: { ch: 'other', kind: 'req', id: 'y', req: { op: 'draw', shapes: LINES } }, origin: ORIGIN, source: window }));
+    window.dispatchEvent(new MessageEvent('message', { data: { ch: 'other', kind: 'req', id: 'y', req: { op: 'sync', shapes: LINES } }, origin: ORIGIN, source: window }));
     await new Promise((r) => setTimeout(r, 20));
     expect(chart.createShape).not.toHaveBeenCalled();
     agent.stop();

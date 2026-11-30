@@ -54,3 +54,11 @@ Status (25 Nov, 19:00): tasks 1–5 committed on `feat/native-ui`, PR to `main` 
 - Backtest outside the extension on a universe that includes dead tokens, walk-forward, Deflated Sharpe / PBO (SPEC §7, v0.2 backtest)
 - Chrome Web Store (private, trusted testers) for automatic updates to the team
 - Proxy with a shared cache if several people on one office IP hit the GeckoTerminal limit
+
+---
+
+# Next tasks — v0.3.0 (agreed 2026-11-27)
+
+New rules, UI, Telegram and sync: **`docs/v0.3-spec.md`** is the source of truth and replaces SPEC.md §4–§6 and the table/lines part of §8.
+
+Status (28 Nov): all of §10 is committed on `feat/v0.3` (stacked on `feat/native-ui`, PR base `feat/native-ui`), PR open, not merged. Owner's answers to the open questions are in the spec §11. Left: screenshots on a real Dexscreener page and `npm run check:anchors` / `check:live` before a release; version bump to 0.3.0 after the owner reviews.

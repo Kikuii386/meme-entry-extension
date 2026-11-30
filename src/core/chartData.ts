@@ -29,7 +29,7 @@ export const chartPayloadSchema: Schema<ChartPayload> = obj({
 
 export const MAX_CHART_BARS = 5000;
 /** below this many bars (after aggregation) GeckoTerminal is used instead */
-export const MIN_CHART_BARS = MIN_BARS * 2;
+export const MIN_CHART_BARS = MIN_BARS;
 
 export function parseChartPayload(x: unknown): ChartPayload {
   const p = parse('chart', chartPayloadSchema, x);
@@ -46,6 +46,14 @@ export function resolutionSec(res: string): number | null {
   const unit = m[2].toUpperCase();
   const mult = unit === 'S' ? 1 : unit === 'D' ? 86400 : unit === 'W' ? 604800 : unit === 'M' ? 2592000 : 60;
   return n * mult;
+}
+
+/** 3600 → "1h", 86400 → "1D", 900 → "15m" (for "Chart TF 1h") */
+export function tfLabel(sec: number): string {
+  if (sec % 86400 === 0) return `${sec / 86400}D`;
+  if (sec % 3600 === 0) return `${sec / 3600}h`;
+  if (sec % 60 === 0) return `${sec / 60}m`;
+  return `${sec}s`;
 }
 
 export function tfFromResolution(res: string): TfKey | null {
@@ -128,7 +136,7 @@ export function candlesFromChart(p: ChartPayload, pair: Pick<DexPair, 'priceUsd'
   const resSec = resolutionSec(p.resolution);
   if (!resSec) return { error: `Chart TF ${p.resolution}` };
   const want = TFS[tf].sec;
-  if (resSec > want || want % resSec !== 0) return { error: `Chart TF ${p.resolution} vs ${tf}` };
+  if (resSec > want || want % resSec !== 0) return { error: `Chart TF ${tfLabel(resSec)}` };
   if (!p.bars.length) return { error: 'Chart empty' };
   const last = p.bars[p.bars.length - 1];
   const scale = detectScale(last[4], pair);

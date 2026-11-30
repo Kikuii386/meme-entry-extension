@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watching</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600&amp;family=Fraunces:opsz,wght@9..144,400;9..144,500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer}
+.num{font-variant-numeric:tabular-nums}
+.app{--ease:cubic-bezier(.2,0,0,1)}
+.app,.app *{transition:background-color 180ms var(--ease),border-color 180ms var(--ease),color 180ms var(--ease)}
+.app .tab:not(.on):hover{background:var(--hover)!important;color:var(--ink)!important}
+.app .row:hover,.app .card:hover,.app .ghost:hover{background:var(--hover)!important}
+.app .fill:hover:not(:disabled){filter:brightness(1.08)}
+.app .fill:active:not(:disabled),.app .ghost:active,.app .icon:active{transform:scale(.97)}
+.app .fill,.app .ghost,.app .icon{transition:background-color 180ms var(--ease),border-color 180ms var(--ease),color 180ms var(--ease),transform 120ms var(--ease),filter 120ms var(--ease),opacity 180ms var(--ease)}
+.app .chev{transition:transform 180ms var(--ease),color 180ms var(--ease)}
+.app :focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+.app main{animation:dc-fade 160ms var(--ease) both}
+@keyframes dc-fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.app,.app *{transition-duration:0ms!important;animation:none!important}}
+
+</style>
+</helmet>
+<div class="app" style="--s100: {{t.s100}}; --s200: {{t.s200}}; --hover: {{t.hover}}; --ink: {{t.ink}}; --clay: {{t.clay}}; width: 380px; height: 760px; box-sizing: border-box; background: {{t.s100}}; color: {{t.ink}}; font-family: 'DM Sans', system-ui, sans-serif; font-size: 15px; line-height: 24px; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; justify-content: space-between; padding: 24px 24px 16px">
+    <div style="font-family: Fraunces, Georgia, serif; font-size: 22px; line-height: 28px; font-weight: 500">Dexie Entry</div>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: {{t.muted}}"><span style="width: 8px; height: 8px; border-radius: 999px; background: {{t.moss}}"></span>Telegram on</span>
+      <button type="button" class="icon" onClick="{{toggleTheme}}" aria-label="Switch theme" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid {{t.line}}; border-radius: 8px; color: {{t.ink}}">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+      </button>
+    </div>
+  </header>
+  <nav style="display: flex; gap: 2px; padding: 0 24px 16px; border-bottom: 1px solid {{t.line}}">
+    <a href="Main.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Holding 12</a>
+    <a href="Watching.dc.html" class="tab on" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; background: {{t.claySoft}}; color: {{t.ink}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Watching 25</a>
+    <a href="Backtest.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Backtest</a>
+    <a href="Settings.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Settings</a>
+  </nav>
+  <main style="flex: 1; min-height: 0; overflow: hidden; padding: 0 24px 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="position: sticky; top: 0; z-index: 1; background: {{t.s100}}; padding: 16px 0 8px; display: flex; align-items: baseline; justify-content: space-between">
+      <h1 style="margin: 0; font-family: Fraunces, Georgia, serif; font-size: 22px; line-height: 28px; font-weight: 400">Watching</h1>
+      <span class="num" style="font-size: 13px; line-height: 20px; color: {{t.muted}}">25 of 50</span>
+    </div>
+    <form style="display: flex; gap: 8px">
+      <label for="links" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Dexscreener pair links</label>
+      <div style="position: relative; flex: 1; min-width: 0">
+        <input id="links" value="{{linkVal}}" onChange="{{onLink}}" placeholder="Paste Dexscreener pair links" style="width: 100%; box-sizing: border-box; height: 44px; padding: 0 44px 0 12px; border: 1px solid {{t.line}}; border-radius: 4px; background: {{t.s200}}; color: {{t.ink}}; font: inherit; font-size: 13px">
+        <button type="button" class="icon" onClick="{{clearLink}}" aria-label="Clear" aria-hidden="{{clearHidden}}" tabindex="{{clearTab}}" style="opacity: {{clearOp}}; pointer-events: {{clearPe}}; position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: {{t.muted}}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+      </div>
+      <button type="button" class="fill" style="flex: none; height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: {{t.clay}}; color: {{t.s100}}; font-weight: 600">Add</button>
+    </form>
+    <div style="flex: 0 1 auto; min-height: 46px; display: flex; flex-direction: column; border: 1px solid {{t.line}}; border-radius: 8px; overflow: hidden">
+      <button type="button" onClick="{{g.ready.toggle}}" aria-expanded="{{g.ready.exp}}" style="flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; background: {{g.ready.bg}}; color: {{t.ink}}; font-size: 13px; line-height: 20px; font-weight: 600; text-align: left">
+        <span style="width: 8px; height: 8px; flex: none; border-radius: 999px; background: {{t.moss}}"></span>
+        <span style="flex: 1">Ready to buy</span>
+        <span class="num" style="color: {{t.muted}}">{{g.ready.count}}</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="chev" style="color: {{t.muted}}; transform: {{g.ready.rot}}"><path d="M6 9l6 6 6-6"></path></svg>
+      </button>
+      <div style="flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: {{g.ready.rows}}; visibility: {{g.ready.vis}}; transition: grid-template-rows 240ms var(--ease), visibility 240ms">
+        <div style="min-height: 0; overflow-y: {{g.ready.ov}}">
+        <sc-for list="{{ready}}" as="w" hint-placeholder-count="4">
+          <a href="#" class="row" style="display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid {{t.line}}; color: {{t.ink}}; text-decoration: none">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{w.pair}}</span><span style="font-size: 13px; line-height: 20px; color: {{t.muted}}">{{w.chain}}</span></span>
+            <span style="flex: none; display: flex; flex-direction: column; align-items: flex-end"><span style="font-weight: 600; color: {{t.moss}}">Entry</span><span class="num" style="font-size: 13px; line-height: 20px; color: {{t.muted}}">{{w.value}}</span></span>
+          </a>
+        </sc-for>
+        </div>
+      </div>
+    </div>
+    <div style="flex: 0 1 auto; min-height: 46px; display: flex; flex-direction: column; border: 1px solid {{t.line}}; border-radius: 8px; overflow: hidden">
+      <button type="button" onClick="{{g.waiting.toggle}}" aria-expanded="{{g.waiting.exp}}" style="flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; background: {{g.waiting.bg}}; color: {{t.ink}}; font-size: 13px; line-height: 20px; font-weight: 600; text-align: left">
+        <span style="width: 8px; height: 8px; flex: none; border-radius: 999px; background: {{t.ochre}}"></span>
+        <span style="flex: 1">Waiting</span>
+        <span class="num" style="color: {{t.muted}}">{{g.waiting.count}}</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="chev" style="color: {{t.muted}}; transform: {{g.waiting.rot}}"><path d="M6 9l6 6 6-6"></path></svg>
+      </button>
+      <div style="flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: {{g.waiting.rows}}; visibility: {{g.waiting.vis}}; transition: grid-template-rows 240ms var(--ease), visibility 240ms">
+        <div style="min-height: 0; overflow-y: {{g.waiting.ov}}">
+        <sc-for list="{{waiting}}" as="w" hint-placeholder-count="4">
+          <a href="#" class="row" style="display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid {{t.line}}; color: {{t.ink}}; text-decoration: none">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{w.pair}}</span><span style="font-size: 13px; line-height: 20px; color: {{t.muted}}">{{w.chain}}</span></span>
+            <span style="flex: none; display: flex; flex-direction: column; align-items: flex-end"><span class="num" style="font-weight: 600">{{w.dist}}</span><span class="num" style="font-size: 13px; line-height: 20px; color: {{t.muted}}">Buy below {{w.value}}</span></span>
+          </a>
+        </sc-for>
+        </div>
+      </div>
+    </div>
+    <div style="flex: 0 1 auto; min-height: 46px; display: flex; flex-direction: column; border: 1px solid {{t.line}}; border-radius: 8px; overflow: hidden">
+      <button type="button" onClick="{{g.no.toggle}}" aria-expanded="{{g.no.exp}}" style="flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; background: {{g.no.bg}}; color: {{t.ink}}; font-size: 13px; line-height: 20px; font-weight: 600; text-align: left">
+        <span style="width: 8px; height: 8px; flex: none; border-radius: 999px; background: {{t.clay}}"></span>
+        <span style="flex: 1">No trade</span>
+        <span class="num" style="color: {{t.muted}}">{{g.no.count}}</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="chev" style="color: {{t.muted}}; transform: {{g.no.rot}}"><path d="M6 9l6 6 6-6"></path></svg>
+      </button>
+      <div style="flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: {{g.no.rows}}; visibility: {{g.no.vis}}; transition: grid-template-rows 240ms var(--ease), visibility 240ms">
+        <div style="min-height: 0; overflow-y: {{g.no.ov}}">
+        <sc-for list="{{noTrade}}" as="w" hint-placeholder-count="4">
+          <a href="#" class="row" style="display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid {{t.line}}; color: {{t.ink}}; text-decoration: none">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{w.pair}}</span><span style="font-size: 13px; line-height: 20px; color: {{t.muted}}">{{w.chain}}</span></span>
+            <span style="flex: none; font-size: 13px; line-height: 20px; font-weight: 600; color: {{t.clay}}">{{w.reason}}</span>
+          </a>
+        </sc-for>
+        </div>
+      </div>
+    </div>
+  </main>
+  <footer class="num" style="display: flex; justify-content: space-between; padding: 16px 24px; border-top: 1px solid {{t.line}}; font-size: 13px; line-height: 20px; color: {{t.muted}}">
+    <span>Last scan 14:15</span>
+    <span>Stop 50%</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":380,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const L = { s100: '#f5f0e8', s200: '#ebe3d6', hover: '#f0e9df', line: '#d6cbb9', ink: '#2a241e', muted: '#6b5f52', clay: '#9c4f30', claySoft: '#ead5c6', moss: '#5f6b4a', ochre: '#c8963e' };
+    const D = { s100: '#1c1915', s200: '#26221d', hover: '#221e1a', line: '#3d362e', ink: '#f1ebe1', muted: '#b3a796', clay: '#d4815a', claySoft: '#553a2b', moss: '#9aa67c', ochre: '#d9a957' };
+    const dark = this.state && 'dark' in this.state ? this.state.dark : !!this.props.dark;
+    const t = dark ? D : L;
+    const toggleTheme = () => this.setState({ dark: !dark });
+    const sep = (i) => (i === 0 ? 'transparent' : t.line);
+    const open = this.state && 'open' in this.state ? this.state.open : 'ready';
+    const mkG = (key, count) => ({
+      count, open: open === key, exp: open === key ? 'true' : 'false',
+      rot: open === key ? 'rotate(180deg)' : 'none', bg: open === key ? t.s200 : 'transparent',
+      rows: open === key ? '1fr' : '0fr', vis: open === key ? 'visible' : 'hidden', ov: open === key ? 'auto' : 'hidden',
+      toggle: () => this.setState({ open: open === key ? null : key }),
+    });
+    const linkVal = this.state && 'link' in this.state ? this.state.link : 'dexscreener.com/solana/7xkxtg2cw87d97txjsdpbd5jbkhetqa83tzrujosgasu';
+    const g = { ready: mkG('ready', 4), waiting: mkG('waiting', 14), no: mkG('no', 7) };
+    return {
+      t, toggleTheme,
+      ready: [
+        { pair: 'ABC/SOL', chain: 'Solana', value: 'MC $731K' },
+        { pair: 'TEXEL/ETH', chain: 'Robinhood', value: 'MC $1.68M' },
+        { pair: 'MOTHER/SOL', chain: 'Solana', value: 'MC $9.40M' },
+        { pair: 'AERO/WETH', chain: 'Base', value: 'MC $48.2M' },
+      ].map((x, i) => ({ ...x, sep: sep(i) })),
+      waiting: [
+        ['XYZ/WETH', 'Base', '−2.1%', '$412K'], ['KLM/SOL', 'Solana', '−3.4%', '$2.05M'], ['PENGU/SOL', 'Solana', '−4.0%', '$1.21B'],
+        ['MEW/SOL', 'Solana', '−5.2%', '$310M'], ['ONDO/WETH', 'Ethereum', '−5.9%', '$2.40B'], ['SAMO/SOL', 'Solana', '−6.7%', '$18.6M'],
+        ['NEIRO/WETH', 'Ethereum', '−7.3%', '$96.0M'], ['VVV/WETH', 'Base', '−8.8%', '$52.7M'], ['LOCKIN/SOL', 'Solana', '−9.1%', '$7.30M'],
+        ['JUGGERNAUT/WETH', 'Robinhood', '−11.8%', '$1.27M'], ['GIGA/SOL', 'Solana', '−12.5%', '$21.4M'], ['SC/SOL', 'Solana', '−14.0%', '$4.10M'],
+        ['ACT/SOL', 'Solana', '−16.2%', '$33.8M'], ['DBR/SOL', 'Solana', '−19.7%', '$12.9M'],
+      ].map(([pair, chain, dist, value], i) => ({ pair, chain, dist, value, sep: sep(i) })),
+      noTrade: [
+        ['BASKET/SOL', 'Solana', 'Pool < 4d'], ['JAOJIU/SOL', 'Solana', 'Liq < $5K'], ['STONK/SOL', 'Solana', 'Liq/MC 3%'],
+        ['HONEY/SOL', 'Solana', 'Liq/MC 2%'], ['CASH/USDC', 'Solana', 'Stablecoin'], ['WBTC/WETH', 'Ethereum', 'Wrapped asset'],
+        ['FIST/WBNB', 'BSC', 'No sells 24h'],
+      ].map(([pair, chain, reason]) => ({ pair, chain, reason })),
+      g,
+      linkVal, clearOp: linkVal ? '1' : '0', clearPe: linkVal ? 'auto' : 'none', clearTab: linkVal ? '0' : '-1', clearHidden: linkVal ? 'false' : 'true',
+      onLink: (e) => this.setState({ link: e.target.value }),
+      clearLink: () => this.setState({ link: '' }),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,15 +1,17 @@
 import { normalizeSettings, type Settings } from '../core/settings';
 import { parsePairPath } from '../core/parse';
+import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
-import type { TfKey, TfSetting } from '../core/types';
 import { reportError, send, type PairRef } from '../shared/messages';
-import type { DrawResult } from '../shared/pageProtocol';
+import type { DrawResult, ShapeSpec } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
-import { tfFromResolution } from '../core/chartData';
-import type { SavedBacktest } from '../shared/backtestView';
-import { chartShapes, errorModel, pastTradeShapes, tableModel, type State } from './model';
+import {
+  arrowShapes, cacheKey, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, mergeArrows, normalizeCache, normalizeToggles, sameCache, TOGGLES_KEY,
+  type ArrowCache, type ArrowToggles,
+} from './arrows';
+import { chartShapes, errorModel, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -21,8 +23,6 @@ import { HOST_TAG, Overlay } from './overlay';
 //  - one overlay only: a second copy of this script does nothing, and a copy whose extension was
 //    reloaded (context gone) tears itself down
 
-/** storage key kept from the old panel so the chosen TF survives the update */
-const UI_KEY = 'panelUi';
 const REFRESH_MS = 60_000;
 
 let current: PairRef | null = null;
@@ -32,35 +32,19 @@ let loading = false;
 /** the chart changed while a load was running → load again when it ends */
 let reloadAfter = false;
 let settings: Settings = normalizeSettings(undefined);
-/** timeframe the chart shows (from the last export), for the past-trade markers */
-let chartTf: string | null = null;
-/** backtest behind the past-trade markers, per pair + TF (run once in the background) */
-let past: { key: string; saved: SavedBacktest } | null = null;
+/** the chart's last export (its own bars, in its unit) — signal arrows and press times use these */
+let lastPayload: { resolution: string; bars: number[][] } | null = null;
+/** Entry signals / Sell signals / Closed trades switches (chrome.storage.sync, all coins) */
+let toggles: ArrowToggles = DEFAULT_TOGGLES;
 const logged = new Set<string>();
 
 const bridge = new PageBridge();
-const overlay = new Overlay({
-  onWatch: () => void watch(),
-  onBacktest: () => void backtest(),
-  onTf: (tf) => {
-    overlay.set({ tf });
-    void saveUi();
-    if (current) void load(current);
-  },
-});
+const overlay = new Overlay({ onAction: (a, v) => void act(a, v), onToggle: (k) => void toggle(k) });
 
 function logOnce(key: string, message: string): void {
   if (logged.has(key)) return;
   logged.add(key);
   reportError(key, new Error(message));
-}
-
-async function saveUi(): Promise<void> {
-  try {
-    await chrome.storage.local.set({ [UI_KEY]: { tf: overlay.state.tf } });
-  } catch {
-    /* extension context gone */
-  }
 }
 
 let stopped = false;
@@ -97,48 +81,74 @@ async function readChart(my: number, deadline: number): Promise<{ anchor: HTMLIF
   }
 }
 
-const pastKey = (ref: PairRef, tf: string) => `${ref.chain}|${ref.pair.toLowerCase()}|${tf}`;
-
-/** the backtest for the past-trade markers: reuse it for this pair + TF, otherwise run one (not saved for the popup) */
-async function pastBacktest(ref: PairRef, full: FullResult): Promise<SavedBacktest | null> {
-  if (!settings.overlay.pastTrades || !full.tfKey || !chartTf || chartTf !== full.tfKey) return null;
-  const key = pastKey(ref, full.tfKey);
-  if (past?.key === key) return past.saved;
+async function loadCache(key: string): Promise<ArrowCache> {
   try {
-    const saved = await send({ type: 'backtest:run', ref, tf: full.tfKey, save: false });
-    past = { key, saved };
-    return saved;
+    return normalizeCache((await chrome.storage.local.get(key))[key]);
   } catch {
-    return null; // markers are optional; the table never depends on them
+    return emptyCache();
   }
 }
 
-async function draw(full: FullResult, state: State, ref?: PairRef): Promise<void> {
-  const cached = ref && full.tfKey && past?.key === pastKey(ref, full.tfKey) ? past.saved : null;
-  await drawShapes(full, state, cached);
-  // first time on this pair + TF: draw the lines now, add the markers once the backtest is back
-  if (ref && !cached && settings.overlay.pastTrades) {
-    const saved = await pastBacktest(ref, full);
-    if (saved && sameRef(ref, current) && overlay.state.full === full) await drawShapes(full, state, saved);
-  }
+/** pair + chart unit our drawings belong to; a change clears all of ours (v0.3 spec §6 rule 5) */
+let drawnScope: string | null = null;
+
+/** remove every shape we drew (by our own ids) */
+function clearOurs(): void {
+  drawnScope = null;
+  void bridge.call({ op: 'clear' }, 1000).catch(() => undefined);
 }
 
-async function drawShapes(full: FullResult, state: State, saved: SavedBacktest | null): Promise<void> {
-  const shapes = [
-    ...chartShapes(full, state, settings.overlay),
-    ...pastTradeShapes(saved, chartTf, full.chartScale?.factor, settings.overlay),
-  ];
-  if (!shapes.length) {
-    const wanted = settings.overlay.draw && state === 'entry';
-    overlay.set({ drawIssue: wanted && !full.chartScale ? 'chart unit unknown' : null });
+/**
+ * Everything we draw, as one keyed set the page script diffs against what is on the chart
+ * (v0.3 spec §6): lines for the state, the user's trades, and the switched-on signal arrows from
+ * the cache (rule 4). Our shapes are removed only by their own ids; the user's drawings are never touched.
+ */
+async function draw(full: FullResult, state: State): Promise<void> {
+  const unit = full.chartScale?.unit ?? null;
+  const pairAddr = full.ctx.pair.pairAddress;
+  const scope = unit ? `${pairAddr.toLowerCase()}|${unit}` : null;
+  if (scope !== drawnScope) {
     await bridge.call({ op: 'clear' }, 2000).catch(() => undefined);
+    drawnScope = scope;
+  }
+  if (!unit || !settings.overlay.draw) {
+    const wanted = settings.overlay.draw && (state === 'entry' || state === 'holding' || state === 'wait');
+    overlay.set({ drawIssue: wanted && !unit ? 'chart unit unknown' : null });
     return;
   }
+  const bars = lastPayload?.bars ?? [];
+  const barTimes = bars.map((b) => b[0]);
+  let arrows: ShapeSpec[] = [];
+  const cs15 = lastPayload ? chart15m(lastPayload.resolution, bars) : null; // null: chart coarser than 15m → no signal arrows
+  if (cs15 && cs15.length > 1) {
+    const key = cacheKey(pairAddr, unit);
+    const cache = await loadCache(key);
+    const merged = mergeArrows(cache, computeArrows(cs15), Date.now() / 1000);
+    if (!sameCache(cache, merged)) await chrome.storage.local.set({ [key]: merged }).catch(() => undefined);
+    arrows = arrowShapes(merged, toggles, { from: cs15[0].t, to: cs15[cs15.length - 2].t });
+  }
+  const shapes = [
+    ...chartShapes(full, state, settings.overlay, { barTimes, showClosed: toggles.closed, closedHere: full.closedHere }),
+    ...arrows,
+  ];
   try {
-    const r = await bridge.call<DrawResult>({ op: 'draw', shapes }, shapes.length * 3000 + 2000);
+    const r = await bridge.call<DrawResult>({ op: 'sync', shapes }, (shapes.length + 2) * 3000);
     overlay.set({ drawIssue: r.failed ? (r.error ?? 'draw failed') : null });
   } catch (e) {
     overlay.set({ drawIssue: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** a switch in the expanded card: arrows appear / go away at once; the choice applies to every coin */
+async function toggle(kind: keyof ArrowToggles): Promise<void> {
+  toggles = { ...toggles, [kind]: !toggles[kind] };
+  overlay.set({ toggles });
+  const { full, model } = overlay.state;
+  if (full && model) void draw(full, model.state);
+  try {
+    await chrome.storage.sync.set({ [TOGGLES_KEY]: toggles });
+  } catch (e) {
+    reportError('content: toggles', e);
   }
 }
 
@@ -148,31 +158,30 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   reloadAfter = false;
   const fresh = !sameRef(ref, shown);
   if (fresh) {
-    overlay.set({ model: null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, fallback: false });
-    void bridge.call({ op: 'clear' }, 1000).catch(() => undefined);
+    overlay.set({ model: null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, fallback: false, editing: null });
+    clearOurs();
   }
   try {
     // first load of a pair: wait up to ~10 s for the chart; refreshes don't wait
     const { anchor, payload } = await readChart(my, Date.now() + (fresh ? FIND_TIMEOUT_MS : (opts.chartWaitMs ?? 0)));
     if (my !== seq) return;
-    const res = (payload as { resolution?: unknown } | undefined)?.resolution;
-    chartTf = typeof res === 'string' ? tfFromResolution(res) : null;
+    const p = payload as { resolution?: unknown; bars?: unknown } | undefined;
+    lastPayload = typeof p?.resolution === 'string' && Array.isArray(p.bars) ? { resolution: p.resolution, bars: p.bars as number[][] } : null;
     overlay.set({ anchor, fallback: !anchor || overlay.state.fallback });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
     else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
-    const tf = overlay.state.tf === 'auto' ? undefined : (overlay.state.tf as TfKey);
-    const full = await send({ type: 'analyze:full', ref, tf, chart: payload });
+    const full = await send({ type: 'analyze:full', ref, chart: payload });
     if (my !== seq) return;
     shown = ref;
     const model = tableModel(full);
     overlay.set({ model, full });
-    await draw(full, model.state, ref);
+    await draw(full, model.state);
   } catch (e) {
     if (!contextAlive()) return stop();
     if (my === seq) {
       shown = ref;
       overlay.set({ model: errorModel(), full: null, note: null });
-      void bridge.call({ op: 'clear' }, 1000).catch(() => undefined);
+      clearOurs();
       reportError('content: load', e);
     }
   } finally {
@@ -186,28 +195,61 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
 async function backtest(): Promise<void> {
   if (!current) return;
   const ref = current;
-  const tf = overlay.state.tf === 'auto' ? undefined : (overlay.state.tf as TfKey);
   overlay.set({ backtest: 'running' });
   try {
-    const saved = await send({ type: 'backtest:run', ref, tf });
+    const saved = await send({ type: 'backtest:run', ref });
     if (sameRef(ref, current)) {
       overlay.set({ backtest: saved });
-      past = { key: pastKey(ref, saved.tfKey), saved }; // the markers follow the backtest the user just ran
-      if (overlay.state.full && overlay.state.model) void draw(overlay.state.full, overlay.state.model.state, ref);
     }
   } catch (e) {
     if (sameRef(ref, current)) overlay.set({ backtest: { error: e instanceof Error ? e.message : String(e) } });
   }
 }
 
-async function watch(): Promise<void> {
+const ACTION_FAILED: Record<Action, string> = {
+  watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed', closeDrop: 'Closed failed',
+  edit: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
+};
+
+/**
+ * A card button (v0.3 spec §5). The trade state comes only from these presses; the price recorded
+ * for Sold / Closed is the card's current price. Every press re-runs the analysis so the card follows.
+ */
+async function act(a: Action, value?: number): Promise<void> {
   if (!current) return;
+  const ref = current;
+  const full = overlay.state.full;
+  if (a === 'backtest') return backtest();
   try {
-    const r = await send({ type: 'wl:add', ref: current });
-    overlay.set({ note: r.kind === 'added' ? 'Added to watchlist' : r.kind === 'dup' ? 'Already in watchlist' : 'Watchlist full' });
-  } catch {
-    overlay.set({ note: 'Watchlist failed' });
+    const px = full?.chart?.price;
+    const id = full?.trade?.id;
+    if (a === 'watch') {
+      const r = await send({ type: 'wl:add', ref });
+      overlay.set({ note: r.kind === 'full' ? 'Watchlist full' : null });
+    } else if (a === 'unwatch') {
+      if (full?.watchId) await send({ type: 'wl:remove', id: full.watchId });
+    } else if (a === 'entered') {
+      if (!value) return;
+      const pr = full?.ctx.pair;
+      const name = pr ? `${pr.baseToken.symbol}/${pr.quoteToken?.symbol ?? '?'}` : '?';
+      await send({ type: 'trade:act', action: { kind: 'enter', ref, symbol: name, entry: value, supply: supplyOf(pr) } });
+    } else if (a === 'edit') {
+      if (!value || !id) return;
+      await send({ type: 'trade:act', action: { kind: 'edit', id, entry: value } });
+    } else if (!id) {
+      return;
+    } else if (a === 'undo') {
+      await send({ type: 'trade:act', action: { kind: 'undo', id } });
+    } else {
+      if (!px) return;
+      await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px, rewatch: a !== 'closeDrop' } });
+    }
+  } catch (e) {
+    if (sameRef(ref, current)) overlay.set({ note: ACTION_FAILED[a] });
+    reportError(`content: ${a}`, e);
+    return;
   }
+  if (sameRef(ref, current)) await load(ref);
 }
 
 const sameRef = (a: PairRef | null, b: PairRef | null) =>
@@ -226,7 +268,7 @@ function checkUrl(): void {
     seq++;
     shown = null;
     overlay.set({ model: null, full: null, anchor: null });
-    void bridge.call({ op: 'clear' }, 1000).catch(() => undefined);
+    clearOurs();
     return;
   }
   void load(ref);
@@ -234,7 +276,7 @@ function checkUrl(): void {
 
 async function loadSettings(): Promise<void> {
   try {
-    settings = normalizeSettings((await chrome.storage.local.get('settings')).settings);
+    settings = normalizeSettings((await chrome.storage.sync.get('settings')).settings);
     overlay.set({ opacity: settings.overlay.opacity });
   } catch {
     /* defaults */
@@ -245,14 +287,13 @@ async function init(): Promise<void> {
   if (!claimInstance(window as unknown as Record<string, unknown>, () => !stopped && contextAlive())) return;
   // overlays left by an earlier (now dead) copy of the extension, and the old floating panel
   for (const el of document.querySelectorAll(`${HOST_TAG}, meme-entry-panel`)) el.remove();
-  try {
-    const r = await chrome.storage.local.get(UI_KEY);
-    const ui = r[UI_KEY] as { tf?: TfSetting } | undefined;
-    if (ui?.tf) overlay.state.tf = ui.tf;
-  } catch {
-    /* ignore */
-  }
   await loadSettings();
+  try {
+    toggles = normalizeToggles((await chrome.storage.sync.get(TOGGLES_KEY))[TOGGLES_KEY]);
+    overlay.set({ toggles });
+  } catch {
+    /* defaults: all off */
+  }
   bridge.onChartChanged(() => {
     // symbol / interval changed on the chart: our drawings are already gone; analyse again once the
     // chart has its new bars (or right after the running load)
@@ -268,9 +309,16 @@ async function init(): Promise<void> {
   nav?.addEventListener?.('navigatesuccess', () => setTimeout(checkUrl, 0));
   // settings (costs, strategy, overlay) affect the verdict, the plan and the drawings → re-run
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (stopped || area !== 'local' || !changes.settings) return;
-    past = null; // strategy / cost settings change the backtest behind the markers
-    void loadSettings().then(() => current && load(current));
+    if (stopped) return;
+    if (area === 'sync' && changes[TOGGLES_KEY]) {
+      toggles = normalizeToggles(changes[TOGGLES_KEY].newValue);
+      overlay.set({ toggles });
+      const { full, model } = overlay.state;
+      if (full && model) void draw(full, model.state);
+    }
+    if (area === 'sync' && changes.settings) void loadSettings().then(() => current && load(current));
+    // a press or Watch / Unwatch on another computer (or the popup): the open card follows
+    else if (area === 'sync' && current && !loading && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void load(current);
   });
   timers.push(setInterval(() => {
     if (current && document.visibilityState === 'visible' && !loading) void load(current);

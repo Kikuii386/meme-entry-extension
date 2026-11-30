@@ -2,13 +2,13 @@ import { candlesFromGt } from '../core/candles';
 import { CHAIN_TO_GT, TFS } from '../core/chains';
 import type { ParsedInput } from '../core/parse';
 import { pickPool } from '../core/pool';
-import { dexPairsResponse, gtOhlcvResponse, honeypotSchema, rugReportSchema, rugSummarySchema } from '../core/schemas';
-import type { Candle, DexPair, HoneypotResult, PoolContext, RugResult, TfKey } from '../core/types';
+import { dexPairsResponse, gtOhlcvResponse } from '../core/schemas';
+import type { Candle, DexPair, PoolContext, TfKey } from '../core/types';
 import { parse, type Schema } from '../core/validate';
 import { GT_GAP_SEC } from '../shared/watch';
 import { TTL, TtlCache, type Fresh } from './cache';
 import { logError } from './errlog';
-import { errMsg, getJSON, withRetry } from './http';
+import { getJSON, withRetry } from './http';
 import { RateQueue, type Priority } from './queue';
 
 // One queue per host — the only place API calls are spaced (SPEC §3). An HTTP 429
@@ -16,8 +16,6 @@ import { RateQueue, type Priority } from './queue';
 export const queues = {
   dex: new RateQueue('dexscreener', 210, 30_000), // 300/min
   gt: new RateQueue('geckoterminal', GT_GAP_SEC * 1000, 60_000), // ~10/min keyless
-  rug: new RateQueue('rugcheck', 1000, 30_000),
-  hp: new RateQueue('honeypot', 1000, 30_000),
 };
 
 export const cache = new TtlCache();
@@ -85,39 +83,12 @@ export async function loadPoolContext(inp: ParsedInput, priority: Priority = 'hi
   return { ...ctx, fetchedAt: at };
 }
 
-/** RugCheck full report, falling back to the summary. Errors become { error } (shown as ❔) and are not cached. */
-export async function fetchRug(mint: string, priority: Priority = 'high'): Promise<RugResult> {
-  const base = `https://api.rugcheck.xyz/v1/tokens/${enc(mint)}/report`;
-  try {
-    const { value, at } = await cache.get(`rug:${mint}`, TTL.rugcheck, async () => {
-      try {
-        return { full: true, data: await request(queues.rug, 'RugCheck', base, rugReportSchema, priority) };
-      } catch {
-        return { full: false, data: await request(queues.rug, 'RugCheck summary', `${base}/summary`, rugSummarySchema, priority) };
-      }
-    });
-    return { ...value, at };
-  } catch (e) {
-    return { error: errMsg(e) };
-  }
-}
-
-export async function fetchHoneypot(addr: string, chainID: number, priority: Priority = 'high'): Promise<HoneypotResult> {
-  const url = `https://api.honeypot.is/v2/IsHoneypot?address=${enc(addr)}&chainID=${chainID}`;
-  try {
-    const { value, at } = await cache.get(`hp:${chainID}:${addr}`, TTL.honeypot, () =>
-      request(queues.hp, 'Honeypot.is', url, honeypotSchema, priority));
-    return { data: value, at };
-  } catch (e) {
-    return { error: errMsg(e) };
-  }
-}
-
-/** 300 most recent candles from GeckoTerminal, oldest first. TTL follows the timeframe. */
+/** 1000 most recent candles from GeckoTerminal (the API's maximum: ~10 days of 15m — the entry needs 3 days
+ *  back plus today), oldest first. TTL follows the timeframe. */
 export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high'): Promise<Fresh<Candle[]>> {
   const net = CHAIN_TO_GT[chain] || chain;
   const tf = TFS[tfKey];
-  const url = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=300&currency=usd`;
+  const url = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=1000&currency=usd`;
   return cache.get(`gt:${net}:${pool}:${tfKey}`, TTL.candles(tf.sec), () =>
     request(queues.gt, 'GeckoTerminal', url, gtOhlcvResponse, priority).then(candlesFromGt),
   );

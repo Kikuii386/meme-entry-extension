@@ -1,11 +1,11 @@
-import { netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
+import { dayBars, DROP_BEST, netReturn, rng, runBacktest, stats, type BtConfig, type Trade } from '../src/core/backtest';
+import { bkkDay, bkkDayStart } from '../src/core/strategy';
+import { summaryRows } from '../src/shared/backtestView';
 import { parseGtOhlcv } from '../src/core/candles';
-import { DEFAULT_STRATEGY } from '../src/core/settings';
-import { bar, fixture, lastClose, pullbackSeries, scenario } from './helpers';
+import { bar, fixture, lastClose, scenario, swingSeries } from './helpers';
 
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
-  tfSec: 300, costPerLegFrac: 0.015, latencyBars: 0,
-  strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
+  tfSec: 900, costPerLegFrac: 0.015, latencyBars: 0, stopFrac: 0.5, randomRuns: 50, seed: 1, ...over,
 });
 
 
@@ -14,54 +14,37 @@ describe('cost math', () => {
     expect(netReturn(1, [{ px: 1, frac: 1 }], 0.015)).toBeCloseTo(0.985 / 1.015 - 1);
   });
   it('uses only the fixed cost per leg and says size slippage is not included', () => {
-    const r = runBacktest(pullbackSeries(), cfg({ costPerLegFrac: 0.02 }));
+    const r = runBacktest(swingSeries(), cfg({ costPerLegFrac: 0.02 }));
     expect(r.legCostPct).toBeCloseTo(2);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
   });
 });
 
-describe('ladder execution', () => {
+describe('execution on a scripted Drop signal', () => {
   const E = lastClose() * 1.001;
 
   it('fills entry at the next open and gaps through the stop at the open price', () => {
-    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E * 0.7, E * 0.72, E * 0.65, E * 0.7)]);
-    const r = runBacktest(cs, cfg());
-    const t = r.results[0].trades[0];
+    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E * 0.4, E * 0.42, E * 0.35, E * 0.4)]);
+    const t = runBacktest(cs, cfg()).results[0].trades[0];
     expect(t.entryPx).toBe(E);
-    expect(t.exits.every((x) => x.idx === t.entryIdx + 1 && x.px === E * 0.7 && x.reason === 'gap')).toBe(true);
+    expect(t.exits[0]).toMatchObject({ idx: t.entryIdx + 1, px: E * 0.4, reason: 'gap' });
     expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1);
   });
 
   it('stops at the stop price when touched intrabar', () => {
-    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E, E, E * 0.5, E * 0.9)]);
+    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E, E, E * 0.45, E * 0.9)]);
     const t = runBacktest(cs, cfg()).results[0].trades[0];
     expect(t.exits[0].reason).toBe('stop');
-    expect(t.exits[0].px).toBeCloseTo(t.sl);
-    expect(t.r).toBeCloseTo(-1, 1); // a full stop ≈ −1R (cost-inclusive)
+    expect(t.exits[0].px).toBeCloseTo(E * 0.5);
+    expect(t.sl).toBeCloseTo(E * 0.5);
   });
 
-  it('sells T1 (20%), moves the stop to breakeven, sells more rungs, trails the rest and keeps the moonbag', () => {
-    const cs = scenario([
-      bar(E, E * 1.01, E * 0.995, E * 1.005),
-      bar(E * 1.005, E * 1.25, E * 1.0, E * 1.2), // T1 (+ maybe T2)
-      bar(E * 1.2, E * 1.35, E * 1.15, E * 1.33),
-      bar(E * 1.33, E * 1.6, E * 1.3, E * 1.58),
-      bar(E * 1.58, E * 1.59, E * 0.9, E * 0.95), // dump → trail stop for the rungs; moonbag stop is 0.79
-    ]);
-    const t = runBacktest(cs, cfg()).results[0].trades[0];
-    expect(t.exits[0]).toMatchObject({ reason: 'target', n: 1, frac: 0.2 });
-    const trail = t.exits.find((x) => x.reason === 'trail')!;
-    expect(trail.px).toBeGreaterThan(E * 1.03); // trail above breakeven
-    expect(t.exits.at(-1)).toMatchObject({ reason: 'eod' }); // moonbag still open
-    expect(t.exits.at(-1)!.frac).toBeCloseTo(0.1);
+  it('a strong run sells parts on RSI > 80 closes and keeps the moonbag to the end', () => {
+    const up = Array.from({ length: 30 }, (_, k) => { const p = E * 1.06 ** (k + 1); return bar(p / 1.06, p * 1.01, p / 1.07, p); });
+    const t = runBacktest(scenario([bar(E, E * 1.01, E * 0.99, E), ...up]), cfg()).results[0].trades[0];
+    expect(t.exits.filter((x) => x.reason === 'sell').length).toBeGreaterThan(0);
+    expect(t.exits.at(-1)).toMatchObject({ reason: 'moonbag' });
     expect(t.ret).toBeGreaterThan(0);
-  });
-
-  it('exits on the time stop when stage 1 is not reached', () => {
-    const flat = Array.from({ length: 300 }, () => bar(E, E * 1.005, E * 0.995, E));
-    const t = runBacktest(scenario(flat), cfg()).results[0].trades[0];
-    expect(t.exits.every((x) => x.reason === 'time')).toBe(true);
-    expect(t.exitIdx - t.entryIdx + 1).toBe(288); // 24h of 5m bars
   });
 
   it('respects latency bars', () => {
@@ -73,7 +56,7 @@ describe('ladder execution', () => {
 });
 
 describe('stats', () => {
-  const tr = (ret: number) => ({ ret, r: ret * 10 }) as Trade;
+  const tr = (ret: number) => ({ ret }) as Trade;
   it('computes mean, median, win rate, profit factor and drawdown', () => {
     const s = stats([tr(0.1), tr(-0.05), tr(-0.05), tr(0.2)]);
     expect(s.avgPct).toBeCloseTo(5);
@@ -88,13 +71,12 @@ describe('stats', () => {
   });
 });
 
-describe('runBacktest on real data', () => {
-  it('produces finite stats for every strategy and a deterministic random baseline', () => {
-    for (const f of ['gt-ohlcv-bonk-1h.json', 'gt-ohlcv-pumpswap-15m.json']) {
-      const cs = parseGtOhlcv(fixture(f));
-      const a = runBacktest(cs, cfg({ tfSec: 3600 }));
-      const b = runBacktest(cs, cfg({ tfSec: 3600 }));
-      expect(a.results).toHaveLength(4);
+describe('runBacktest', () => {
+  it('produces finite stats and a deterministic random baseline', () => {
+    for (const cs of [parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json')), swingSeries()]) {
+      const a = runBacktest(cs, cfg());
+      const b = runBacktest(cs, cfg());
+      expect(a.results).toHaveLength(1);
       for (const r of a.results) {
         expect(Number.isFinite(r.stats.avgPct)).toBe(true);
         for (const t of r.trades) {
@@ -106,10 +88,11 @@ describe('runBacktest on real data', () => {
       expect(a.warnings.join(' ')).toContain('survivorship');
     }
   });
-  it('trades never overlap', () => {
-    const cs = parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json'));
-    const ts = runBacktest(cs, cfg({ tfSec: 900 })).results[0].trades;
-    for (let k = 1; k < ts.length; k++) expect(ts[k].signalIdx).toBeGreaterThan(ts[k - 1].exitIdx);
+  it('one trade per Bangkok day, each independent of the others', () => {
+    const ts = runBacktest(swingSeries(), cfg()).results[0].trades;
+    expect(ts.length).toBeGreaterThan(1);
+    const days = ts.map((t) => Math.floor((t.entryT - 900 + 25200) / 86400));
+    expect(new Set(days).size).toBe(ts.length);
   });
 });
 
@@ -122,3 +105,33 @@ it('rng is deterministic and in [0,1)', () => {
     expect(x).toBeLessThan(1);
   }
 });
+
+describe('v0.3 summary and baseline (spec §9)', () => {
+  const tr = (ret: number) => ({ ret }) as Trade;
+  it('mean without the 5 best trades; null with 5 or fewer', () => {
+    const s = stats([0.5, 0.4, 0.3, 0.2, 0.1, -0.1, -0.2].map(tr));
+    expect(s.avgEx5Pct).toBeCloseTo(-15, 9); // only −10% and −20% are left
+    expect(stats([0.1, 0.2, 0.3, 0.4, 0.5].map(tr)).avgEx5Pct).toBeNull();
+    expect(DROP_BEST).toBe(5);
+  });
+  it('baseline: one random bar on every day that could have had a signal, same exits, reproducible', () => {
+    const cs = swingSeries();
+    const t = cs.map((x) => x.t);
+    const days = dayBars(t, cs.length - 2);
+    for (const [a, b] of days) {
+      expect(t[a]).toBe(bkkDayStart(bkkDay(t[a]))); // starts at 00:00 Bangkok
+      expect(bkkDay(t[b])).toBe(bkkDay(t[a]));
+      expect(a).toBeGreaterThanOrEqual(288);
+    }
+    const r1 = runBacktest(cs, cfg({ randomRuns: 30 }));
+    const r2 = runBacktest(cs, cfg({ randomRuns: 30 }));
+    expect(r1.random).toEqual(r2.random);
+    expect(r1.random!.runs).toBe(30);
+  });
+  it('the popup summary has the spec rows, in order', () => {
+    const r = runBacktest(swingSeries(), cfg({ randomRuns: 20 }));
+    expect(summaryRows(r).map((x) => x[0])).toEqual(['Trades', 'Average', 'Median', 'Winners', 'Profit / loss', 'Without best 5', 'Baseline', 'Baseline beats it']);
+    expect(summaryRows(r)[0][2]).toBe('wait'); // fewer than 30 trades
+  });
+});
+

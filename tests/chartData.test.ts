@@ -88,14 +88,21 @@ describe('candlesFromChart', () => {
     expect(r.candles).toHaveLength(300);
     expect(r.candles[299].c).toBeCloseTo(Number(bonk.pair.priceUsd), 7);
   });
-  it('aggregates a finer chart (15m → 1h)', () => {
-    const r = candlesFromChart(bonkPayload(), bonk.pair, '1h');
+  it('aggregates a finer chart (5m → 15m)', () => {
+    const p = bonkPayload();
+    // each 15m bar as three 5m bars
+    const bars5 = p.bars.flatMap(([t, o, h, l, c, v]) => [[t, o, h, l, o, v / 3], [t + 300, o, h, l, c, v / 3], [t + 600, c, c, c, c, v / 3]]);
+    const r = candlesFromChart({ ...p, resolution: '5', bars: bars5 }, bonk.pair, '15m');
     if (!('candles' in r)) throw new Error(r.error);
-    expect(r.candles.length).toBeGreaterThanOrEqual(74);
-    expect(r.candles.every((c) => c.t % 3600 === 0)).toBe(true);
+    expect(r.candles).toHaveLength(300);
+    expect(r.candles.every((c) => c.t % 900 === 0)).toBe(true);
+    expect(r.fromTf).toBe('5');
   });
   it('refuses a coarser chart, too few bars, or an unknown unit', () => {
-    expect(candlesFromChart(bonkPayload(), bonk.pair, '5m')).toEqual({ error: 'Chart TF 15 vs 5m' });
+    // v0.3 spec §4: a chart coarser than 15m → GeckoTerminal; the expanded view says "Chart TF 1h"
+    expect(candlesFromChart({ ...bonkPayload(), resolution: '60' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 1h' });
+    expect(candlesFromChart({ ...bonkPayload(), resolution: '240' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 4h' });
+    expect(candlesFromChart({ ...bonkPayload(), resolution: '1D' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 1D' });
     expect(candlesFromChart({ ...bonkPayload(), bars: bonkPayload().bars.slice(-40) }, bonk.pair, '15m')).toEqual({ error: 'Chart 40 bars' });
     expect(candlesFromChart(bonkPayload(), { ...bonk.pair, marketCap: 1, fdv: 1 }, '15m')).toEqual({ error: 'Chart unit unknown' });
   });
@@ -108,14 +115,13 @@ describe('analysis with chart candles (background)', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  /** the clean world's setup as a 5m chart (×mult, e.g. Market Cap), with 30 flat bars before it (the chart loads ≥ 60) */
+  /** the clean world's Drop signal as a 15m chart (×mult, e.g. Market Cap) */
   const chartOf = (w: ReturnType<typeof world>, mult: number) => {
     const cs = liveCandles();
-    const pre = Array.from({ length: 30 }, (_, k) => ({ ...cs[0], t: cs[0].t - 300 * (30 - k), h: cs[0].o, l: cs[0].o, c: cs[0].o }));
     return {
-      resolution: '5',
+      resolution: '15',
       at: Date.now(),
-      bars: [...pre, ...cs].map((c) => [c.t, c.o * mult, c.h * mult, c.l * mult, c.c * mult, c.v]),
+      bars: cs.map((c) => [c.t, c.o * mult, c.h * mult, c.l * mult, c.c * mult, c.v]),
       w,
     };
   };

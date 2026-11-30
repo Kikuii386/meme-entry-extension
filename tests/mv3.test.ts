@@ -2,7 +2,7 @@
 // a restarted worker recovers what a killed one left behind.
 import type { BulkProgress, WlMeta } from '../src/shared/watch';
 import { installChromeMock } from './chromeMock';
-import { fixture, pullbackSeries } from './helpers';
+import { dropSeries, fixture } from './helpers';
 
 const PUMP_PAIR = 'HAUVBmNthCFmG9SRXMvZ1GAXNpU955hkPdSAsC2cx4C8';
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -13,9 +13,8 @@ function mockApis() {
   globalThis.fetch = vi.fn(async (u: string) => {
     const res = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s });
     if (u.includes('api.dexscreener.com')) return res(u.includes(BONK) || u.includes(bonk.pairs[3].pairAddress) ? bonk : dex);
-    if (u.includes('rugcheck')) return res(fixture(u.includes(BONK) ? 'rug-bonk.json' : 'rug-pumpswap.json'));
     if (u.includes('geckoterminal')) {
-      const cs = pullbackSeries();
+      const cs = dropSeries();
       return res({ data: { attributes: { ohlcv_list: cs.reverse().map((x) => [x.t, x.o, x.h, x.l, x.c, x.v]) } } });
     }
     return res({}, 404);
@@ -41,8 +40,9 @@ describe('MV3: recovery after a killed worker', () => {
     env.store.watchlistMeta = { chartPtr: 0, lastScan: null, scanning: true, scanStatus: 'เช็คกราฟ X…', bulk: null };
     const bg = await import('../src/background/index');
     await bg.whenReady();
-    expect(env.store.schemaVersion).toBe(2);
-    expect(env.store.settings).not.toHaveProperty('positionUsd');
+    expect(env.store.schemaVersion).toBe(3);
+    expect(env.sync.settings).not.toHaveProperty('positionUsd'); // moved to sync by the v3 migration
+    expect(env.store.settings).toBeUndefined();
     expect(meta(env.store).scanning).toBe(false);
   });
 

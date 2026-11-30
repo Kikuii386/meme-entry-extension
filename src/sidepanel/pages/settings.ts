@@ -1,0 +1,169 @@
+// Settings page (side-panel spec §5, Settings.dc.html): Trading · Chart · Appearance · Telegram (last),
+// then Diagnostics / About as sub-pages with Back. The form is built once; update() sets values and
+// states in place and never overwrites a field the user is typing in.
+import { TOGGLE_ROWS } from '../../content/overlay';
+import { STOP_PCT, type ThemePref } from '../../core/settings';
+import type { DisplayUnit } from '../../core/format';
+import { diagText } from '../../shared/diag';
+import { h, setAttr, type Child } from '../../shared/dom';
+import { send } from '../../shared/messages';
+import { LIMITATIONS } from '../../core/safety';
+import type { View } from '../shell';
+import { errText, S, saveSettings, saveToggles, type SubPage } from '../store';
+import { field, section, segmented, switchRow, text, titleRow } from '../ui';
+
+/** "50%", "50", " 50 % " → 50 (clamped to the stop limits); NaN when it isn't a number */
+export function parseStopPct(v: string): number {
+  const n = Number(v.replace(/[%\s]/g, ''));
+  return Number.isFinite(n) && v.trim() !== '' ? Math.min(STOP_PCT.max, Math.max(STOP_PCT.min, Math.round(n))) : NaN;
+}
+
+const focused = (el: Element) => document.activeElement === el;
+
+export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTheme(t: ThemePref): void }): View {
+  // ---- Trading ----
+  const stop = h('input', { type: 'text', class: 'num', attrs: { inputmode: 'numeric', autocomplete: 'off' } });
+  stop.addEventListener('change', () => {
+    const n = parseStopPct(stop.value);
+    if (Number.isFinite(n)) void saveSettings({ stopPct: n }).then(a.refresh);
+    stop.value = `${Number.isFinite(n) ? n : S.settings.stopPct}%`;
+  });
+  const unit = segmented<DisplayUnit>('Show values as', [['mcap', 'Market cap'], ['price', 'Price']], S.settings.displayUnit, (u) => {
+    void saveSettings({ displayUnit: u }).then(a.refresh);
+    unit.set(u);
+  });
+
+  // ---- Chart (the card on Dexscreener reads the same switches) ----
+  const chart = TOGGLE_ROWS.map(([k, label]) => {
+    const sw = switchRow(label, null, S.toggles[k], () => {
+      void saveToggles({ ...S.toggles, [k]: !S.toggles[k] });
+      sw.set(S.toggles[k]);
+    });
+    return { k, sw };
+  });
+
+  // ---- Appearance ----
+  const theme = segmented<ThemePref>('Theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], S.settings.theme, (t) => {
+    a.setTheme(t);
+    theme.set(t);
+  });
+
+  // ---- Telegram ----
+  const token = h('input', { type: 'password', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false' } });
+  const chat = h('input', { type: 'text', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false' } });
+  const topic = h('span', { class: 'note' });
+  const tgSave = (p: { token?: string; chatId?: string; sendFromHere?: boolean }) =>
+    send({ type: 'tg:save', ...p }).then((v) => { S.tg = v; S.tgError = ''; a.refresh(); }, (e: unknown) => { S.tgError = errText(e); a.refresh(); });
+  token.addEventListener('change', () => {
+    const v = token.value.trim();
+    if (!v) return;
+    token.value = '';
+    void tgSave({ token: v });
+  });
+  chat.addEventListener('change', () => void tgSave({ chatId: chat.value.trim() }));
+  const sendHere = switchRow('Send from this computer', 'Only one computer should send', !!S.tg?.sendFromHere, () => void tgSave({ sendFromHere: !S.tg?.sendFromHere }));
+  const test = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void sendTest() } });
+  const tgErr = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
+  let sentTimer: ReturnType<typeof setTimeout> | null = null;
+  async function sendTest(): Promise<void> {
+    if (S.test !== 'idle' || !S.tg?.ready) return;
+    S.test = 'sending';
+    S.tgError = '';
+    a.refresh();
+    try {
+      S.tg = await send({ type: 'tg:test' });
+      S.test = 'sent';
+      if (sentTimer) clearTimeout(sentTimer);
+      sentTimer = setTimeout(() => { S.test = 'idle'; a.refresh(); }, 2000);
+    } catch (e) {
+      S.test = 'idle';
+      S.tgError = errText(e);
+    }
+    a.refresh();
+  }
+
+  const root = h('div', { class: 'page settings' },
+    titleRow('Settings'),
+    section('Trading', field('stop', 'Stop loss', stop), h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Show values as'), unit.el)),
+    section('Chart', chart.map((c) => c.sw.el)),
+    section('Appearance', h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Theme'), theme.el)),
+    section('Telegram',
+      field('token', 'Bot token', token),
+      field('chat', 'Group chat ID', chat, topic),
+      sendHere.el,
+      h('div', { class: 'field' }, test, tgErr)),
+    h('nav', { class: 'links' },
+      h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('diag') } }, 'Diagnostics'),
+      h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('about') } }, 'About')));
+
+  const update = () => {
+    const s = S.settings;
+    if (!focused(stop)) stop.value = `${s.stopPct}%`;
+    unit.set(s.displayUnit);
+    theme.set(s.theme);
+    for (const c of chart) c.sw.set(S.toggles[c.k]);
+    token.placeholder = S.tg?.token || 'Bot token';
+    if (!focused(chat)) chat.value = S.tg?.chatId ?? '';
+    text(topic, S.tg?.threadId ? `Topic ${S.tg.threadId}` : '');
+    topic.hidden = !S.tg?.threadId;
+    sendHere.set(!!S.tg?.sendFromHere);
+    text(test, S.test === 'sending' ? 'Sending test message' : S.test === 'sent' ? 'Test message sent' : 'Send test message');
+    setAttr(test, 'aria-busy', S.test === 'sending' ? 'true' : 'false');
+    test.disabled = !S.tg?.ready;
+    text(tgErr, S.tgError);
+    tgErr.hidden = !S.tgError;
+  };
+  update();
+  return { root, update, destroy: () => sentTimer && clearTimeout(sentTimer) };
+}
+
+/** About: the only place for long text (Thai, as before) */
+export function aboutBody(): Child {
+  return [
+    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m และบอกจุดขายตามกฎ (ขาย 10% เมื่อ RSI > 80, floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก, stop) — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
+    h('p', null, 'ข้อมูล: Dexscreener (ราคา/ตลาด), แท่งเทียนจากกราฟบนหน้าเหรียญหรือ GeckoTerminal 15m, ส่งแจ้งเตือนผ่าน Telegram Bot API เมื่อตั้งค่าไว้ — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย'),
+    h('p', { class: 'sec' }, 'ข้อจำกัด'),
+    h('ul', null, LIMITATIONS.map((t) => h('li', null, t))),
+    h('p', { class: 'note' }, 'ไม่ใช่คำแนะนำทางการเงิน ไม่รับประกันกำไร เหรียญมีมเหลือศูนย์ได้'),
+  ];
+}
+
+/** Diagnostics / About: the existing content, with Back */
+export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(): void }): View {
+  const back = h('button', { type: 'button', class: 'ghost back', on: { click: () => a.back() } }, 'Back');
+  const title = titleRow(p === 'diag' ? 'Diagnostics' : 'About', back);
+  if (p === 'about') return { root: h('div', { class: 'page about' }, title, h('div', { class: 'prose' }, aboutBody())), update() {} };
+
+  const copy = h('button', { type: 'button', class: 'ghost', on: { click: () => void doCopy() } }, 'Copy');
+  const clear = h('button', { type: 'button', class: 'ghost', on: { click: () => void send({ type: 'diag:clear' }).then(() => send({ type: 'diag:get' })).then((d) => { S.diag = d; a.refresh(); }, () => undefined) } }, 'Clear log');
+  const msg = h('span', { class: 'note' });
+  const info = h('div', { class: 'diag-info' });
+  const log = h('div', { class: 'log' });
+  async function doCopy(): Promise<void> {
+    const d = await send({ type: 'diag:get' }).catch(() => null);
+    if (d) S.diag = d;
+    try {
+      if (!S.diag) throw new Error('no data');
+      await navigator.clipboard.writeText(diagText(S.diag));
+      S.diagMsg = 'Copied';
+    } catch {
+      S.diagMsg = 'Copy failed';
+    }
+    a.refresh();
+  }
+  const update = () => {
+    const d = S.diag;
+    copy.disabled = !d;
+    clear.disabled = !d?.errors.length;
+    text(msg, S.diagMsg);
+    info.replaceChildren(...[
+      h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
+      d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
+    ].filter((x): x is HTMLParagraphElement => !!x));
+    log.replaceChildren(...(d?.errors ?? []).map((e) =>
+      h('div', { class: 'log-e' }, h('span', { class: 'muted num' }, new Date(e.last).toLocaleString('en-GB')), h('span', null, `${e.source}  ${e.message}${e.count > 1 ? `  ×${e.count}` : ''}`))));
+    log.hidden = !d?.errors.length;
+  };
+  update();
+  return { root: h('div', { class: 'page diag' }, title, h('div', { class: 'links' }, copy, clear, msg), info, log), update, destroy: () => { S.diagMsg = ''; } };
+}

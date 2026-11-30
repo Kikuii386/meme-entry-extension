@@ -21,8 +21,9 @@ const host = (url: string): string => {
 export class HttpError extends Error {
   /** from a Retry-After header, when the server sent one */
   readonly retryAfterMs: number | null;
-  constructor(readonly status: number, url: string, retryAfter?: string | null) {
-    super(`HTTP ${status} (${host(url)})`);
+  /** `detail`: the server's own reason, when it sent one (Telegram: "Bad Request: message thread not found") */
+  constructor(readonly status: number, url: string, retryAfter?: string | null, detail?: string) {
+    super(`HTTP ${status} (${host(url)})${detail ? `: ${detail}` : ''}`);
     this.name = 'HttpError';
     this.retryAfterMs = parseRetryAfter(retryAfter);
   }
@@ -49,17 +50,26 @@ export function parseRetryAfter(v: string | null | undefined, now = Date.now()):
 }
 
 export async function getJSON(url: string, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+  return fetchJSON(url, { method: 'GET' }, timeoutMs);
+}
+
+/** POST a JSON body, same timeout / typed errors as getJSON. */
+export function postJSON(url: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+  return fetchJSON(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, timeoutMs);
+}
+
+async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     let r: Response;
     try {
-      r = await fetch(url, { signal: ctl.signal, headers: { accept: 'application/json' }, credentials: 'omit' });
+      r = await fetch(url, { ...init, signal: ctl.signal, headers: { accept: 'application/json', ...(init.headers as Record<string, string> | undefined) }, credentials: 'omit' });
     } catch (e) {
       if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
       throw new NetworkError(url, e);
     }
-    if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'));
+    if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'), init.method === 'POST' ? await errorDetail(r) : undefined);
     try {
       return await r.json();
     } catch {
@@ -68,6 +78,16 @@ export async function getJSON(url: string, timeoutMs = TIMEOUT_MS): Promise<unkn
     }
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** the `description` of a JSON error body (Telegram Bot API), cut to 200 characters; '' when there is none */
+async function errorDetail(r: Response): Promise<string> {
+  try {
+    const j = (await r.json()) as { description?: unknown } | null;
+    return typeof j?.description === 'string' ? j.description.slice(0, 200) : '';
+  } catch {
+    return '';
   }
 }
 

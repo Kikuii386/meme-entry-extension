@@ -3,6 +3,102 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.0] — 2026-11-28
+
+### เปลี่ยน — กฎขาย: floor แทน breakeven (owner, 30 พ.ย.)
+- หลังขายครั้งแรก ขายที่เหลือเมื่อแท่ง 15m ปิด ≤ **floor = ราคาเข้า + (ราคาขายครั้งแรก − ราคาเข้า) / 2** (ครึ่งหนึ่งของกำไรตอนขายครั้งแรก ไม่ต่ำกว่าราคาเข้า) แทนการกลับมาที่ราคาเข้า · ตั้งครั้งเดียว ไม่ขยับ · ใช้งานจริง = ราคาตอนกด `Sold 10%` ครั้งแรก, backtest = ราคาปิดของแท่ง RSI > 80 แท่งแรก
+- ตัวอย่าง: เข้า 1.00 ขายครั้งแรก 1.60 → floor 1.30 · ปิด 1.31 ถือต่อ · ปิด 1.30 → `Sell All`
+- backtest 362 ไม้: ไม้กำไร 43% → 50%, median −1.9% → 0.0%, mean +14.3% → +15.9% · Sell 10% ที่ RSI > 80, สูงสุด 9 ครั้ง, moonbag, stop −50% เหมือนเดิม
+- การ์ด / เส้นบนกราฟ: `Floor` แทน `Breakeven` · Telegram: `Sell All  …  Bar 21:00  floor 0.000950` · side panel Backtest: `Back to floor`
+
+หน้าตาใหม่ทั้งหมดอยู่ใน [docs/side-panel-spec.md](docs/side-panel-spec.md) · แบบ: `docs/design/side-panel/`
+
+> [!IMPORTANT]
+> **Extension ID เปลี่ยนครั้งเดียวในเวอร์ชันนี้** (ตรึงเป็น `bacdgddjfhdlbilbhchicfgdbipgappl` ด้วย `key` ใน manifest) — Chrome มองเป็น extension ตัวใหม่ ข้อมูลเดิมไม่ตามมา หลังอัปเดตต้องใส่ใหม่: การตั้งค่า, Telegram (Bot token, Chat ID, Send from this computer), Watching และไม้ที่ถืออยู่ (กด `Entered` ใหม่) · ตั้งแต่นี้ทุกเครื่องได้ ID เดียวกัน ข้อมูลจึงซิงค์ผ่านบัญชี Google เดียวกันได้
+
+### เปลี่ยน — side panel แทน popup
+- กดไอคอนบน toolbar → เปิด side panel ของ Chrome (permission `sidePanel`) · ลบ popup (`src/popup`, `popup.html`, `popup.css`) · panel เปิดค้างได้ระหว่างสลับแท็บ
+- 4 แท็บ: `Holding n` · `Watching n` · `Backtest` · `Settings` · หัว: `Telegram on / off`, ปุ่มสลับธีม · ท้าย: `Last scan HH:MM`, `Stop n%`
+- ข้อมูลอัปเดตเองเมื่อ storage เปลี่ยน โดยไม่สร้างหน้าใหม่: ตำแหน่ง scroll, ข้อความ / focus ในช่องวางลิงก์, กลุ่มที่เปิดใน Watching และหน้าย่อยยังอยู่
+- Holding: การ์ดต่อไม้ (ป้ายคำสั่ง `Sell 10%` / `Sell All` / `Stop Hit`, % ถ้าปิดตอนนี้, Entry, Stop, แถบขายแล้ว 9 ช่อง) · หัวหน้า `n up` / `n down`
+- Watching: ช่องวางลิงก์บรรทัดเดียว (ปุ่ม Clear, Add) · 3 กลุ่มพับได้ `Ready to buy` / `Waiting` / `No trade` (เปิดทีละกลุ่ม จำไว้) · `Unwatch` ขึ้นเมื่อ hover / focus · เหรียญที่ข้อมูลไม่ครบหรือยังไม่เช็คอยู่ท้าย Waiting
+- No trade แสดงเหตุผลสั้น (`Pool < 4d`, `Liq < $5K` …) — `safeNote` เก็บเหตุผลภาษาอังกฤษแทนชื่อข้อภาษาไทย (เหรียญเดิมเปลี่ยนเมื่อสแกนรอบถัดไป)
+- Backtest เป็นแท็บ ตามแท็บที่เปิดอยู่ · แถวผล + baseline วันละครั้ง · `How trades ended` (Back to entry / Sold 9/9 / Stop / Still open) · ผลล่าสุดแสดงเมื่อเป็นคู่เดียวกับแท็บที่เปิด
+- Settings: Trading (Stop loss, Show values as) · Chart (สวิตช์ลูกศร) · Appearance (Theme) · Telegram (ล่างสุด, `Topic n`) · Diagnostics / About · ไม่แสดง Card opacity แล้ว (ค่าเดิมยังเก็บไว้)
+
+### เพิ่ม
+- `key` ใน manifest: extension ID เดียวกันทุกเครื่อง ไม่ขึ้นกับ path ของโฟลเดอร์ (private key ไม่อยู่ใน repo — Load unpacked ไม่ต้องใช้)
+- ธีม Terra สว่าง / มืด · ตั้งค่า `theme` = System / Light / Dark (ค่าเริ่มต้น System ตามเครื่อง) · ไม่กะพริบตอนเปิด
+- ฟอนต์ Fraunces + DM Sans รวมในตัว extension (OFL) ไม่โหลดจาก Google · devDependencies `@fontsource/fraunces`, `@fontsource/dm-sans`
+- Motion ตาม spec §6 (fade หน้า, accordion, สวิตช์, แถบ backtest) · `prefers-reduced-motion` → ไม่มี animation
+
+## [0.3.0] — 2026-11-28
+
+กฎใหม่ทั้งหมดอยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md)
+
+### เปลี่ยน — กรองเหรียญ 6 ข้อ (spec §1)
+- แทน checklist เดิมทั้งหมด: ประเภทเหรียญ (stablecoin / wrapped / tokenized — `src/core/coinType.ts`), คู่เทรด, อายุ pool ≥ 4 วัน, liquidity ≥ $5K, Liq/MC ≥ 5% (MC ≤ $50M), ขายได้จริง · ใช้ข้อมูล Dexscreener อย่างเดียว ทุกเชน
+- ลบ RugCheck, Honeypot.is, mint, freeze, LP lock, holder, socials, "pool < 2 ชม. → Wait" และ host permission `api.rugcheck.xyz` / `api.honeypot.is`
+- เพิ่ม Tron ในรายการเชนที่ดึงแท่งเทียนจาก GeckoTerminal
+- คู่เทรด: stablecoin / wrapped ทุกตัวผ่านทุกเชน (เช่น `USD₮`, WETH บน BSC) · เพิ่ม robinhood (ETH/WETH) · เชนที่ไม่อยู่ในรายการ = ผ่าน (เดิม ❔)
+- ปุ่ม `Watch` · `Entered` · `Backtest` ใต้ Safety ขึ้นทุกสถานะยกเว้น Holding (รวม No trade / Incomplete data)
+
+### เปลี่ยน — จุดเข้า Drop 15m (spec §2)
+- แท่ง 15m ปิด ≤ ราคาปิด 288 แท่งก่อน × 0.87 **และ** ≤ ราคาปิด 96 แท่งก่อน × 0.91 → เข้าที่ราคาเปิดแท่งถัดไป
+- การ์ดขึ้น `Entry` ทุกแท่งที่เข้าเงื่อนไข · แจ้งเตือน / backtest นับ **วันละ 1 สัญญาณ** ตามวัน Asia/Bangkok (แท่งแรกของวันที่เข้าเงื่อนไข) พร้อมเวลาแท่ง
+- `Buy below` = min(ราคาปิด 288 แท่งก่อน × 0.87, 96 แท่งก่อน × 0.91) · การ์ด Wait: `24h`, `Buy below`, `3d / 24h`
+- 15m เสมอ: ลบ TF อัตโนมัติ, ตัวเลือก TF (การ์ด, popup, watchlist) · GeckoTerminal ดึง 1000 แท่ง (เดิม 300) เพื่อให้มีราคาย้อนหลัง 3 วัน + วันนี้ · กราฟที่หยาบกว่า 15m → ใช้ GeckoTerminal และแสดง `Chart TF 1h`
+- ลบ Pullback EMA20/VWAP, สัญญาณให้รอทั้งหมด (RSI > 80, ไล่ราคา, ยืดเกิน, volume หาย, ไส้บน, ขาลง, +500% 24h, Buy/Sell 1h) และเส้น `Watch EMA20/VWAP`
+
+### เปลี่ยน — ทางออก 9 × 1/10 (spec §3)
+- ไม้ = 10 ส่วน: ขาย 1/10 ทุกแท่ง 15m ที่ปิด RSI(14) > 80 (สูงสุด 9 ครั้ง) · ขายแล้ว ≥ 1 และแท่งปิด ≤ ราคาเข้า → `Sell all` · low แตะ stop → `Stop hit` · moonbag 1/10 ไม่ขายด้วยกฎใด
+- Stop ค่าเริ่มต้น −50% ตั้งได้ 10–90% (ตั้งค่าอื่นของทางออกเดิมทั้งหมดถูกลบ)
+- สถานะไม้ live มาจากการกดปุ่มเท่านั้น: `Sell 1/10` ค้างจนกด `Sold 1/10`, `Sell all` / `Stop hit` ค้างจนกด `Closed` (`src/core/exits.ts`)
+- การ์ด Entry: `Stop  … −50%`, `Sell 1/10  RSI > 80  now NN` · เส้นบนกราฟ Entry / `Stop −50%`
+- Backtest: สัญญาณแต่ละวัน = 1 ไม้แยกกัน · ขายตามกฎที่ราคาเปิดแท่งถัดไป, stop เช็คจาก low ก่อน, moonbag คิดที่ราคาปิดแท่งสุดท้าย
+- ลบ ladder 9 ท่อนแบบ R (T1–T8), trailing ATR, time stop, moonbag stop, `plan.ts`, ตัวแก้ ladder, `Targets drawn`, baseline Ladder 3 / TP 1.5R/3R / Breakout
+
+### เพิ่ม — การ์ด 4 สถานะ + ปุ่มในการ์ด (spec §5)
+- สถานะ `Holding` (ไม้ที่กด `Entered`): `Sold n/9`, ราคาเข้า, Stop, `Breakeven` (เมื่อขายแล้ว ≥ 1), `Next sell  RSI > 80  now NN` · เมื่อเข้ากฎ แถวแรกเปลี่ยนเป็น `Sell 1/10` / `Sell all` / `Stop hit` พร้อมเวลาแท่ง
+- Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest` อยู่แถวใต้ Safety เห็นก่อนกางการ์ด · Holding ยังเป็นปุ่มลัด 1 ปุ่มแถวเดียวกัน (`Sold 1/10` หรือ `Closed`) กดแล้วการ์ดไม่กาง
+- `Entered` / `Edit entry` เปิดช่องราคาในการ์ด (ใส่ราคาปัจจุบันไว้ให้) → `Confirm` · `Undo` ย้อนการกดล่าสุด 1 ขั้น · `Closed` ย้ายไม้เข้าประวัติ ผลสุทธิแบบ backtest (ส่วนที่กดขายที่ราคาตอนกด, ที่เหลือรวม moonbag ที่ราคาตอนปิด, ต้นทุน 1.5%/ขา)
+- ส่วนขยาย: ประวัติการกดของไม้นี้, ผลกรอง 6 ข้อ, อายุข้อมูล + แหล่งแท่ง, ปุ่มตามสถานะ
+- ไม้ที่ถืออยู่ยังดึงกราฟแม้ตัวกรองไม่ผ่าน (stop ยังต้องเฝ้า) · เก็บไม้ทีละ key `trade:<id>` (`src/background/trades.ts`, `src/shared/trades.ts`)
+
+### เปลี่ยน — เส้นบนกราฟ + สวิตช์ลูกศร (spec §6)
+- เส้น: `Buy below` (Wait, เส้นประสี wait) · Entry + `Stop −50%` (Entry, Holding) · `Breakeven` (Holding หลังขาย ≥ 1) · ไม้ของผู้ใช้: ลูกศรขึ้นที่เวลากด Entered, ลูกศรลงที่เวลากด Sold, ป้ายผลเฉพาะตอน Closed — วาดจากเวลาที่บันทึกไว้ ไม่คำนวณ
+- สวิตช์ในส่วนขยายของการ์ด `Entry signals` / `Sell signals` / `Closed trades` (Off ทั้งหมด, เก็บใน `chrome.storage.sync`, ใช้กับทุกเหรียญ): ลูกศรขึ้นที่แท่งสัญญาณของแต่ละวัน · ลูกศรลงทุกแท่ง 15m ที่ปิด RSI > 80 (ข้าม 100 แท่งแรก) · กราฟหยาบกว่า 15m ไม่วาดลูกศรสัญญาณ
+- ลูกศรอยู่กับที่: แท่งปิดเท่านั้น, ผูกกับเวลาเปิดแท่งของกราฟเอง, แคชต่อ pair + หน่วยกราฟ + เวลาแท่ง + ชนิด (`storage.local`, ลบเกิน 30 วัน), วาดแบบ diff — ลบทั้งหมดที่เราวาดเฉพาะตอนเปลี่ยน symbol / หน่วยกราฟ
+- ไม่แตะเส้นของผู้ใช้: ลบ/แก้เฉพาะ id ที่เราสร้าง (ไม่มี removeAllShapes) · เส้นของเราที่หายไปเพราะ Remove drawings ถูกวาดกลับในรอบถัดไป · เปลี่ยน TF ไม่ลบเส้นของเราอีกแล้ว
+- ลบ: `Past trades on chart` (backtest บนกราฟ), เส้น T1–T8, ลูกศรสัญญาณของสถานะ Entry แบบเดิม
+
+### เพิ่ม — Telegram (spec §7)
+- ตั้งค่า: Bot token (แสดงแบบปิด `••••••••3f2a`), Chat ID, `Send alerts from this computer` (เก็บในเครื่อง ไม่ซิงค์), `Send test`, Chrome notifications (ค่าเริ่มต้นปิด)
+- ข้อความตามตาราง §7: Entry (watchlist วันละ 1), Sell 1/10 ทุกแท่ง RSI > 80, Sell all, Stop hit (เฉพาะไม้ Holding), Entered / Sold n/9 / Closed (จากการกดปุ่ม — ตรวจจากการเปลี่ยนแปลงใน storage จึงส่งได้แม้กดจากเครื่องอื่น) · มีเวลาแท่ง HH:MM เวลาไทยทุกข้อความ
+- กันซ้ำด้วย key `pair|เวลาแท่ง|ชนิด` เก็บ 7 วัน · retry 3 ครั้ง · ส่งไม่ได้ → error log + สถานะในหน้าวินิจฉัย · token ไม่ขึ้น log / วินิจฉัย
+- ไม้ Holding สแกนทุกรอบก่อน watchlist (ใช้งบ GeckoTerminal ของรอบนั้นก่อน) · alarm ทำงานเมื่อมีไม้ถืออยู่แม้ watchlist ว่าง
+- host permission ใหม่ `https://api.telegram.org/*` (ตามสเปค)
+- ราคาในการ์ดและข้อความแสดง 3 หลักสำคัญตามตัวอย่างในสเปค (0.000731, 0.000366)
+
+### เปลี่ยน — ซิงค์ข้ามเครื่อง (spec §8)
+- `chrome.storage.sync`: watchlist (1 key ต่อเหรียญ `w:<id>`), ไม้ที่ถือ (`trade:<id>`), ตั้งค่า, Telegram, สวิตช์ลูกศร, buffer ไม้ที่เพิ่งปิด `rc:<id>` สูงสุด 50 (เก่าสุดหลุด) — ทุกเครื่องรวมเข้าประวัติ local ของตัวเองตาม tradeId · ไม่มี Import / Export
+- คงไว้ใน `storage.local`: `Send alerts from this computer`, สถานะการสแกน, ประวัติเต็ม, แคชลูกศร, error log, key กันซ้ำของแจ้งเตือน
+- เขียน sync เฉพาะ key ที่ค่าเปลี่ยน · เต็ม/ถี่เกิน → error ชัดเจน + log · การ์ดที่เปิดอยู่ตามการกดจากเครื่องอื่น (`storage.onChanged`)
+- Migration schema 2 → 3: ย้ายตั้งค่า, watchlist, ไม้ที่ถือ จาก local → sync (ค่าที่อยู่ใน sync แล้วชนะ) · ไม้ที่ย้ายไม่ถูกส่งเป็นแจ้งเตือน "Entered" ซ้ำ
+
+### เปลี่ยน — Popup แบบ minimal (spec §8.5)
+- กว้าง 320 px สูงไม่เกิน 480 px (รายการเลื่อนเอง) · โทเคนสี/ฟอนต์เดียวกับการ์ด · ไม่มี emoji / ไอคอน / การ์ดซ้อน / ปุ่มทึบ / เงา · ปุ่ม = ตัวหนังสือ
+- 3 แท็บ: `Holding` (เปิดมาเจอก่อน: ไม้ที่ถือ, คำสั่งที่รอ, ผลถ้าปิดตอนนี้, `Last scan`) · `Watching` (รับเฉพาะลิงก์หน้า pair, เรียง Entry → Wait ตามระยะถึง Buy below → `No trade (n)` พับไว้, `Unwatch` ตอนชี้, `n of 50`) · `Settings` (Stop, Telegram, Card opacity + ลิงก์ Backtest / Diagnostics / About)
+- วงจรไม้: `Entered` ย้ายเหรียญจาก Watching ไป Holding (ไม่นับในโควตา 50) · `Closed` เหรียญกลับไป Watching — ถ้าเต็ม 50 การ์ดถามก่อน (`Close and remove` / `Cancel`)
+- ลบแท็บ Backtest / วินิจฉัยเดิม (ย้ายเป็นหน้าย่อย), ตัวเลือก TF, ราคาแจ้งเตือน ≥ / ≤ ในรายการ, ระยะสแกน, ต้นทุนต่อขา / latency / Draw on chart ในหน้าตั้งค่า (ค่าเดิมยังใช้ตามค่าเริ่มต้น)
+
+### เปลี่ยน — Backtest กฎใหม่ (spec §9)
+- จุดเข้า Drop 15m วันละ 1 + ทางออก §3 · ต้นทุน 1.5%/ขา · เทียบกับ **เข้าวันละครั้งแบบไม่มีเงื่อนไข** (สุ่ม 1 แท่งต่อวัน 200 รอบ seed คงที่, ทางออกเดียวกัน)
+- ผลสรุป: จำนวนไม้, เฉลี่ย, ค่ากลาง, % ไม้กำไร, กำไรรวม ÷ ขาดทุนรวม, **เฉลี่ยเมื่อตัด 5 ไม้ดีสุดออก** · ≥ 30 ไม้จึงสรุป · หน้า Backtest ใน popup แสดงข้อจำกัด survivorship
+
+### เอกสาร
+- README "เงื่อนไขเข้าออก" เป็น v0.3 ทั้งหมด · SPEC.md ชี้ไปที่ `docs/v0.3-spec.md` สำหรับ §4–§6 และ UI ใน §8 · สกิล UI อัปเดตตัวอย่างการ์ด Wait / Entry / Holding / No trade, ปุ่มลัด, สวิตช์ลูกศร และกฎไม่แตะเส้นของผู้ใช้
+
 ## [0.2.0] — 2026-11-25
 
 ### เปลี่ยน — กลยุทธ์: Ladder 9 ท่อนแบบ R

@@ -5,16 +5,17 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
 import { LAYOUT } from '../src/content/anchors';
-import { chartShapes, errorModel, expandedRows, pastTradeShapes, PAST_TRADES_MAX, tableModel, type TableModel } from '../src/content/model';
-import type { Trade } from '../src/core/backtest';
-import type { SavedBacktest } from '../src/shared/backtestView';
+import { chartShapes, errorModel, expandedActions, expandedRows, tableModel, topActions, type TableModel } from '../src/content/model';
+import type { UserTrade } from '../src/shared/trades';
 import { BADGE_INSET, CARD_WIDTH, HOST_TAG, Overlay, placeTable } from '../src/content/overlay';
 import { OVERLAY_CSS } from '../src/content/styles';
 import { DEFAULT_OVERLAY } from '../src/core/settings';
-import { analyze, cleanPair, world, type World } from './world';
+import { analyze, cleanPair, liveCandles, world, type World } from './world';
 
-const noop = { onWatch() {}, onBacktest() {}, onTf() {} };
+const noop = { onAction() {}, onToggle() {} };
 const NUM = String.raw`\d+\.\d+`;
+/** a market cap as the card shows it: $1.24M */
+const MC = String.raw`\$\d+(?:\.\d+)?[KMBT]?`;
 
 async function result(change: (w: World) => void = () => {}): Promise<FullResult> {
   const w = world();
@@ -32,57 +33,57 @@ describe('table states (exact strings)', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: 6 rows — setup + TF, entry price, stop, T1, next targets, safety', async () => {
+  it('Entry: Drop 15m, entry price, 3d / 24h, safety', async () => {
     const r = await result();
     const m = tableModel(r);
     expect(m.state).toBe('entry');
     const L = lines(m);
-    expect(L).toHaveLength(6);
-    expect(L[0]).toBe('Entry | Pullback 5m');
-    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
-    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −${NUM}%$`));
-    expect(L[3]).toMatch(new RegExp(`^T1 \\| ${NUM} \\| \\+${NUM}%$`));
-    expect(L[4]).toMatch(/^Next \| \+\d+% {2}\+\d+% {2}\+\d+%$/); // T2, T3, T4
+    expect(L[0]).toBe('Entry | Drop 15m');
+    expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`)); // market cap by default
+    expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
+    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
+    expect(L[4]).toMatch(/^Sell 10% \| RSI > 80 \| now \d+$/);
     expect(L[5]).toBe('Safety | Passed');
+    expect(L).toHaveLength(6);
     expect(m.rows[0].labelTone).toBe('up');
-    expect(m.badge.map((b) => b.text).join('   ')).toMatch(new RegExp(`^Entry   Pullback 5m   Stop −${NUM}%$`));
+    expect(m.badge.map((b) => b.text).join('   ')).toBe('Entry   Drop 15m');
   });
 
-  it('Wait: ≤ 4 rows — the reason replaces the setup, price to watch, stop if entered', async () => {
-    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
+  it('Wait: ≤ 4 rows — 24h change, Buy below with distance, 3d / 24h, safety', async () => {
+    const r = await result((w) => { w.candles = liveCandles(null); });
     const m = tableModel(r);
     expect(m.state).toBe('wait');
     const L = lines(m);
     expect(L.length).toBeLessThanOrEqual(4);
-    expect(L[0]).toBe('Wait | +620% 24h');
-    expect(L[1]).toMatch(new RegExp(`^Watch \\| ${NUM} \\| (EMA20|VWAP)$`));
-    expect(L[2]).toMatch(new RegExp(`^Stop if entered \\| ${NUM} \\| −${NUM}%$`));
+    expect(L[0]).toMatch(new RegExp(`^Wait \\| 24h [+−]?${NUM}%$`));
+    expect(L[1]).toMatch(new RegExp(`^Buy below \\| ${MC} \\| −${NUM}%$`));
+    expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| [+−]?${NUM}% \\| [+−]?${NUM}%$`));
     expect(L[3]).toBe('Safety | Passed');
     expect(m.rows[0].labelTone).toBe('wait');
   });
 
   it('No trade: 2 rows — the first failing check is the reason', async () => {
-    const r = await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'Mint1111'; });
+    const r = await result((w) => { w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' }; });
     const m = tableModel(r);
-    expect(lines(m)).toEqual(['No trade | Mint open', 'Safety | 1 check failed']);
+    expect(lines(m)).toEqual(['No trade | Quote JUP', 'Safety | 1 check failed']);
     expect(m.rows[0].labelTone).toBe('down');
   });
 
   it('No trade with several failures counts them', async () => {
     const r = await result((w) => {
-      Object.assign(w.rug as Record<string, unknown>, { mintAuthority: 'M', freezeAuthority: 'F' });
+      w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' };
       (w.pair.liquidity as Record<string, number>).usd = 3000;
     });
-    expect(lines(tableModel(r))).toEqual(['No trade | Liquidity $3K', 'Safety | 4 checks failed']);
+    expect(lines(tableModel(r))).toEqual(['No trade | Quote JUP', 'Safety | 3 checks failed']); // quote, liquidity, Liq / MC
   });
 
   it('Incomplete data: names the missing source, colored wait — never Entry', async () => {
-    const r = await result((w) => { w.status.rug = 500; });
+    const r = await result((w) => { delete w.pair.quoteToken; });
     const m = tableModel(r);
     expect(m.state).toBe('incomplete');
-    expect(lines(m)).toEqual(['Incomplete data | RugCheck', 'Safety | 1 unknown']);
+    expect(lines(m)).toEqual(['Incomplete data | Quote', 'Safety | 1 unknown']);
     expect(m.rows[0].labelTone).toBe('wait');
-    expect(r.chart?.setup).toBeTruthy(); // the chart has a setup — still not shown as Entry
+    expect(r.chart?.entry).toBe(true); // the chart has a Drop signal — still not shown as Entry
   });
 
   it('Incomplete data when candles are missing', async () => {
@@ -90,9 +91,9 @@ describe('table states (exact strings)', () => {
     expect(lines(tableModel(r))[0]).toBe('Incomplete data | Candles');
   });
 
-  it('pool < 2h → Wait', async () => {
+  it('pool < 4 days → No trade', async () => {
     const young = await result((w) => { w.pair.pairCreatedAt = Date.now() - 3600_000; });
-    expect(lines(tableModel(young))[0]).toBe('Wait | Pool < 2h');
+    expect(lines(tableModel(young))[0]).toBe('No trade | Pool < 4d');
   });
 
   it('unknown pool age → Incomplete data', async () => {
@@ -107,9 +108,9 @@ describe('table states (exact strings)', () => {
   it('the rendered table and expanded view: no emoji, no ALL-CAPS, no sentences', async () => {
     const states = [
       await result(),
-      await result((w) => { w.pair.priceChange = { h24: 620 }; }),
-      await result((w) => { (w.rug as Record<string, unknown>).mintAuthority = 'M'; }),
-      await result((w) => { w.status.rug = 500; }),
+      await result((w) => { w.candles = liveCandles(null); }),
+      await result((w) => { w.pair.quoteToken = { address: 'JUP1', name: 'Jupiter', symbol: 'JUP' }; }),
+      await result((w) => { delete w.pair.quoteToken; }),
     ];
     for (const r of states) {
       const ov = new Overlay(noop);
@@ -148,11 +149,11 @@ describe('placement and fallback badge', () => {
   });
 
   it('the badge appears when the chart iframe is missing, one line, bottom-right', () => {
-    const m: TableModel = { state: 'entry', rows: [{ label: 'Entry', value: 'Pullback 15m', labelTone: 'up' }], badge: [{ text: 'Entry', tone: 'up' }, { text: 'Pullback 15m' }, { text: 'Stop −3.4%', tone: 'down' }] };
+    const m: TableModel = { state: 'entry', rows: [{ label: 'Entry', value: 'Drop 15m', labelTone: 'up' }], badge: [{ text: 'Entry', tone: 'up' }, { text: 'Drop 15m' }, { text: 'Stop −50%', tone: 'down' }], shortcut: null };
     const ov = new Overlay(noop);
     ov.set({ model: m, anchor: null, fallback: true });
     expect(ov.mode).toBe('badge');
-    expect(ov.text).toBe('EntryPullback 15mStop −3.4%');
+    expect(ov.text).toBe('EntryDrop 15mStop −50%');
     expect(document.querySelectorAll(HOST_TAG)).toHaveLength(1);
     ov.destroy();
   });
@@ -222,17 +223,36 @@ describe('placement and fallback badge', () => {
       expect(OVERLAY_CSS).not.toMatch(/transition|animation|flex-wrap: wrap|min-width|max-width/);
       const ov = new Overlay(noop);
       ov.set({ model: errorModel(), fallback: true, expanded: true });
-      const acts = [...ov.element.querySelectorAll<HTMLElement>('.acts')];
-      expect(acts.map((a) => a.className)).toEqual(['acts two', 'acts tfs']);
+      expect(OVERLAY_CSS).toMatch(/\.acts\.one \{ grid-template-columns: 1fr;/);
+      expect(OVERLAY_CSS).toMatch(/\.acts\.three \{ grid-template-columns: repeat\(3, 1fr\);/);
       expect(ov.element.querySelectorAll('col')).toHaveLength(3);
       ov.destroy();
     });
 
-    it('long text is cut with … and kept whole in the title', () => {
+    it('long text is cut with … and has no title', () => {
       const ov = new Overlay(noop);
       ov.set({ model: { ...errorModel(), rows: [{ label: 'Incomplete data', value: 'A very long source name that does not fit' }] }, fallback: true, expanded: true });
       const td = ov.element.querySelector<HTMLElement>('td.v')!;
-      expect(td.title).toBe('A very long source name that does not fit');
+      expect(td.textContent).toBe('A very long source name that does not fit');
+      expect(td.hasAttribute('title')).toBe(false);
+      expect(OVERLAY_CSS).toMatch(/text-overflow: ellipsis/);
+      ov.destroy();
+    });
+
+    it('the card is 320 px wide, 13 / 20 px type, and no element in it has a title (no tooltips on Dexscreener)', async () => {
+      expect(CARD_WIDTH).toBe(320);
+      expect(OVERLAY_CSS).toMatch(/font: 13px\/20px/);
+      vi.resetModules();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const r = await result();
+      vi.useRealTimers();
+      const ov = new Overlay(noop);
+      ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true, note: 'Watchlist full' });
+      expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
+      [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Entered')!.click();
+      const input = ov.element.querySelector('.acts.edit input')!;
+      expect(input.getAttribute('aria-label')).toBe('Entry MC');
+      expect(ov.element.querySelectorAll('[title]')).toHaveLength(0);
       ov.destroy();
     });
   });
@@ -253,54 +273,37 @@ describe('drawings', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Entry: arrow, entry, stop and targets in the chart unit; nothing for other states or with drawing off', async () => {
+  const CTX = { barTimes: [] as number[], showClosed: false, closedHere: [] };
+
+  it('Entry: Entry (dashed muted) and Stop −50% (solid down) in the chart unit; nothing with drawing off or unit unknown', async () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
-    const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY);
-    expect(shapes.map((s) => s.shape)).toEqual(['arrow_up', ...Array(5).fill('horizontal_ray')]);
-    expect(shapes.map((s) => s.text ?? '')).toEqual(['', 'Entry', expect.stringMatching(/^Stop −/), ...[1, 2, 3].map((n) => expect.stringMatching(new RegExp(`^T${n} \\+\\d`)))]);
-    expect(shapes[1].price).toBeCloseTo(r.chart!.plan!.entry * 1e9, 0);
-    expect(shapes[3].price).toBeCloseTo(r.chart!.plan!.targets[0].price * 1e9, 0);
-    expect(shapes.every((s) => s.time === r.chart!.barTime)).toBe(true);
-    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 't1' })).toHaveLength(4);
-    const all = chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, targets: 'all' });
-    expect(all.map((s) => s.text).filter((x) => x?.startsWith('T'))).toHaveLength(8); // T1…T8
-    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY).every((x) => x.text?.startsWith('Watch'))).toBe(true); // Wait draws only the Watch line
-    expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
-    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
-    expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY)).toEqual([]); // unit unknown → don't draw
+    const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY, CTX);
+    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:entry', 'horizontal_line', 'Entry'], ['line:stop', 'horizontal_line', 'Stop −50%']]);
+    expect(shapes[0].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
+    expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
+    expect(shapes[0].overrides).toMatchObject({ linecolor: '#787B86', linestyle: 2 });
+    expect(shapes[1].overrides).toMatchObject({ linecolor: '#F23645', linestyle: 0 });
+    expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY, CTX)).toEqual([]);
+    expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false }, CTX)).toEqual([]);
+    expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY, CTX)).toEqual([]);
   });
 
-  it('Wait: a dashed wait-colored Watch line at the zone, only while price is above it', async () => {
-    const r = await result((w) => { w.pair.priceChange = { h24: 620 }; });
+  it('Wait: a dashed wait-colored Buy below line (no Watch EMA20 / VWAP line any more)', async () => {
+    const r = await result((w) => { w.candles = liveCandles(null); });
     const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
-    expect(tableModel(scaled).state).toBe('wait');
-    const zone = scaled.chart!.signal!.zoneTop;
-    const above = { ...scaled, chart: { ...scaled.chart!, info: { ...scaled.chart!.info!, price: zone * 1.05 } } };
-    const shapes = chartShapes(above, 'wait', DEFAULT_OVERLAY);
+    const shapes = chartShapes(scaled, 'wait', DEFAULT_OVERLAY, CTX);
     expect(shapes).toHaveLength(1);
-    expect(shapes[0]).toMatchObject({ shape: 'horizontal_ray', price: zone, text: expect.stringMatching(/^Watch (EMA20|VWAP)$/) });
+    expect(shapes[0]).toMatchObject({ key: 'line:buy', shape: 'horizontal_line', text: 'Buy below', price: r.chart!.drop!.buyBelow });
     expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
-    const below = { ...above, chart: { ...above.chart, info: { ...above.chart.info, price: zone * 0.97 } } };
-    expect(chartShapes(below, 'wait', DEFAULT_OVERLAY)).toEqual([]);
-    expect(chartShapes(above, 'wait', { ...DEFAULT_OVERLAY, draw: false })).toEqual([]);
-    expect(chartShapes({ ...above, chartScale: null }, 'wait', DEFAULT_OVERLAY)).toEqual([]);
-    // the state changes → the next drawing set has no Watch line (each draw replaces the previous one)
-    expect(chartShapes(above, 'entry', DEFAULT_OVERLAY).some((x) => x.text?.startsWith('Watch'))).toBe(false);
-    expect(chartShapes(above, 'no-trade', DEFAULT_OVERLAY)).toEqual([]);
   });
 
-  it('expanded view: all of T1…T8 with R and %, stop after T1, trail stop, moonbag stop', async () => {
+  it('expanded view: the six filters and the data sources', async () => {
     const r = await result();
-    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null).join(' | '));
-    expect(rows.filter((x) => /^T\d /.test(x))).toHaveLength(8);
-    expect(rows).toContainEqual(expect.stringMatching(/^T1 1\.5R 20% \| \d+\.\d+ \| \+\d+\.\d%$/));
-    expect(rows).toContainEqual(expect.stringMatching(/^T8 25R 10% \| /));
-    expect(rows).toContainEqual(expect.stringMatching(/^Stop after T1 \| /));
-    expect(rows).toContainEqual(expect.stringMatching(/^Trail stop \| 3 ATR \| \u2212/));
-    expect(rows).toContain('Moonbag 10% | Stop high | \u221250%');
-    // the % column is fixed: big targets drop the decimal so nothing is cut (+723%, not +723.…)
-    for (const x of expandedRows(r).filter((x) => /^T\d /.test(x.label))) expect(x.extra!.length).toBeLessThanOrEqual(6);
+    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
+    for (const name of ['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']) expect(rows.some((x) => x.startsWith(name))).toBe(true);
+    expect(rows).toContainEqual(expect.stringMatching(/^Candles 15m \| GeckoTerminal/));
+    expect(rows.some((x) => x.startsWith('Trade'))).toBe(false); // no trade held
   });
 
   it('a drawing problem shows as "Chart lines unavailable" in the expanded view', async () => {
@@ -310,46 +313,271 @@ describe('drawings', () => {
   });
 });
 
-describe('past trades on the chart (backtest markers)', () => {
-  const trade = (k: number, ret: number, open = false): Trade => ({
-    signalIdx: k, entryIdx: k + 1, exitIdx: k + 3, entryT: 1000 + k * 900, exitT: 1000 + (k + 2) * 900, entryPx: 2, sl: 1.9,
-    ret, r: ret / 0.08, open, exits: [{ idx: k + 3, px: 2 * (1 + ret), frac: 1, reason: ret > 0 ? 'trail' : 'stop' }],
+describe('holding card and buttons (v0.3 spec §5)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   });
-  const saved = (trades: Trade[], tfKey: SavedBacktest['tfKey'] = '15m'): SavedBacktest => ({
-    at: 0, symbol: 'X', chain: 'solana', pair: 'P', tfKey, latencyBars: 0,
-    report: { bars: 300, from: 0, to: 0, tfSec: 900, legCostPct: 1.5, results: [{ key: 'ladder', short: '', name: '', stats: {} as never, trades }], random: null, verdict: '', warnings: [] },
-  });
-  const on = { ...DEFAULT_OVERLAY, pastTrades: true };
+  afterEach(() => vi.useRealTimers());
 
-  it('off by default', () => {
-    expect(DEFAULT_OVERLAY.pastTrades).toBe(false);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', 1, DEFAULT_OVERLAY)).toEqual([]);
-  });
+  /** a trade entered one hour ago at the current price */
+  const held = (over: Partial<UserTrade> = {}): UserTrade => {
+    const cs = liveCandles();
+    return { id: 'u1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: cs.at(-1)!.c, entryT: (cs.at(-1)!.t - 3600) * 1000, sold: [], undo: { kind: 'entered' }, ...over };
+  };
+  const holding = async (over: Partial<UserTrade> = {}, change: (w: World) => void = () => {}) => {
+    const w = world();
+    change(w);
+    return (await analyze(w, undefined, held(over))).r;
+  };
 
-  it('a gray arrow up at each entry, an arrow down at the exit — green on a net win, red on a loss — labelled with the net result only', () => {
-    const sh = pastTradeShapes(saved([trade(1, 0.12), trade(10, -0.034)]), '15m', 1e6, on);
-    expect(sh.map((x) => x.shape)).toEqual(['arrow_up', 'arrow_down', 'arrow_up', 'arrow_down']);
-    expect(sh[0]).toMatchObject({ time: 1900, price: 2e6, overrides: { arrowColor: '#787B86', showLabel: false } });
-    expect(sh[0].text).toBeUndefined();
-    expect(sh[1]).toMatchObject({ time: 1000 + 3 * 900, text: '+12%', overrides: { arrowColor: '#089981' } });
-    expect(sh[1].price).toBeCloseTo(2.24e6, 0);
-    expect(sh[3]).toMatchObject({ text: '\u22123.4%', overrides: { arrowColor: '#F23645' } });
-    for (const x of sh) if (x.text) expect(x.text).toMatch(/^[+\u2212]\d+(\.\d)?%$/);
-  });
-
-  it('at most the latest 20 trades; a trade still open at the end has no exit marker', () => {
-    const many = Array.from({ length: 30 }, (_, k) => trade(k * 5, 0.05));
-    const sh = pastTradeShapes(saved(many), '15m', 1, on);
-    expect(sh.filter((x) => x.shape === 'arrow_up')).toHaveLength(PAST_TRADES_MAX);
-    expect(sh[0].time).toBe(many[10].entryT);
-    expect(pastTradeShapes(saved([trade(1, 0.05, true)]), '15m', 1, on).map((x) => x.shape)).toEqual(['arrow_up']);
+  it('Holding: Sold n/9, entry, stop, next sell with RSI now, safety — and the shortcut is Sold 10%', async () => {
+    const r = await holding();
+    const m = tableModel(r);
+    expect(m.state).toBe('holding');
+    const L = lines(m);
+    expect(L[0]).toBe('Holding | Sold 0/9');
+    expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`));
+    expect(L[2]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
+    expect(L[3]).toMatch(/^Next sell \| RSI > 80 \| now \d+$/);
+    expect(L[4]).toBe('Safety | Passed');
+    expect(L.some((x) => x.startsWith('Floor'))).toBe(false);
+    expect(topActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed' }]);
   });
 
-  it('only when the chart shows the backtest\'s timeframe and its unit is known', () => {
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '5m', 1, on)).toEqual([]);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), null, 1, on)).toEqual([]);
-    expect(pastTradeShapes(saved([trade(1, 0.12)]), '15m', null, on)).toEqual([]);
-    expect(pastTradeShapes(null, '15m', 1, on)).toEqual([]);
+  it('Floor appears once a part was sold: entry + half of the first gain, never below entry', async () => {
+    // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell All
+    const entry = held().entry;
+    const below = lines(tableModel(await holding({ sold: [{ t: Date.now(), px: entry * 0.9 }] })));
+    expect(below[0]).toBe('Holding | Sold 1/9');
+    expect(below[3]).toBe(`Floor | ${below[1].split(' | ')[1]}`); // first sale below entry → floor = entry
+    const r = { ...(await holding({ sold: [{ t: Date.now(), px: entry * 1.6 }] })), displayUnit: 'price' as const };
+    const L = lines(tableModel(r));
+    const sameAsEntry = lines(tableModel({ ...r, trade: { ...r.trade!, entry: entry * 1.3, sold: [] } }))[1].split(' | ')[1];
+    expect(L[3]).toBe(`Floor | ${sameAsEntry}`); // first sale at entry × 1.6 → floor at entry × 1.3
+  });
+
+  it('a rule that applies replaces the first row: Sell 10% (up) → Sold 10%; Sell All / Stop Hit (down) → Closed', async () => {
+    const r = await holding();
+    const withPending = (kind: 'sell1' | 'sellAll' | 'stop') => tableModel({ ...r, exit: { ...r.exit!, pending: { kind, t: r.chart!.barTime! } } });
+    const s1 = withPending('sell1');
+    expect(s1.rows[0]).toMatchObject({ label: 'Sell 10%', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
+    expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 10% + Closed)
+    for (const [kind, word] of [['sellAll', 'Sell All'], ['stop', 'Stop Hit']] as const) {
+      const m = withPending(kind);
+      expect(m.rows[0]).toMatchObject({ label: word, labelTone: 'down' });
+    }
+    const nine = { ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } };
+    expect(topActions(nine, 'holding')).toEqual([{ action: 'sold', disabled: true }, { action: 'closed' }]); // all 9 sold
+  });
+
+  it('a held trade is still watched when a filter fails (its stop still applies) and the chart is fetched', async () => {
+    const r = await holding({}, (w) => { (w.pair.liquidity as Record<string, number>).usd = 3000; });
+    expect(tableModel(r).state).toBe('holding');
+    expect(r.exit).not.toBeNull();
+    expect(lines(tableModel(r)).at(-1)).toBe('Safety | 2 checks failed');
+  });
+
+  it('shortcut per state: Wait → Watch / Unwatch, Entry → Entered, No trade → none', async () => {
+    const wait = await result((w) => { w.candles = liveCandles(null); });
+    expect(tableModel(wait).shortcut).toBe('watch');
+    expect(tableModel({ ...wait, watchId: 'solana:P' }).shortcut).toBe('unwatch');
+    vi.resetModules(); // a fresh API cache for the next chart
+    expect(tableModel(await result()).shortcut).toBe('entered');
+    vi.resetModules();
+    expect(tableModel(await result((w) => { w.pair.quoteToken = { address: 'J', name: 'J', symbol: 'JUP' }; })).shortcut).toBeNull();
+  });
+
+  it('expanded buttons per state; Undo is off when there is nothing to undo; the trade\'s presses are listed', async () => {
+    const r = await holding({ sold: [{ t: Date.now(), px: 0.9 }], undo: null });
+    expect(expandedActions(r, 'holding')).toEqual([{ action: 'edit' }, { action: 'undo', disabled: true }]);
+    const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
+    expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Entered \\| ${MC} \\| \\d{2}:\\d{2}$`)));
+    expect(rows).toContainEqual(expect.stringMatching(new RegExp(`^Sold 1 \\| ${MC} \\| \\d{2}:\\d{2}$`)));
+    vi.resetModules();
+    const wait = await result((w) => { w.candles = liveCandles(null); });
+    expect(topActions(wait, 'wait').map((x) => x.action)).toEqual(['watch', 'entered']);
+    expect(expandedActions(wait, 'wait')).toEqual([]);
+    expect(topActions({ ...wait, watchId: 'solana:P' }, 'wait')[0].action).toBe('unwatch');
+  });
+
+  it('No trade and Incomplete data also show Watch and Entered under Safety (no Backtest on the card)', async () => {
+    const noTrade = await result((w) => { w.pair.quoteToken = { address: 'J', name: 'J', symbol: 'JUP' }; });
+    vi.resetModules();
+    const incomplete = await result((w) => { delete w.pair.quoteToken; });
+    for (const [r, state] of [[noTrade, 'no-trade'], [incomplete, 'incomplete']] as const) {
+      const m = tableModel(r);
+      expect(m.state).toBe(state);
+      expect(topActions(r, state).map((x) => x.action)).toEqual(['watch', 'entered']);
+      expect(expandedActions(r, state)).toEqual([]);
+      const ov = new Overlay(noop);
+      ov.set({ model: m, full: r, fallback: true, expanded: true });
+      const labels = [...ov.element.querySelectorAll('.acts.end button')].map((x) => x.textContent);
+      expect(labels).toEqual(['Watch', 'Entered']);
+      expect(ov.text).not.toContain('Backtest');
+      ov.destroy();
+    }
+  });
+
+  it('Wait and Entry: Watch and Entered sit under Safety, before the card expands', async () => {
+    const wait = await result((w) => { w.candles = liveCandles(null); });
+    const pressed: string[] = [];
+    const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    iframe.getBoundingClientRect = () => ({ top: 46, right: 1100, bottom: 585, width: 890, height: 539, left: 210, x: 210, y: 46, toJSON() {} }) as DOMRect;
+    Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+    ov.set({ model: tableModel(wait), full: wait, anchor: iframe, expanded: false });
+    const card = ov.element.querySelector<HTMLElement>('.tbl')!;
+    expect(card.classList.contains('expanded')).toBe(false);
+    const row = card.querySelector<HTMLElement>('.acts.end')!;
+    expect(card.lastElementChild).toBe(row);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Watch', 'Entered']);
+    row.querySelector('button')!.click();
+    expect(pressed).toEqual(['watch']);
+    expect(ov.state.expanded).toBe(false);
+    ov.destroy();
+    iframe.remove();
+  });
+
+  it('Holding: Sold 10% and Closed on the row under Safety; pressing them does not expand the card', async () => {
+    const r = await holding();
+    const pressed: string[] = [];
+    const ov = new Overlay({ onAction: (a) => pressed.push(a), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: false });
+    ov.element.querySelector<HTMLElement>('.badge')!.click(); // badge → card in the corner
+    ov.set({ expanded: false });
+    ov.set({ fallback: false });
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    iframe.getBoundingClientRect = () => ({ top: 46, right: 1100, bottom: 585, width: 890, height: 539, left: 210, x: 210, y: 46, toJSON() {} }) as DOMRect;
+    Object.assign(window, { innerWidth: 1440, innerHeight: 900 });
+    ov.set({ anchor: iframe });
+    const card = ov.element.querySelector<HTMLElement>('.tbl')!;
+    const last = card.lastElementChild as HTMLElement;
+    expect(last.className).toBe('acts end');
+    expect([...last.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Sold 10%', 'Closed']);
+    last.querySelector('button')!.click();
+    expect(pressed).toEqual(['sold']);
+    expect(ov.state.expanded).toBe(false);
+    ov.set({ full: { ...r, trade: { ...r.trade!, sold: Array.from({ length: 9 }, () => ({ t: 1, px: 1 })) } } });
+    const sold = ov.element.querySelector<HTMLButtonElement>('.tbl .acts.end button')!;
+    expect(sold.textContent).toBe('Sold 10%');
+    expect(sold.disabled).toBe(true); // all 9 sold
+    ov.set({ expanded: true });
+    expect([...ov.element.querySelectorAll('.acts.three button')].map((b) => b.textContent)).toEqual(['Edit entry', 'Undo']);
+    ov.destroy();
+    iframe.remove();
+  });
+
+  it('Show values as Price, or no supply → prices as before ("Entry price", a plain number box)', async () => {
+    const r = await result();
+    const L = lines(tableModel({ ...r, displayUnit: 'price' }));
+    expect(L[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    expect(L[3]).toMatch(new RegExp(`^Stop \\| ${NUM} \\| −50%$`));
+    const noSupply = { ...r, ctx: { ...r.ctx, pair: { ...r.ctx.pair, marketCap: undefined, fdv: undefined } } };
+    expect(lines(tableModel(noSupply))[1]).toMatch(new RegExp(`^Entry price \\| ${NUM}$`));
+    const got: [string, number | undefined][] = [];
+    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
+    ov.set({ model: tableModel(noSupply), full: noSupply, fallback: true, expanded: true });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!.click();
+    const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    expect(box.getAttribute('aria-label')).toBe('Entry price');
+    box.value = '0.000731';
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toEqual([['entered', 0.000731]]);
+    ov.destroy();
+  });
+
+  it('Closed when Watching is full: the card asks first — Close and remove, or Cancel', async () => {
+    const r = { ...(await holding()), watchFull: true };
+    const got: string[] = [];
+    const ov = new Overlay({ onAction: (a) => got.push(a), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Closed')!.click();
+    expect(got).toEqual([]);
+    expect(ov.element.querySelector('.acts.edit')!.textContent).toBe('Watching fullClose and removeCancel');
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Close and remove')!.click();
+    expect(got).toEqual(['closeDrop']);
+    ov.set({ full: { ...r, watchFull: false } });
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Closed')!.click();
+    expect(got).toEqual(['closeDrop', 'closed']);
+    ov.destroy();
+  });
+
+  it('Entered opens a box with the current market cap; unchanged → the exact price, 1.24M → MC ÷ supply, Cancel closes, a bad value is refused', async () => {
+    const r = await result();
+    const supply = Number(r.ctx.pair.marketCap) / Number(r.ctx.pair.priceUsd);
+    const got: [string, number | undefined][] = [];
+    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    const btn = [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!;
+    btn.click();
+    const input = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    expect(input.value).toMatch(/^\d+(\.\d+)?[KMBT]$/); // e.g. 188.55M, no "$"
+    expect(input.getAttribute('aria-label')).toBe('Entry MC');
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toEqual([['entered', r.chart!.price!]]); // confirmed unchanged: the exact price, not the rounded MC
+    got.length = 0;
+    btn.click();
+    const input2 = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    input2.value = 'abc';
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toEqual([]);
+    expect(ov.element.querySelector('.acts.edit input')!.classList.contains('bad')).toBe(true);
+    const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+    box.value = '1.24M';
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
+    expect(got).toHaveLength(1);
+    expect(got[0][1]).toBeCloseTo(1.24e6 / supply, 12); // stored as a price
+    expect(ov.state.editing).toBeNull();
+    btn.click();
+    [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click();
+    expect(ov.state.editing).toBeNull();
+    ov.destroy();
+  });
+});
+
+describe('the user\'s trades and the arrow switches on the chart (v0.3 spec §6)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('Holding: entry, stop, floor once sold, and arrows at the recorded press times snapped to the chart bars', async () => {
+    const cs = liveCandles();
+    const barTimes = cs.map((x) => x.t);
+    const entryT = (cs.at(-10)!.t + 120) * 1000;
+    const trade: UserTrade = { id: 'u1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 0.86, entryT, sold: [{ t: (cs.at(-4)!.t + 30) * 1000, px: 0.9 }], undo: null };
+    const r = { ...(await analyze(world(), undefined, trade)).r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
+    const shapes = chartShapes(r, 'holding', DEFAULT_OVERLAY, { barTimes, showClosed: false, closedHere: [] });
+    expect(shapes.map((s) => s.key)).toEqual(['line:entry', 'line:stop', 'line:floor', 'u:u1:in', 'u:u1:s1']);
+    expect(shapes.find((s) => s.key === 'line:floor')?.price).toBeCloseTo(0.88, 12); // entry 0.86, first sale 0.9 → 0.88
+    expect(shapes.find((s) => s.key === 'line:floor')).toMatchObject({ text: 'Floor' });
+    expect(shapes.find((s) => s.key === 'u:u1:in')).toMatchObject({ shape: 'arrow_up', time: cs.at(-10)!.t, price: 0.86 });
+    expect(shapes.find((s) => s.key === 'u:u1:s1')).toMatchObject({ shape: 'arrow_down', time: cs.at(-4)!.t, price: 0.9 });
+    expect(shapes.every((s) => !s.text || !/^[+−]\d/.test(s.text))).toBe(true); // no result label while still held
+  });
+
+  it('Closed trades (switch): the same arrows, the net result only on the close', async () => {
+    const cs = liveCandles();
+    const r = { ...(await result()), chartScale: { unit: 'price-usd' as const, factor: 2 } };
+    const c = { id: 'c1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 1, entryT: cs[10].t * 1000, sold: [], closedT: cs[20].t * 1000, closePx: 1.2, result: 0.18 };
+    const ctx = { barTimes: cs.map((x) => x.t), showClosed: true, closedHere: [c] };
+    const shapes = chartShapes(r, 'entry', DEFAULT_OVERLAY, ctx).filter((s) => s.key.startsWith('c:'));
+    expect(shapes.map((s) => [s.key, s.shape, s.text ?? ''])).toEqual([['c:c1:in', 'arrow_up', ''], ['c:c1:out', 'arrow_down', '+18%']]);
+    expect(shapes[1]).toMatchObject({ time: cs[20].t, price: 2.4, overrides: { arrowColor: '#089981' } });
+    expect(chartShapes(r, 'entry', DEFAULT_OVERLAY, { ...ctx, showClosed: false }).some((s) => s.key.startsWith('c:'))).toBe(false);
+  });
+
+  it('the card has no arrow switches and no Backtest (both live in the popup)', async () => {
+    const r = await result();
+    const ov = new Overlay(noop);
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    expect(ov.element.querySelectorAll('.acts.sw')).toHaveLength(0);
+    for (const word of ['Entry signals', 'Sell signals', 'Closed trades', 'Backtest']) expect(ov.text).not.toContain(word);
+    ov.destroy();
   });
 });
 
@@ -383,5 +611,70 @@ describe('content script: one overlay, page DOM only through anchors.ts', () => 
     expect(OVERLAY_CSS).toMatch(/border-radius: 2px/);
     const pair = cleanPair();
     expect(pair).toBeTruthy();
+  });
+});
+
+describe('market cap helpers', () => {
+  it('supply = market cap (or FDV) ÷ price; parse 1.24M / $850K / 2.1b; fmtValue falls back to the price', async () => {
+    const { supplyOf, parseCompact, fmtValue } = await import('../src/core/format');
+    expect(supplyOf({ marketCap: 1_000_000, priceUsd: '0.001' })).toBeCloseTo(1e9, 3);
+    expect(supplyOf({ fdv: 2_000_000, priceUsd: '0.001' })).toBeCloseTo(2e9, 3);
+    expect(supplyOf({ priceUsd: '0.001' })).toBeNull();
+    expect(parseCompact('1.24M')).toBeCloseTo(1.24e6, 6);
+    expect(parseCompact('$850K')).toBe(850_000);
+    expect(parseCompact('2.1b')).toBeCloseTo(2.1e9, 3);
+    expect(parseCompact('1,240,000')).toBe(1_240_000);
+    expect(parseCompact('abc')).toBeNaN();
+    expect(fmtValue(0.00124, 1e9, 'mcap')).toBe('$1.24M');
+    expect(fmtValue(0.00124, null, 'mcap')).toBe('0.00124');
+    expect(fmtValue(0.00124, 1e9, 'price')).toBe('0.00124');
+  });
+});
+
+describe('the Entered / Edit entry box: full numbers and K / M / B', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const SAME = ['1240000', '1,240,000', '$1,240,000', '1.24M', '1.24m', ' 1 240 000 ', '$1.24 m'];
+
+  it('1240000, 1,240,000, $1,240,000, 1.24M, 1.24m read as the same value (spaces, $ and commas dropped, any case)', async () => {
+    const { parseCompact } = await import('../src/core/format');
+    for (const t of SAME) expect(parseCompact(t), t).toBe(1_240_000);
+    expect(parseCompact('850k')).toBe(850_000);
+    expect(parseCompact('2.1B')).toBeCloseTo(2.1e9, 3);
+  });
+
+  it('each of them is saved as the same price (MC ÷ supply); unreadable or ≤ 0 is not saved and the box turns red', async () => {
+    const r = await result();
+    const supply = Number(r.ctx.pair.marketCap) / Number(r.ctx.pair.priceUsd);
+    const got: number[] = [];
+    const ov = new Overlay({ onAction: (_a, v) => got.push(v!), onToggle() {} });
+    ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
+    const open = () => [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Entered')!.click();
+    const confirm = (text: string) => {
+      const box = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
+      box.value = text;
+      [...ov.element.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Confirm')!.click();
+      return box;
+    };
+    for (const t of SAME) {
+      open();
+      confirm(t);
+    }
+    expect(got).toHaveLength(SAME.length);
+    for (const v of got) expect(v).toBe(got[0]);
+    expect(got[0]).toBeCloseTo(1_240_000 / supply, 12);
+    got.length = 0;
+    open();
+    for (const bad of ['0', '-5', 'abc', '', '1.2.3M', '$', '0k']) {
+      const box = confirm(bad);
+      expect(box.classList.contains('bad'), bad).toBe(true);
+      expect(ov.state.editing).not.toBeNull(); // the box stays open
+    }
+    expect(got).toEqual([]);
+    ov.destroy();
   });
 });

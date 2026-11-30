@@ -65,44 +65,6 @@ export interface PoolContext {
   fetchedAt?: number;
 }
 
-export interface RugHolder {
-  address?: string;
-  owner?: string;
-  /** percent (0–100); older responses used a fraction — normalised in holderStats */
-  pct?: number;
-  insider?: boolean;
-}
-
-export interface RugMarket {
-  pubkey?: string;
-  marketType?: string;
-  lp?: { lpLockedPct?: number } | null;
-  [k: string]: unknown;
-}
-
-export interface RugReport {
-  /** null = revoked; a pubkey string or the authority's account object = still enabled */
-  mintAuthority?: string | Record<string, unknown> | null;
-  freezeAuthority?: string | Record<string, unknown> | null;
-  rugged?: boolean;
-  risks?: { name: string; level?: string; description?: string }[] | null;
-  topHolders?: RugHolder[] | null;
-  markets?: RugMarket[] | null;
-  knownAccounts?: Record<string, { name?: string; type?: string }> | null;
-  lpLockedPct?: number;
-}
-
-/** full = /report succeeded; otherwise /report/summary (no authorities/holders). */
-export type RugResult = { full: boolean; data: RugReport; at?: number } | { error: string };
-
-export interface HoneypotReport {
-  simulationSuccess?: boolean;
-  honeypotResult?: { isHoneypot?: boolean };
-  simulationResult?: { buyTax?: number; sellTax?: number };
-  contractCode?: { openSource?: boolean } | null;
-}
-export type HoneypotResult = { data: HoneypotReport; at?: number } | { error: string };
-
 export type VerdictClass = 'no' | 'wait' | 'caution' | 'go';
 export interface Verdict {
   cls: VerdictClass;

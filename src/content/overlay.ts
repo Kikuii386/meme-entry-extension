@@ -2,23 +2,39 @@
 // bottom-right when the chart can't be found or the table can't be placed (§5).
 // It only places and renders; what it shows comes from model.ts.
 import type { FullResult } from '../background/analyze';
-import type { TfSetting } from '../core/types';
 import { h, replaceChildren, type Child } from '../shared/dom';
 import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
-import { expandedRows, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
+import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
+import { inputValue, parseCompact, supplyOf } from '../core/format';
+import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
 /** The card is this wide collapsed and expanded — it never resizes to its content (no layout shift). */
-export const CARD_WIDTH = 280;
+export const CARD_WIDTH = 320;
 /** The fallback badge's corner; the expanded card keeps the same right / bottom edges and grows upward. */
 export const BADGE_INSET = 16;
 
 export interface OverlayCallbacks {
-  onWatch(): void;
-  onBacktest(): void;
-  onTf(tf: TfSetting): void;
+  /** a button was pressed; `value` = the price typed for Entered / Edit entry */
+  onAction(action: Action, value?: number): void;
+  /** an arrow switch in the expanded card was pressed */
+  onToggle(kind: keyof ArrowToggles): void;
+}
+
+/** the three arrow switches (v0.3 spec §6), in this order — shown in the popup's Settings → Chart */
+export const TOGGLE_ROWS: [keyof ArrowToggles, string][] = [['entry', 'Entry signals'], ['sell', 'Sell signals'], ['closed', 'Closed trades']];
+
+/** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
+export interface Editing {
+  /** `confirm-close`: Watching is full — closing would drop the coin, so ask first (v0.3 spec §8.5) */
+  kind: 'entered' | 'edit' | 'confirm-close';
+  value: string;
+  /** the USD price behind the prefilled value (kept exactly when the box is confirmed unchanged) */
+  exact?: number;
+  /** the box takes a market cap (K / M / B) and divides by this supply; absent = it takes a price */
+  supply?: number;
 }
 
 export interface OverlayState {
@@ -30,14 +46,14 @@ export interface OverlayState {
   /** true once we gave up looking for the chart (→ badge even without an anchor) */
   fallback: boolean;
   opacity: number;
-  tf: TfSetting;
   drawIssue: string | null;
   backtest: ExpandedContext['backtest'];
   /** feedback for the last action ("Added to watchlist") */
   note: string | null;
+  editing: Editing | null;
+  toggles: ArrowToggles;
 }
 
-const TFS: TfSetting[] = ['auto', '1m', '5m', '15m', '1h', '4h'];
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
 
 export type Placement = { mode: 'table'; top: number; right: number; maxHeight: number } | { mode: 'badge' } | { mode: 'hidden' };
@@ -64,8 +80,8 @@ export class Overlay {
   private ro: ResizeObserver | null = null;
   private raf = 0;
   state: OverlayState = {
-    model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82, tf: 'auto',
-    drawIssue: null, backtest: null, note: null,
+    model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82,
+    drawIssue: null, backtest: null, note: null, editing: null, toggles: DEFAULT_TOGGLES,
   };
 
   constructor(private cb: OverlayCallbacks, private doc: Document = document) {
@@ -138,7 +154,8 @@ export class Overlay {
   };
 
   private toggle = (e: Event): void => {
-    if ((e.target as HTMLElement | null)?.closest?.('button')) return;
+    // buttons and the price box never expand / collapse the card
+    if ((e.target as HTMLElement | null)?.closest?.('button, input')) return;
     this.set({ expanded: !this.state.expanded });
   };
 
@@ -206,9 +223,9 @@ export class Overlay {
     if (keepScroll) this.wrap.querySelector<HTMLElement>('.tbl')!.scrollTop = keepScroll;
   }
 
-  /** fixed columns (label / value / %); long text is cut with … and shown whole in the title */
+  /** fixed columns (label / value / %); long text is cut with … (no tooltips on Dexscreener) */
   private rowsTable(rows: Row[]): HTMLTableElement {
-    const cell = (c: string, text: string) => h('td', { class: c, title: text || undefined }, text);
+    const cell = (c: string, text: string) => h('td', { class: c }, text);
     return h('table', null,
       h('colgroup', null, h('col', { class: 'cl' }), h('col', { class: 'cv' }), h('col', { class: 'cx' })),
       rows.map((r) => {
@@ -239,7 +256,7 @@ export class Overlay {
       class: 'tbl' + (s.expanded ? ' expanded' : ''),
       style,
       on: { click: this.toggle, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(e); } } },
-    }, this.rowsTable(s.model!.rows));
+    }, this.rowsTable(s.model!.rows), this.renderShortcut());
     box.tabIndex = 0;
     box.dataset.at = at;
     box.setAttribute('role', 'button');
@@ -248,20 +265,82 @@ export class Overlay {
     return box;
   }
 
+  private button(a: Action, disabled = false): HTMLButtonElement {
+    const running = a === 'backtest' && this.state.backtest === 'running';
+    return h('button', { disabled: disabled || running, on: { click: () => this.press(a) } }, ACTION_LABEL[a]);
+  }
+
+  private press(a: Action): void {
+    if (a === 'closed' && this.state.full?.watchFull) {
+      this.set({ editing: { kind: 'confirm-close', value: '' } });
+      return;
+    }
+    if (a === 'entered' || a === 'edit') {
+      const s = this.state;
+      const px = (a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price) ?? 0;
+      const supply = (a === 'edit' ? s.full?.trade?.supply : undefined) ?? supplyOf(s.full?.ctx.pair);
+      const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
+      this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined } });
+      return;
+    }
+    // the result is drawn in the expanded section
+    if (a === 'backtest') this.set({ expanded: true });
+    this.cb.onAction(a);
+  }
+
+  /** the row under Safety (topActions); the price box or the "Watching full" question replaces it while open */
+  private renderShortcut(): HTMLElement | null {
+    const s = this.state;
+    if (!s.model || !s.full) return null;
+    if (s.editing?.kind === 'confirm-close') {
+      return h('div', { class: 'acts edit' },
+        h('span', { class: 'muted' }, 'Watching full'),
+        h('button', { on: { click: () => { this.set({ editing: null }); this.cb.onAction('closeDrop'); } } }, ACTION_LABEL.closeDrop),
+        h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
+    }
+    if (s.editing) return this.priceBox();
+    return h('div', { class: 'acts end' }, topActions(s.full, s.model.state).map((x) => this.button(x.action, x.disabled)));
+  }
+
+  private priceBox(): HTMLElement {
+    const ed = this.state.editing!;
+    const input = h('input', { type: 'text', value: ed.value });
+    input.setAttribute('aria-label', ed.supply ? 'Entry MC' : 'Entry price');
+    input.inputMode = 'decimal';
+    const confirm = () => {
+      const raw = input.value.trim();
+      // unchanged → the exact price behind it; otherwise a market cap (1.24M) → price, or a price as typed
+      const n = parseCompact(raw);
+      const v = raw === ed.value && ed.exact ? ed.exact : ed.supply ? n / ed.supply : n;
+      if (!(v > 0) || !Number.isFinite(v)) {
+        input.classList.add('bad');
+        return;
+      }
+      this.set({ editing: null });
+      this.cb.onAction(ed.kind as 'entered' | 'edit', v);
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') confirm();
+      if (e.key === 'Escape') this.set({ editing: null });
+    });
+    setTimeout(() => input.focus(), 0);
+    return h('div', { class: 'acts edit' },
+      input,
+      h('button', { on: { click: confirm } }, 'Confirm'),
+      h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));
+  }
+
   private renderMore(): HTMLElement {
     const s = this.state;
     const parts: Child[] = [];
-    if (s.full) parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
-    const has = !!s.full;
-    // fixed grids: the buttons never wrap or move
-    parts.push(h('div', { class: 'acts two' },
-      h('button', { disabled: !has, on: { click: () => this.cb.onWatch() } }, 'Add to watchlist'),
-      h('button', { disabled: !has || s.backtest === 'running', on: { click: () => this.cb.onBacktest() } }, 'Run backtest'),
-    ));
-    parts.push(h('div', { class: 'acts tfs' },
-      h('span', { class: 'muted' }, 'TF'),
-      TFS.map((tf) => h('button', { class: tf === s.tf ? 'on' : '', on: { click: () => this.cb.onTf(tf) } }, tf))));
-    if (s.note) parts.push(h('div', { class: 'acts note muted', title: s.note }, s.note));
+    if (s.full && s.model) {
+      parts.push(this.rowsTable(expandedRows(s.full, { drawIssue: s.drawIssue, backtest: s.backtest })));
+      const more = expandedActions(s.full, s.model.state);
+      if (more.length) parts.push(h('div', { class: 'acts three' }, more.map((x) => this.button(x.action, x.disabled))));
+    }
+    // the arrow switches live in the popup (Settings → Chart); the card follows them through storage
+    if (s.note) parts.push(h('div', { class: 'acts note muted' }, s.note));
     return h('div', { class: 'more' }, parts);
   }
 

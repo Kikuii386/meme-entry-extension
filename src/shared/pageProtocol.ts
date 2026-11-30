@@ -5,7 +5,9 @@
 export const CHANNEL = 'meme-entry/chart-v1';
 
 export interface ShapeSpec {
-  shape: 'arrow_up' | 'arrow_down' | 'horizontal_ray';
+  /** stable id of this drawing (e.g. `e:<barTime>`, `line:stop`) — the agent draws only what changed */
+  key: string;
+  shape: 'arrow_up' | 'arrow_down' | 'horizontal_line';
   /** bar time, unix seconds */
   time: number;
   /** in the chart's unit (price or market cap, USD or quote) */
@@ -17,7 +19,7 @@ export interface ShapeSpec {
 export type PageOp =
   | { op: 'probe' }
   | { op: 'export' }
-  | { op: 'draw'; shapes: ShapeSpec[] }
+  | { op: 'sync'; shapes: ShapeSpec[] }
   | { op: 'clear' };
 
 export interface ProbeResult {
@@ -27,7 +29,12 @@ export interface ProbeResult {
 }
 
 export interface DrawResult {
+  /** shapes created in this sync (new, changed, or put back after the user removed them) */
   drawn: number;
+  /** shapes already on the chart and left alone */
+  kept: number;
+  /** our shapes no longer wanted, removed by id */
+  removed: number;
   failed: number;
   error?: string;
 }

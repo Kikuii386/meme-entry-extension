@@ -1,31 +1,21 @@
 import { pickPool } from '../src/core/pool';
-import { holderStats, isConcentrated, lpLocked, safetyChecks, safetySummary } from '../src/core/safety';
-import type { DexPair, PoolContext, RugReport } from '../src/core/types';
+import { FILTER, safetyChecks, safetySummary } from '../src/core/safety';
+import type { DexPair, PoolContext } from '../src/core/types';
 import { fixture } from './helpers';
 
-const status = (items: { label: string; status: string }[], label: string) => items.find((x) => x.label === label)?.status;
 
 function mkPair(over: Partial<DexPair> = {}): DexPair {
   return {
     chainId: 'solana', dexId: 'pumpswap', pairAddress: 'POOL1111111111111111111111111111111',
     baseToken: { address: 'TOKEN111111111111111111111111111111', name: 'T', symbol: 'T' },
+    quoteToken: { address: 'So11111111111111111111111111111111111111112', name: 'Wrapped SOL', symbol: 'SOL' },
     priceUsd: '0.001', txns: { h24: { buys: 500, sells: 400 }, h1: { buys: 20, sells: 20 } },
-    liquidity: { usd: 50_000 }, marketCap: 300_000, pairCreatedAt: Date.now() - 48 * 3.6e6,
+    liquidity: { usd: 50_000 }, marketCap: 300_000, pairCreatedAt: Date.now() - 5 * 86400_000,
     info: { socials: [{ type: 'twitter', url: 'https://x.com/t' }] },
     ...over,
   };
 }
 const ctxOf = (pair: DexPair, totalLiq = pair.liquidity?.usd || 0): PoolContext => ({ pair, totalLiq, poolCount: 1, others: 0 });
-const cleanRug = (over: Partial<RugReport> = {}) => ({
-  full: true,
-  data: {
-    mintAuthority: null, freezeAuthority: null, rugged: false, risks: [],
-    topHolders: [{ address: 'H1', pct: 3 }, { address: 'H2', pct: 2 }],
-    markets: [{ pubkey: 'POOL1111111111111111111111111111111', marketType: 'pump_fun_amm', lp: { lpLockedPct: 100 } }],
-    ...over,
-  } as RugReport,
-});
-
 describe('pickPool', () => {
   it('picks the most traded pool, not the highest liquidity', () => {
     const fake = mkPair({ pairAddress: 'FAKE', liquidity: { usd: 15_000_000 }, txns: { h24: { buys: 0, sells: 0 } } });
@@ -48,119 +38,96 @@ describe('pickPool', () => {
   it('returns null for no pairs', () => expect(pickPool([])).toBeNull());
 });
 
-describe('safetyChecks (synthetic)', () => {
-  it('passes a clean Solana token', () => {
-    const items = safetyChecks(ctxOf(mkPair()), cleanRug(), null, 48);
-    expect(safetySummary(items).safe).toBe('pass');
+const D5 = 5 * 24;
+const run = (over: Partial<DexPair> = {}, ageH = D5, totalLiq?: number) => safetyChecks(ctxOf(mkPair(over), totalLiq), ageH);
+const reasons = (items: ReturnType<typeof run>) => items.filter((x) => x.status === 'fail').map((x) => x.ui?.reason);
+
+describe('the six filters (v0.3 spec §1)', () => {
+  it('exactly six checks, always in spec order', () => {
+    expect(run().map((x) => x.ui?.name)).toEqual(['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']);
+    expect(run({ chainId: 'base', dexId: 'uniswap', quoteToken: { address: '0x', name: 'Wrapped Ether', symbol: 'WETH' } }).length).toBe(6);
   });
-  it('fails on open mint / freeze authority', () => {
-    const items = safetyChecks(ctxOf(mkPair()), cleanRug({ mintAuthority: 'X', freezeAuthority: 'Y' }), null, 48);
-    expect(status(items, 'Mint authority')).toBe('fail');
-    expect(status(items, 'Freeze authority')).toBe('fail');
+  it('a clean coin passes every check', () => {
+    expect(safetySummary(run()).safe).toBe('pass');
+    expect(run().every((x) => x.status === 'pass')).toBe(true);
   });
-  it('grades LP lock: <50 fail, <90 warn', () => {
-    const lp = (pct: number) => cleanRug({ markets: [{ pubkey: 'POOL1111111111111111111111111111111', marketType: 'raydium', lp: { lpLockedPct: pct } }] });
-    expect(status(safetyChecks(ctxOf(mkPair()), lp(40), null, 48), 'LP ล็อก / เผา')).toBe('fail');
-    expect(status(safetyChecks(ctxOf(mkPair()), lp(80), null, 48), 'LP ล็อก / เผา')).toBe('warn');
+  it('a failed coin keeps the short reasons as its note (side panel No trade rows)', () => {
+    expect(safetySummary(run({}, 24))).toEqual({ safe: 'fail', safeNote: 'Pool < 4d' });
+    expect(safetySummary(run({ baseToken: { address: 'x', name: 'USD Coin', symbol: 'USDC' } }, 24))).toEqual({ safe: 'fail', safeNote: 'Stablecoin, Pool < 4d' });
   });
-  it('skips LP for concentrated pools', () => {
-    expect(isConcentrated({ labels: ['DLMM'], dexId: 'meteora' })).toBe(true);
-    expect(isConcentrated({ labels: [], dexId: 'raydium' }, 'whirlpool')).toBe(true);
-    expect(isConcentrated({ labels: ['CPMM'], dexId: 'raydium' })).toBe(false);
-    const items = safetyChecks(ctxOf(mkPair({ dexId: 'orca', labels: ['wp'] })), cleanRug({ markets: [] }), null, 48);
-    expect(status(items, 'LP ล็อก / เผา')).toBe('unknown');
+  it('no RugCheck / Honeypot / mint / freeze / LP / holder / socials items remain', () => {
+    const text = JSON.stringify(run({ info: {} }));
+    expect(text).not.toMatch(/RugCheck|Honeypot|Mint|Freeze|LP lock|Holder|Socials/i);
   });
-  it('excludes pool accounts from holder stats and downgrades old tokens', () => {
-    const rug = cleanRug({
-      topHolders: [{ address: 'POOLVAULT', owner: 'POOL1111111111111111111111111111111', pct: 40 }, { address: 'W1', pct: 8 }, { address: 'W2', pct: 1 }],
-      knownAccounts: {},
-    });
-    const h = holderStats(rug.data)!;
-    expect(h.max).toBe(8);
-    expect(status(safetyChecks(ctxOf(mkPair()), rug, null, 48), 'กระเป๋าใหญ่สุด (ไม่นับ pool)')).toBe('fail');
-    expect(status(safetyChecks(ctxOf(mkPair()), rug, null, 24 * 40), 'กระเป๋าใหญ่สุด (ไม่นับ pool)')).toBe('warn');
+
+  it('1. coin type: stablecoin / wrapped / tokenized fail with a short reason', () => {
+    expect(reasons(run({ baseToken: { address: 'x', name: 'USD Coin', symbol: 'USDC' } }))).toEqual(['Stablecoin']);
+    expect(reasons(run({ baseToken: { address: 'x', name: 'Wrapped BTC', symbol: 'WBTC' } }))).toEqual(['Wrapped asset']);
+    expect(reasons(run({ baseToken: { address: 'x', name: 'Tesla xStock', symbol: 'TSLAx' } }))).toEqual(['Tokenized asset']);
   });
-  it('normalises holder fractions to percent', () => {
-    expect(holderStats({ topHolders: [{ address: 'a', pct: 0.06 }, { address: 'b', pct: 0.01 }] })!.max).toBeCloseTo(6);
+
+  it('2. quote: the chain coin, its wrapped form, USDC / USDT / USD1 pass; others fail as "Quote <symbol>"', () => {
+    const q = (chainId: string, symbol: string) => run({ chainId, quoteToken: { address: 'q', name: symbol, symbol } }).find((x) => x.ui?.name === 'Quote')!;
+    for (const [c, s] of [['solana', 'SOL'], ['solana', 'USDC'], ['solana', 'USD1'], ['ethereum', 'WETH'], ['base', 'ETH'], ['bsc', 'WBNB'], ['bsc', 'USDT'], ['tron', 'TRX'], ['arbitrum', 'WETH']]) {
+      expect(q(c, s).status, `${c} ${s}`).toBe('pass');
+    }
+    const bad = q('solana', 'JUP');
+    expect(bad.status).toBe('fail');
+    expect(bad.ui?.reason).toBe('Quote JUP');
+    expect(q('bsc', 'WETH').status).toBe('pass'); // a wrapped major is accepted on any chain
   });
-  it('flags liquidity, Liq/MC and buy-only flow', () => {
-    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 4000 }, marketCap: 1e6, txns: { h24: { buys: 100, sells: 0 } } })), cleanRug(), null, 48);
-    expect(status(items, 'สภาพคล่อง')).toBe('fail');
-    expect(status(items, 'Liquidity / Market Cap')).toBe('fail');
-    expect(items.some((i) => i.label.includes('ขนาดไม้'))).toBe(false);
-    expect(status(items, 'ขายได้จริงไหม')).toBe('fail');
+  it('2. quote: missing quote token → unknown (Incomplete data); a chain not in the list → pass', () => {
+    expect(run({ quoteToken: undefined }).find((x) => x.ui?.name === 'Quote')?.status).toBe('unknown');
+    expect(run({ chainId: 'mystery' }).find((x) => x.ui?.name === 'Quote')?.status).toBe('pass');
   });
-  it('treats low Liq/MC on big caps as a warning only', () => {
-    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 1e6 }, marketCap: 100e6 })), cleanRug(), null, 48);
-    expect(status(items, 'Liquidity / Market Cap')).toBe('warn');
+
+  it('3. pool age: under 4 days fails "Pool < 4d"; unknown age → unknown', () => {
+    expect(FILTER.minAgeHours).toBe(96);
+    expect(reasons(run({}, 95.99))).toEqual(['Pool < 4d']);
+    expect(reasons(run({}, 96))).toEqual([]);
+    expect(reasons(run({}, 1))).toEqual(['Pool < 4d']);
+    expect(run({}, Infinity).find((x) => x.ui?.name === 'Pool age')?.status).toBe('unknown');
   });
-  it('maps RugCheck risks and rugged', () => {
-    const items = safetyChecks(ctxOf(mkPair()), cleanRug({ rugged: true, risks: [{ name: 'Low LP', level: 'danger' }] }), null, 48);
-    expect(status(items, 'สถานะ Rug')).toBe('fail');
-    expect(status(items, 'RugCheck: ความเสี่ยงระดับอันตราย')).toBe('fail');
+
+  it('4. liquidity: under $5,000 or missing fails "Liq < $5K"', () => {
+    expect(reasons(run({ liquidity: { usd: 4999 } }, D5, 1e6))).toEqual(['Liq < $5K']);
+    expect(reasons(run({ liquidity: { usd: 5000 } }, D5, 1e6))).toEqual([]);
+    expect(reasons(run({ liquidity: undefined }, D5, 1e6))).toEqual(['Liq < $5K']);
   });
-  it('reports unknown when RugCheck failed', () => {
-    expect(status(safetyChecks(ctxOf(mkPair()), { error: 'HTTP 500' }, null, 48), 'RugCheck')).toBe('unknown');
+
+  it('5. Liq / MC: under 5% with MC ≤ $50M fails; MC above $50M never fails; uses all pools', () => {
+    expect(reasons(run({ liquidity: { usd: 14_000 }, marketCap: 300_000 }))).toEqual(['Liq/MC 4.7%']);
+    expect(reasons(run({ liquidity: { usd: 15_000 }, marketCap: 300_000 }))).toEqual([]); // exactly 5%
+    expect(reasons(run({ liquidity: { usd: 100_000 }, marketCap: 50e6 }))).toEqual(['Liq/MC 0.2%']);
+    expect(reasons(run({ liquidity: { usd: 100_000 }, marketCap: 50.1e6 }))).toEqual([]);
+    expect(reasons(run({ liquidity: { usd: 10_000 }, marketCap: 300_000 }, D5, 20_000))).toEqual([]); // 20K over all pools = 6.7%
+    expect(run({ marketCap: undefined, fdv: undefined }).find((x) => x.ui?.name === 'Liq / MC')?.status).toBe('unknown');
   });
-  it('warns on a pool younger than 2h', () => {
-    expect(status(safetyChecks(ctxOf(mkPair()), cleanRug(), null, 1), 'อายุ pool')).toBe('warn');
+
+  it('6. sells: more than 30 buys and zero sells in 24h fails "No sells 24h"', () => {
+    expect(reasons(run({ txns: { h24: { buys: 31, sells: 0 } } }))).toEqual(['No sells 24h']);
+    expect(reasons(run({ txns: { h24: { buys: 30, sells: 0 } } }))).toEqual([]);
+    expect(reasons(run({ txns: { h24: { buys: 500, sells: 1 } } }))).toEqual([]);
+    expect(run({ txns: {} }).find((x) => x.ui?.name === 'Sells 24h')?.status).toBe('unknown');
   });
-  it('checks EVM honeypot and sell tax', () => {
-    const pair = mkPair({ chainId: 'base', dexId: 'uniswap' });
-    const hp = (isHoneypot: boolean, sellTax: number) => ({ data: { honeypotResult: { isHoneypot }, simulationResult: { buyTax: 0, sellTax } } });
-    expect(status(safetyChecks(ctxOf(pair), null, hp(true, 0), 48), 'Honeypot')).toBe('fail');
-    expect(status(safetyChecks(ctxOf(pair), null, hp(false, 12), 48), 'ภาษีซื้อ / ขาย')).toBe('fail');
-    expect(status(safetyChecks(ctxOf(pair), null, hp(false, 7), 48), 'ภาษีซื้อ / ขาย')).toBe('warn');
-    expect(status(safetyChecks(ctxOf(pair), null, hp(false, 0), 48), 'LP ล็อก / เผา')).toBe('unknown');
-  });
-  it('fail-safe: a Honeypot.is answer without a result is ❔, not "pass"', () => {
-    const pair = mkPair({ chainId: 'base', dexId: 'uniswap' });
-    const items = safetyChecks(ctxOf(pair), null, { data: { simulationSuccess: false } }, 48);
-    expect(status(items, 'Honeypot')).toBe('unknown');
-    expect(status(items, 'ภาษีซื้อ / ขาย')).toBe('unknown');
-    expect(status(safetyChecks(ctxOf(pair), null, { data: {} }, 48), 'Honeypot')).toBe('unknown');
-  });
-  it('fail-safe: RugCheck summary only → Mint / Freeze / Holder are ❔ (not silently missing)', () => {
-    const items = safetyChecks(ctxOf(mkPair()), { full: false, data: fixture('rug-bonk-summary.json') }, null, 48);
-    for (const l of ['Mint authority', 'Freeze authority', 'การกระจายของ Holder']) expect(status(items, l)).toBe('unknown');
-  });
-  it('real rug-risk tokens are ❌', () => {
-    const mint = safetyChecks(ctxOf(mkPair()), { full: true, data: fixture('rug-mint-open.json') }, null, 48);
-    expect(status(mint, 'Mint authority')).toBe('fail');
-    expect(status(mint, 'RugCheck: ความเสี่ยงระดับอันตราย')).toBe('fail');
-    const lp = safetyChecks(ctxOf(mkPair()), { full: true, data: fixture('rug-lp-unlocked.json') }, null, 48);
-    expect(lp.find((x) => x.label === 'RugCheck: ความเสี่ยงระดับอันตราย')?.detail).toContain('LP Unlocked');
-    const rugged = safetyChecks(ctxOf(mkPair()), cleanRug({ rugged: true }), null, 48);
-    expect(status(rugged, 'สถานะ Rug')).toBe('fail');
+
+  it('every fail reason is at most 3 words', () => {
+    const items = run({ baseToken: { address: 'x', name: 'Tether', symbol: 'USDT' }, quoteToken: { address: 'q', name: 'J', symbol: 'JUP' }, liquidity: { usd: 100 }, txns: { h24: { buys: 99, sells: 0 } } }, 1);
+    for (const r of reasons(items)) expect(r!.split(/\s+/).length).toBeLessThanOrEqual(3);
   });
 });
 
-describe('safetyChecks (real fixtures)', () => {
-  it('BONK: Orca pool → LP unknown, big wallet on an old token is only a warning', () => {
+describe('the six filters on real fixtures', () => {
+  it('BONK (Orca) passes on Dexscreener data alone', () => {
     const ctx = pickPool(fixture('dex-tokens-bonk.json').pairs, '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9')!;
-    const rug = { full: true, data: fixture<RugReport>('rug-bonk.json') };
-    const ageH = (Date.parse('2026-11-24') - ctx.pair.pairCreatedAt!) / 3.6e6;
-    const items = safetyChecks(ctx, rug, null, ageH);
-    expect(lpLocked(rug.data, ctx.pair.pairAddress)?.marketType).toBe('orca');
-    expect(status(items, 'LP ล็อก / เผา')).toBe('unknown');
-    expect(status(items, 'Mint authority')).toBe('pass');
-    expect(status(items, 'กระเป๋าใหญ่สุด (ไม่นับ pool)')).toBe('warn');
-    expect(status(items, 'RugCheck: ข้อควรระวัง')).toBe('warn');
-    expect(safetySummary(items).safe).toBe('warn');
+    const items = safetyChecks(ctx, (Date.parse('2026-11-24') - ctx.pair.pairCreatedAt!) / 3.6e6);
+    expect(items.find((x) => x.ui?.name === 'Coin type')?.status).toBe('pass');
+    expect(items.find((x) => x.ui?.name === 'Quote')?.status).toBe('pass');
   });
-  it('pumpswap: LP 100% burned passes', () => {
-    const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
-    const rug = { full: true, data: fixture<RugReport>('rug-pumpswap.json') };
-    const items = safetyChecks(ctx, rug, null, 24 * 20);
-    expect(status(items, 'LP ล็อก / เผา')).toBe('pass');
-    expect(status(items, 'Freeze authority')).toBe('pass');
-  });
-  it('DEGEN on Base: honeypot.is pass, LP unknown', () => {
+  it('DEGEN on Base: WETH quote passes', () => {
     const ctx = pickPool(fixture('dex-tokens-degen.json').pairs)!;
-    const items = safetyChecks(ctx, null, { data: fixture('hp-degen.json') }, 24 * 300);
+    const items = safetyChecks(ctx, 24 * 300);
     expect(ctx.pair.chainId).toBe('base');
-    expect(status(items, 'Honeypot')).toBe('pass');
-    expect(status(items, 'ภาษีซื้อ / ขาย')).toBe('pass');
-    expect(status(items, 'LP ล็อก / เผา')).toBe('unknown');
+    expect(items.find((x) => x.ui?.name === 'Quote')?.status).toBe('pass');
   });
 });

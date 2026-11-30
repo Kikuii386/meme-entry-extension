@@ -22,6 +22,8 @@ export interface DiagInfo {
   meta: unknown;
   queues: Record<string, { pending: number; waitMs: number }>;
   cacheEntries: number;
+  /** Telegram setup and last send — never the token */
+  telegram?: { chatId: string; ready: boolean; sendFromHere: boolean; status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null } };
   errors: ErrorEntry[];
 }
 
@@ -29,12 +31,13 @@ export interface DiagInfo {
 export function diagText(d: DiagInfo, now = Date.now()): string {
   const iso = (t: number) => new Date(t).toISOString();
   const lines = [
-    `Meme Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
+    `Dexie Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
     `UA: ${d.userAgent}`,
     `settings: ${JSON.stringify(d.settings)}`,
     `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,
     `meta: ${JSON.stringify(d.meta)}`,
     `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
+    `telegram: ${d.telegram ? `ready=${d.telegram.ready} fromHere=${d.telegram.sendFromHere} lastOk=${d.telegram.status.lastOkAt ? iso(d.telegram.status.lastOkAt) : '-'} lastError=${d.telegram.status.lastError ?? '-'}` : '-'}`,
     `errors (${d.errors.length}):`,
     ...d.errors.map((e) => `- ${iso(e.last)} [${e.source}] ${e.message}${e.count > 1 ? ` ×${e.count} (ตั้งแต่ ${iso(e.at)})` : ''}${e.detail ? ` · ${e.detail}` : ''}`),
   ];

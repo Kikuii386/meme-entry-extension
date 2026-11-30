@@ -75,6 +75,8 @@ export function findChartFrame(doc: Pick<Document, 'querySelector'>): { el: HTML
 export interface TvChart {
   createShape(point: { time: number; price: number }, options: Record<string, unknown>): unknown;
   removeEntity(id: unknown): void;
+  /** every drawing on the chart (ours and the user's) — used only to see whether our ids are still there */
+  getAllShapes?(): { id: unknown; name?: string }[];
   exportData?(opts: Record<string, unknown>): Promise<{ schema: { type?: string; plotTitle?: string; sourceType?: string }[]; data: ArrayLike<number>[] }>;
   symbol?(): string;
   resolution?(): string;

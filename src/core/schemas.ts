@@ -2,9 +2,9 @@
 // Only the fields the code reads are checked; anything else passes through.
 // A mismatch is an error — the caller shows that data source as ❔, never as ✅.
 
-import type { DexPair, HoneypotReport, RugReport } from './types';
+import type { DexPair } from './types';
 import {
-  anyObj, arr, arrLenient, bool, nullable, oneOf, nullish, num, numStr, obj, opt, record, str, tuple, type Schema,
+  arr, arrLenient, nullable, num, numStr, obj, opt, str, tuple, type Schema,
 } from './validate';
 
 const txn = obj({ buys: num, sells: num });
@@ -42,38 +42,4 @@ export const dexPairsResponse = (onDrop?: (path: string, msg: string) => void) =
 /** GeckoTerminal OHLCV: rows of [ts, o, h, l, c, v], all numbers. */
 export const gtOhlcvResponse = obj({
   data: obj({ attributes: obj({ ohlcv_list: arr(tuple(num, 6)) }) }),
-});
-
-const rugRisk = obj({ name: str, level: opt(str), description: opt(str) });
-const rugHolder = obj({ address: opt(str), owner: opt(str), pct: opt(num), insider: opt(bool) });
-const rugMarket = obj({ pubkey: opt(str), marketType: opt(str), lp: nullish(obj({ lpLockedPct: opt(num) })) });
-
-/** null = revoked. When set, RugCheck sends either the pubkey or the authority's account info (an object). */
-const authority = nullable(oneOf(str, anyObj, 'string, object or null'));
-
-/** RugCheck /report — authorities must be present (null = revoked), so an empty object can never read as "revoked". */
-export const rugReportSchema: Schema<RugReport> = obj({
-  mintAuthority: authority,
-  freezeAuthority: authority,
-  rugged: opt(bool),
-  risks: nullish(arr(rugRisk)),
-  topHolders: nullish(arr(rugHolder)),
-  markets: nullish(arr(rugMarket)),
-  knownAccounts: nullish(record(obj({ name: opt(str), type: opt(str) }))),
-  lpLockedPct: opt(num),
-});
-
-/** RugCheck /report/summary — no authorities or holders; risks must be present. */
-export const rugSummarySchema: Schema<RugReport> = obj({
-  rugged: opt(bool),
-  risks: nullable(arr(rugRisk)),
-  lpLockedPct: opt(num),
-});
-
-/** Honeypot.is /v2/IsHoneypot. A missing honeypotResult is allowed here and shown as ❔ by the checklist. */
-export const honeypotSchema: Schema<HoneypotReport> = obj({
-  simulationSuccess: opt(bool),
-  honeypotResult: opt(obj({ isHoneypot: bool })),
-  simulationResult: opt(obj({ buyTax: opt(num), sellTax: opt(num) })),
-  contractCode: nullish(obj({ openSource: opt(bool) })),
 });

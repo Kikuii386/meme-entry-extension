@@ -1,214 +1,289 @@
 // @vitest-environment happy-dom
-// Locks the rules agreed for v0.1. If one of these fails, the behaviour changed —
-// update SPEC.md together with the test, never the test alone.
+// Locks the agreed rules (v0.3: docs/v0.3-spec.md §10). If one of these fails, the behaviour changed —
+// update the spec together with the test, never the test alone.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
-import { expandedRows, tableModel } from '../src/content/model';
-import { LADDER3, MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
-import { parseGtOhlcv } from '../src/core/candles';
-import { MIN_AGE_HOURS, pickTF } from '../src/core/chains';
+import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src/content/model';
+import { TOGGLE_ROWS } from '../src/content/overlay';
+import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { ladderPlan, trailK } from '../src/core/plan';
+import { EXIT, exitStatus, floorPrice, simulateExits } from '../src/core/exits';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
-import { DEFAULT_SETTINGS, DEFAULT_STRATEGY, ladderProblem, ladderSum, normalizeSettings } from '../src/core/settings';
-import { analyzeChart } from '../src/core/strategy';
+import { DEFAULT_SETTINGS, normalizeSettings, STOP_PCT } from '../src/core/settings';
+import { analyzeChart, daySignals, dropAt } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
-import { renderSettingsTab } from '../src/popup/settingsTab';
-import { bar, fixture, lastClose, pullbackSeries, scenario } from './helpers';
+import { toHeld } from '../src/shared/trades';
+import { settingsView } from '../src/sidepanel/pages/settings';
+import { BKK_T0, candlesFrom, dropSeries, fixture, swingSeries } from './helpers';
 
 const COST = 0.015; // 1.5% per leg
 const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
-  tfSec: 300, costPerLegFrac: COST, latencyBars: 0, strategy: DEFAULT_STRATEGY, randomRuns: 50, seed: 1, ...over,
+  tfSec: 900, costPerLegFrac: COST, latencyBars: 0, stopFrac: 0.5, randomRuns: 50, seed: 1, ...over,
 });
-/** the one ladder trade of a scripted scenario */
-const trade = (bars: ReturnType<typeof bar>[], over: Partial<BtConfig> = {}) => {
-  const ts = runBacktest(scenario(bars), cfg(over)).results[0].trades;
-  expect(ts).toHaveLength(1);
-  return ts[0];
-};
-const E = lastClose() * 1.001; // entry bar open → fill price
-const ENTRY_BAR = bar(E, E * 1.01, E * 0.995, E);
-const BE = E * (1 + 2 * COST); // breakeven = entry + round-trip cost
 
-/** T(r) for the scenario's trade: needs the SL the backtest chose (it depends on the pullback low / ATR) */
-const targetPx = (sl: number, r: number) => E * (1 + 2 * COST + r * ((E - sl) / E + 2 * COST));
-/** run once on a flat bar to learn the trade's SL */
-const slOf = () => trade([ENTRY_BAR, bar(E, E * 1.001, E * 0.999, E)], { strategy: { ...DEFAULT_STRATEGY, timeStopHours: 300 / 3600 } }).sl;
-const SL = slOf();
-const T = (r: number) => targetPx(SL, r);
-const rungs = (t: ReturnType<typeof trade>) => t.exits.map((x) => (x.reason === 'target' ? `T${x.n}` : x.reason));
+// ---------- exits (v0.3 spec §3) ----------
 
-describe('rule: 9-piece R ladder — defaults', () => {
-  it('20% at 1.5R, then 10% at 2.5R, 4R, 6R, 9R, 12R, 18R, 25R, and a 10% moonbag — 100% in total', () => {
-    expect(DEFAULT_STRATEGY.ladder).toEqual([
-      { r: 1.5, frac: 0.2 }, { r: 2.5, frac: 0.1 }, { r: 4, frac: 0.1 }, { r: 6, frac: 0.1 },
-      { r: 9, frac: 0.1 }, { r: 12, frac: 0.1 }, { r: 18, frac: 0.1 }, { r: 25, frac: 0.1 },
-    ]);
-    expect(DEFAULT_STRATEGY.moonbagFrac).toBe(0.1);
-    expect(ladderSum(DEFAULT_STRATEGY.ladder, DEFAULT_STRATEGY.moonbagFrac)).toBeCloseTo(1, 12);
-    expect(DEFAULT_STRATEGY.moonbagDrawdown).toBe(0.5);
-    expect([DEFAULT_STRATEGY.trailAtrMult, DEFAULT_STRATEGY.trailAtrMultHot, DEFAULT_STRATEGY.hotRsi]).toEqual([3, 2, 85]);
-    expect(DEFAULT_STRATEGY.timeStopHours).toBe(24);
+/** bars from [open, low, close] triples; RSI given per bar (null = not defined) */
+const mk = (rows: [number, number, number][]) => ({ o: rows.map((r) => r[0]), l: rows.map((r) => r[1]), c: rows.map((r) => r[2]) });
+const flat = (n: number, px = 1): [number, number, number][] => Array.from({ length: n }, () => [px, px * 0.99, px]);
+const sim = (rows: [number, number, number][], rsi: (number | null)[], stopFrac = 0.5) =>
+  simulateExits(mk(rows), rsi, 0, rows[0][0], stopFrac, rows.length - 1);
+const kinds = (legs: { reason: string }[]) => legs.map((x) => x.reason);
+const total = (legs: { frac: number }[]) => legs.reduce((a, x) => a + x.frac, 0);
+
+describe('rule: exit constants', () => {
+  it('RSI(14) > 80 sells one part of ten, at most 9 parts; the 10th is the moonbag', () => {
+    expect(EXIT).toEqual({ sellRsi: 80, maxSells: 9, parts: 10 });
+  });
+  it('stop is −50% by default, settable 10–90%; nothing else about exits is a setting', () => {
+    expect(STOP_PCT).toEqual({ def: 50, min: 10, max: 90 });
+    expect(DEFAULT_SETTINGS.stopPct).toBe(50);
+    expect(normalizeSettings({ stopPct: 5 }).stopPct).toBe(10);
+    expect(normalizeSettings({ stopPct: 95 }).stopPct).toBe(90);
+    expect(normalizeSettings({ stopPct: 'x' }).stopPct).toBe(50);
+    const keys = Object.keys(normalizeSettings({ strategy: { ladder: [], trailAtrMult: 3 }, tf: '5m' }));
+    expect(keys.sort()).toEqual(['chromeNotify', 'costPerLegPct', 'displayUnit', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct', 'theme']);
   });
 });
 
-describe('rule: every target is a net gain of r × R after the round trip (R = SL distance + round trip)', () => {
-  it('SL −2.9% with 1.5%/leg → T1 at +11.9% (±0.1)', () => {
-    const p = ladderPlan(1, 0.971 / 0.99, 0, 300, COST, DEFAULT_STRATEGY);
-    expect(p.riskFrac).toBeCloseTo(0.029, 6);
-    expect(p.netRiskFrac).toBeCloseTo(0.059, 6); // 1R = SL distance + round trip
-    expect(Math.abs(p.targets[0].gainFrac * 100 - 11.9)).toBeLessThanOrEqual(0.1);
-    expect(p.targets[0].price).toBeCloseTo(1 + p.targets[0].gainFrac, 9);
+describe('rule: Sell 1/10 on every closed bar with RSI > 80, at most 9 (backtest)', () => {
+  it('each RSI > 80 bar is one sale, filled at the next open; the 10th RSI bar sells nothing', () => {
+    const rows = flat(14).map((_r, i) => [1 + i * 0.01, 0.99, 1 + i * 0.01] as [number, number, number]);
+    const rsi = [null, ...Array(12).fill(85), 50];
+    const t = sim(rows, rsi);
+    const sells = t.legs.filter((x) => x.reason === 'sell');
+    expect(sells).toHaveLength(9);
+    expect(sells.map((x) => x.idx)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]); // RSI bar k → open of bar k + 1
+    expect(sells[0].px).toBe(rows[2][0]);
+    expect(sells.every((x) => Math.abs(x.frac - 0.1) < 1e-12)).toBe(true);
+    expect(t.open).toBe(false);
   });
-
-  it('T1…T8 all follow the same formula, and the net return of selling there is r × R', () => {
-    const p = ladderPlan(1, 0.95, 0.02, 300, COST, DEFAULT_STRATEGY);
-    expect(p.targets.map((t) => t.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    for (const t of p.targets) {
-      expect(t.gainFrac).toBeCloseTo(2 * COST + t.r * p.netRiskFrac, 12);
-      // the round trip is added once (as since v0.1) — selling there nets r × R minus the cost on the gain itself
-      const net = netReturn(1, [{ px: t.price, frac: 1 }], COST);
-      expect(net).toBeLessThanOrEqual(t.r * p.netRiskFrac + 1e-12);
-      expect(net).toBeGreaterThan(t.r * p.netRiskFrac - 2 * COST * t.gainFrac - 1e-12);
+  it('RSI exactly 80 is not a sale (strictly above)', () => {
+    const t = sim(flat(6), [null, 80, 80, 80.0001, 50, 50]);
+    expect(kinds(t.legs).filter((k) => k === 'sell')).toHaveLength(1);
+  });
+  it('the moonbag is never sold by any rule: always 1/10 at the last close, positions add up to 100%', () => {
+    const cases = [
+      sim(flat(14), [null, ...Array(13).fill(90)]), // nine sales
+      sim([[1, 0.99, 1], [1, 0.4, 0.45], [0.45, 0.4, 0.42]], [null, null, null]), // stop
+      sim([[1, 0.99, 1], [1, 0.99, 1.1], [1.1, 0.98, 0.99], [0.99, 0.98, 0.99], [1, 1, 1]], [null, 85, null, null, null]), // floor
+      sim(flat(5), [null, null, null, null, null]), // nothing
+    ];
+    for (const t of cases) {
+      const last = t.legs.at(-1)!;
+      expect(last.reason).toBe('moonbag');
+      expect(last.frac).toBeCloseTo(0.1, 12);
+      expect(t.legs.filter((x) => x.reason === 'moonbag')).toHaveLength(1);
+      expect(total(t.legs)).toBeCloseTo(1, 12);
     }
   });
+});
 
-  it('the backtest sells T1 at the same price as the live plan', () => {
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.031, E * 1.035), bar(E * 1.035, E * 1.04, E * 0.4, E * 0.45)]);
-    expect(rungs(t)[0]).toBe('T1');
-    expect(t.exits[0].frac).toBeCloseTo(0.2, 12);
-    expect(t.exits[0].px).toBeCloseTo(T(1.5), 9);
+describe('rule: floor = half of the first gain, never below entry (owner, 30 Nov)', () => {
+  it('entry 1.0, first sale 1.6 → floor 1.3; a first sale at or below entry → floor = entry', () => {
+    expect(floorPrice(1, 1.6)).toBeCloseTo(1.3, 12);
+    expect(floorPrice(1, 1)).toBe(1);
+    expect(floorPrice(1, 0.9)).toBe(1);
+    expect(floorPrice(1, undefined)).toBe(1);
+    expect(floorPrice(1, NaN)).toBe(1);
+  });
+  it('backtest: the floor comes from the close of the first RSI > 80 bar; close 1.31 holds, close 1.30 → Sell All at the next open; a later higher sale does not move it', () => {
+    const rows: [number, number, number][] = [
+      [1, 0.99, 1], // entry at this open
+      [1, 0.99, 1.6], // RSI 85, close 1.6 → floor 1.3
+      [1.6, 1.5, 2.0], // sale 1 at 1.6; RSI 85 again, close 2.0 (floor stays 1.3)
+      [2.0, 1.3, 1.31], // sale 2 at 2.0; close 1.31 > floor → hold
+      [1.31, 1.29, 1.3], // close 1.30 ≤ floor
+      [1.29, 1.28, 1.29], // Sell All at this open
+      [1.29, 1.28, 1.29],
+    ];
+    const t = sim(rows, [null, 85, 85, null, null, null, null]);
+    expect(kinds(t.legs)).toEqual(['sell', 'sell', 'sellAll', 'moonbag']);
+    expect(t.legs.map((x) => [x.idx, x.px])).toEqual([[2, 1.6], [3, 2.0], [5, 1.29], [6, 1.29]]);
+    expect(t.legs[2].frac).toBeCloseTo(0.7, 12);
+  });
+  it('backtest: a first RSI bar that closes below entry leaves the floor at entry', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.9, 0.95], [0.95, 0.94, 1.0], [1.0, 0.99, 1.01], [1.01, 1, 1.01]], [null, 85, null, null, null]);
+    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']); // close 1.00 ≤ entry at bar 2 → open of bar 3
+    expect(t.legs[1]).toMatchObject({ idx: 3, px: 1.0 });
   });
 });
 
-describe('rule: after T1 — breakeven floor, trail with k = 3 (2 when RSI > 85), moonbag kept', () => {
-  it('rungs 2–8 stop at breakeven (entry + round trip) when the ATR trail is lower; the moonbag is not sold', () => {
-    const t = trade(
-      [ENTRY_BAR, bar(E, T(1.6), E * 1.031, E * 1.035), bar(E * 1.035, E * 1.04, E * 1.01, E * 1.02)],
-      { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 50 } },
-    );
-    expect(rungs(t)).toEqual(['T1', 'breakeven', 'eod']);
-    expect(t.exits[1].px).toBeCloseTo(BE, 9);
-    expect(t.exits[1].frac).toBeCloseTo(0.7, 12); // every unsold rung (2–8)
-    expect(t.exits[2].frac).toBeCloseTo(0.1, 12); // the moonbag rides on
-    expect(t.open).toBe(true);
+describe('rule: Sell All at the floor only after at least one sale (backtest)', () => {
+  it('a close at or below entry before any sale does nothing', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.9, 0.95], [0.95, 0.9, 0.96], [0.96, 0.95, 0.97]], [null, null, null, null]);
+    expect(kinds(t.legs)).toEqual(['eod', 'moonbag']);
   });
-
-  it('with the default trail, every post-T1 rung exit is at or above breakeven', () => {
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.031, E * 1.035), bar(E * 1.035, E * 1.04, E * 0.9, E * 0.95)]);
-    expect(rungs(t)[0]).toBe('T1');
-    for (const x of t.exits.slice(1).filter((x) => x.reason !== 'moonbag' && x.reason !== 'eod')) expect(x.px).toBeGreaterThanOrEqual(BE - 1e-12);
-  });
-
-  it('several rungs fill in one bar; the trail then sells the rest but not the moonbag', () => {
-    const up = bar(E, T(4.2), E * 1.05, T(4.1)); // T1, T2, T3 in one bar
-    const t = trade([ENTRY_BAR, up, bar(T(4.1), T(4.1), E * 1.03, E * 1.05)], { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 0.5 } });
-    expect(rungs(t)).toEqual(['T1', 'T2', 'T3', 'trail', 'eod']);
-    expect(t.exits[3].frac).toBeCloseTo(0.5, 12); // T4…T8
-    expect(t.exits[4].frac).toBeCloseTo(0.1, 12);
-  });
-
-  it('moonbag stop = highest close − 50%', () => {
-    const hi = T(4.1);
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.05, hi), bar(hi, hi, hi * 0.45, hi * 0.46)], { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 0.5 } });
-    const moon = t.exits.find((x) => x.reason === 'moonbag')!;
-    expect(moon.frac).toBeCloseTo(0.1, 12);
-    expect(moon.px).toBeCloseTo(hi * 0.5, 9);
-  });
-
-  it('k is 3 normally and 2 when RSI(14) > 85 (a tighter trail exits higher)', () => {
-    expect(trailK(ladderPlan(1, 0.95, 0.02, 300, COST, DEFAULT_STRATEGY), 85)).toBe(3);
-    expect(trailK(ladderPlan(1, 0.95, 0.02, 300, COST, DEFAULT_STRATEGY), 85.1)).toBe(2);
-    expect(trailK(ladderPlan(1, 0.95, 0.02, 300, COST, DEFAULT_STRATEGY), null)).toBe(3);
-    const path = [ENTRY_BAR, bar(E, T(1.6), E * 1.05, T(1.55)), bar(T(1.55), T(1.7), T(1.5), T(1.68)), bar(T(1.68), T(1.69), E * 1.035, E * 1.04)];
-    const cold = trade(path, { strategy: { ...DEFAULT_STRATEGY, hotRsi: 100 } });
-    const hot = trade(path, { strategy: { ...DEFAULT_STRATEGY, hotRsi: 0 } }); // every bar counts as RSI > threshold
-    const px = (t: ReturnType<typeof trade>) => t.exits.find((x) => x.reason === 'trail' || x.reason === 'breakeven')!.px;
-    expect(px(hot)).toBeGreaterThan(px(cold));
+  it('after one sale, a close ≤ floor sells the rest of the 9 parts at the next open', () => {
+    // first RSI bar closes 1.2 → floor 1.1; bar 2 closes 1.15 (holds), bar 3 closes 1.08 ≤ 1.1
+    const rows: [number, number, number][] = [[1, 0.99, 1], [1, 0.99, 1.2], [1.2, 1.1, 1.15], [1.15, 1.05, 1.08], [1.07, 1.06, 1.07], [1.07, 1.06, 1.07]];
+    const t = sim(rows, [null, 85, null, null, null, null]);
+    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+    expect(t.legs[1]).toMatchObject({ idx: 4, px: 1.07 }); // close 1.08 ≤ floor at bar 3 → open of bar 4
+    expect(t.legs[1].frac).toBeCloseTo(0.8, 12);
   });
 });
 
-describe('rule: time stop — T1 not reached within 24 h → sell everything', () => {
-  it('sells all pieces, moonbag included, at the close of bar 288 (5m)', () => {
-    const flat = Array.from({ length: 300 }, () => bar(E, E * 1.005, E * 0.995, E));
-    const t = trade(flat);
-    expect(t.exits.every((x) => x.reason === 'time')).toBe(true);
-    expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1, 12);
-    expect(t.exitIdx - t.entryIdx + 1).toBe(288);
+describe('rule: stop at entry × (1 − stop) on the bar low, no waiting for the close (backtest)', () => {
+  it('a low touching −50% sells the rest at the stop price even if the bar closes higher', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.5, 0.9], [0.9, 0.89, 0.9]], [null, null, null]);
+    expect(kinds(t.legs)).toEqual(['stop', 'moonbag']);
+    expect(t.legs[0]).toMatchObject({ idx: 1, px: 0.5 });
+    expect(t.legs[0].frac).toBeCloseTo(0.9, 12);
+  });
+  it('a low just above the stop does not trigger it', () => {
+    expect(kinds(sim([[1, 0.99, 1], [1, 0.5001, 0.9], [0.9, 0.89, 0.9]], [null, null, null]).legs)).toEqual(['eod', 'moonbag']);
+  });
+  it('a gap through the stop fills at the open', () => {
+    const t = sim([[1, 0.99, 1], [0.4, 0.35, 0.38], [0.38, 0.37, 0.38]], [null, null, null]);
+    expect(t.legs[0]).toMatchObject({ reason: 'gap', px: 0.4 });
+  });
+  it('the stop is checked before the bar\'s RSI sale', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.45, 1.3], [1.3, 1.2, 1.3]], [null, 95, null]);
+    expect(kinds(t.legs)).toEqual(['stop', 'moonbag']);
+  });
+  it('a different stop setting moves the stop', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.79, 0.9], [0.9, 0.89, 0.9]], [null, null, null], 0.2);
+    expect(t.legs[0]).toMatchObject({ reason: 'stop', px: 0.8 });
   });
 });
 
-describe('rule: one bar touching both SL and a target counts as SL', () => {
-  it('before T1: SL on the whole position (moonbag too), no T1 sale', () => {
-    const t = trade([ENTRY_BAR, bar(E, E * 1.5, E * 0.5, E)]);
-    expect(t.exits.every((x) => x.reason === 'stop')).toBe(true);
-    expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1, 12);
-    expect(t.exits[0].px).toBeCloseTo(t.sl, 9);
-  });
+describe('rule: live exit status follows the button presses (owner, 28 Nov)', () => {
+  const B = 900;
+  const T0 = 1_699_981_200;
+  /** 15m candles from [low, close] pairs; the last one is forming */
+  const live = (rows: [number, number][]) => rows.map(([l, c], i) => ({ t: T0 + i * B, o: c, h: c, l, c, v: 1 }));
+  const held = (soldT: number[] = [], firstSalePx?: number) => ({ entry: 1, entryT: T0 + 30, soldT, ...(firstSalePx ? { firstSalePx } : {}) });
+  const rsiAt = (n: number, hot: number[]) => Array.from({ length: n }, (_, i) => (hot.includes(i) ? 85 : 50));
 
-  it('after T1: the breakeven stop beats T2 in the same bar', () => {
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.031, E * 1.035), bar(E * 1.035, T(3), E * 1.0, E * 1.2)],
-      { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 50 } });
-    expect(rungs(t).slice(0, 2)).toEqual(['T1', 'breakeven']);
+  it('Sell 1/10: an RSI > 80 bar that closed after the last press; several before a press still show one Sell 1/10', () => {
+    const cs = live([[0.99, 1], [1, 1.2], [1.1, 1.3], [1.2, 1.4], [1.3, 1.4]]);
+    const s = exitStatus(cs, rsiAt(5, [1, 2, 3]), held(), 0.5);
+    expect(s.pending).toMatchObject({ kind: 'sell1', t: cs[1].t, rsi: 85 });
+    // pressed Sold during bar 4: bars 1–3 closed before the press → nothing pending
+    expect(exitStatus(cs, rsiAt(5, [1, 2, 3]), held([cs[4].t + 60]), 0.5).pending).toBeNull();
+    // pressed during bar 3: bar 3 closes after the press with RSI > 80 → a new Sell 1/10
+    expect(exitStatus(cs, rsiAt(5, [1, 2, 3]), held([cs[3].t + 60]), 0.5).pending).toMatchObject({ kind: 'sell1', t: cs[3].t });
+  });
+  it('the forming bar\'s RSI never counts (closed bars only)', () => {
+    const cs = live([[0.99, 1], [1, 1.1], [1, 1.2]]);
+    expect(exitStatus(cs, rsiAt(3, [2]), held(), 0.5).pending).toBeNull();
+  });
+  it('after 9 presses no Sell 1/10 is shown', () => {
+    const cs = live([[0.99, 1.02], [1, 1.5], [1.4, 1.6]]);
+    const nine = Array.from({ length: 9 }, () => T0 + 31);
+    expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).pending).toBeNull();
+    expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).sold).toBe(9);
+  });
+  it('Sell All at the floor only once a sale was pressed, and it stays until Closed', () => {
+    const cs = live([[0.99, 1.02], [0.95, 0.98], [0.97, 1.05], [1, 1.1]]);
+    expect(exitStatus(cs, rsiAt(4, []), held(), 0.5).pending).toBeNull(); // close 0.98 ≤ entry but nothing sold
+    expect(exitStatus(cs, rsiAt(4, []), held(), 0.5).floor).toBeNull();
+    const s = exitStatus(cs, rsiAt(4, []), held([T0 + 60], 1.01), 0.5); // pressed Sold 10% at 1.01 during bar 0 → floor 1.005
+    expect(s.pending).toMatchObject({ kind: 'sellAll', t: cs[1].t }); // bar 1 closed ≤ floor after the sale; price back up does not clear it
+    expect(s.floor).toBeCloseTo(1.005, 12);
+  });
+  it('live floor: the price at the first Sold 10% press; close 1.31 keeps holding, close 1.30 → Sell All; a later press does not move it', () => {
+    const first = T0 + 2 * B + 60; // Sold 10% at 1.6 during bar 2 → floor 1.3
+    const holdRows: [number, number][] = [[0.99, 1], [1, 1.6], [1.5, 1.31], [1.3, 1.4]];
+    const hold = exitStatus(live(holdRows), rsiAt(4, []), held([first], 1.6), 0.5);
+    expect(hold.pending).toBeNull();
+    expect(hold.floor).toBeCloseTo(1.3, 12);
+    const cs = live([[0.99, 1], [1, 1.6], [1.5, 1.31], [1.29, 1.3], [1.3, 1.4]]);
+    expect(exitStatus(cs, rsiAt(5, []), held([first], 1.6), 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[3].t });
+    // a second press at 2.0 keeps the floor at 1.3 (toHeld passes only the first press price)
+    const two = toHeld({ id: 'x', chain: 'solana', pair: 'P', symbol: 'X', entry: 1, entryT: (T0 + 30) * 1000, sold: [{ t: first * 1000, px: 1.6 }, { t: (first + B) * 1000, px: 2.0 }], undo: null });
+    expect(two.firstSalePx).toBe(1.6);
+    const s2 = exitStatus(cs, rsiAt(5, []), two, 0.5);
+    expect(s2.floor).toBeCloseTo(1.3, 12);
+    expect(s2.pending).toMatchObject({ kind: 'sellAll', t: cs[3].t });
+  });
+  it('Stop Hit on the low, the forming bar included, and it stays until Closed; it outranks the others', () => {
+    const cs = live([[0.99, 1], [1.1, 1.3], [0.49, 1.2]]);
+    expect(exitStatus(cs, rsiAt(3, [1]), held([T0 + 60]), 0.5).pending).toMatchObject({ kind: 'stop', t: cs[2].t });
+    expect(exitStatus(live([[0.99, 1], [0.5, 0.9], [0.9, 1.2], [1.2, 1.3]]), rsiAt(4, []), held(), 0.5).pending?.kind).toBe('stop');
+    expect(exitStatus(cs, rsiAt(3, []), held(), 0.6).pending).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
   });
 });
 
-describe('rule: a moved stop applies from the next bar, not the bar that moved it', () => {
-  it('breakeven set by the T1 bar is not hit inside that bar', () => {
-    // T1 bar dips to entry (below breakeven, above the first SL)
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.0, E * 1.1), bar(E * 1.1, E * 1.12, E * 1.02, E * 1.05)],
-      { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 50 } });
-    expect(rungs(t).slice(0, 2)).toEqual(['T1', 'breakeven']);
-    expect(t.exits[1].idx).toBe(t.exits[0].idx + 1);
-  });
-
-  it('a trail raised by a bar close is only checked from the following bar', () => {
-    const t = trade([ENTRY_BAR, bar(E, T(1.6), E * 1.0, E * 1.1), bar(E * 1.1, E * 1.12, E * 1.02, E * 1.05)],
-      { strategy: { ...DEFAULT_STRATEGY, trailAtrMult: 0.1 } });
-    expect(rungs(t).slice(0, 2)).toEqual(['T1', 'trail']);
-    expect(t.exits[1].idx).toBe(t.exits[0].idx + 1);
-    expect(t.exits[1].px).toBeGreaterThan(E * 1.05);
-  });
-});
-
-describe('rule: ladder settings must add up to 100%', () => {
-  it('8 rungs, R rising, total (moonbag included) = 100% — anything else is refused', () => {
-    const L = DEFAULT_STRATEGY.ladder;
-    expect(ladderProblem(L, 0.1)).toBeNull();
-    expect(ladderProblem(L, 0.2)).toMatch(/100%/);
-    expect(ladderProblem(L.slice(0, 7), 0.2)).toMatch(/8/);
-    expect(ladderProblem([{ r: 3, frac: 0.2 }, ...L.slice(1)], 0.1)).toMatch(/เพิ่มขึ้น/);
-    expect(ladderProblem(L.map((x, i) => (i === 0 ? { ...x, frac: -0.1 } : x)), 0.4)).toMatch(/ติดลบ/);
-  });
-
-  it('a stored ladder that breaks the rules falls back to the default (never a half-edited ladder)', () => {
-    const bad = normalizeSettings({ strategy: { ladder: DEFAULT_STRATEGY.ladder.map((x) => ({ ...x, frac: 0.2 })), moonbagFrac: 0.1 } });
-    expect(bad.strategy.ladder).toEqual(DEFAULT_STRATEGY.ladder);
-    const custom = DEFAULT_STRATEGY.ladder.map((x, i) => (i === 0 ? { r: 1, frac: 0.25 } : x));
-    const ok = normalizeSettings({ strategy: { ladder: custom, moonbagFrac: 0.05 } });
-    expect(ok.strategy.ladder[0]).toEqual({ r: 1, frac: 0.25 });
-    expect(ok.strategy.moonbagFrac).toBe(0.05);
-  });
-});
-
-describe('rule: backtest compares the 9-piece ladder with the old 3-stage ladder, fixed TP and random; ≥ 30 trades to conclude', () => {
-  it('reports ladder 9 (main), ladder 3, TP 1.5R / 3R, breakout and a random baseline', () => {
-    const r = runBacktest(parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json')), cfg({ tfSec: 900 }));
-    expect(r.results.map((x) => x.key)).toEqual(['ladder', 'ladder3', 'fixedTp', 'breakout']);
+describe('rule: backtest — the day\'s Drop signal, fill at the next open, independent trades', () => {
+  it('fills at the open after the signal bar and reports one result with a random baseline', () => {
+    const r = runBacktest(swingSeries(), cfg());
+    expect(r.results.map((x) => x.key)).toEqual(['drop']);
+    const t = r.results[0].trades[0];
+    expect(t.entryIdx).toBe(t.signalIdx + 1);
     expect(r.random).not.toBeNull();
+    expect(new Set(r.results[0].trades.map((x) => Math.floor((x.entryT - 900 + 25200) / 86400))).size).toBe(r.results[0].trades.length); // one per day
   });
-
-  it('the old 3-stage ladder keeps its own fixed rules: ⅓ at 1.5R net, ⅓ at +30%, trail 3 ATR', () => {
-    expect(LADDER3).toEqual({ stage1R: 1.5, stage1Frac: 1 / 3, stage2Gain: 0.3, stage2Frac: 1 / 3, trailAtrMult: 3 });
-  });
-
   it(`fewer than ${MIN_TRADES} trades → no conclusion`, () => {
     expect(MIN_TRADES).toBe(30);
-    const r = runBacktest(parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json')), cfg({ tfSec: 900 }));
+    const r = runBacktest(swingSeries(), cfg());
     const n = r.results[0].stats.trades;
-    if (n > 0 && n < MIN_TRADES) expect(r.verdict).toContain(`ต้อง ≥ ${MIN_TRADES}`);
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThan(MIN_TRADES);
+    expect(r.verdict).toContain(`ต้อง ≥ ${MIN_TRADES}`);
+  });
+  it('net return uses the fixed cost on both legs', () => {
+    expect(netReturn(1, [{ px: 1, frac: 1 }], COST)).toBeCloseTo(0.985 / 1.015 - 1, 12);
+  });
+});
+
+// ---------- v0.3 §10: boundaries and copy ----------
+
+describe('rule: Drop 15m thresholds are exact (12.99 / 13.00 / 13.01%, 8.99 / 9.00 / 9.01%)', () => {
+  /** 400 closes at 1, then bar 399 at `x`, with the 24h reference at `ref24` */
+  const at = (x: number, ref24 = 1) => {
+    const c = Array(400).fill(1);
+    for (let i = 399 - 96; i < 399; i++) c[i] = ref24;
+    c[399] = x;
+    return dropAt(c, 399)!.hit;
+  };
+  it('vs 3 days ago: 12.99% below → no, 13.00% → yes, 13.01% → yes (24h condition met)', () => {
+    expect(at(1 - 0.1299, 1)).toBe(false);
+    expect(at(1 - 0.13, 1)).toBe(true);
+    expect(at(1 - 0.1301, 1)).toBe(true);
+  });
+  it('vs 24h ago: 8.99% below → no, 9.00% → yes, 9.01% → yes (3-day condition met)', () => {
+    const ref24 = 0.8; // 3 days ago is 1.0, so −13% is passed by any value ≤ 0.87
+    expect(at(ref24 * (1 - 0.0899), ref24)).toBe(false);
+    expect(at(ref24 * (1 - 0.09), ref24)).toBe(true);
+    expect(at(ref24 * (1 - 0.0901), ref24)).toBe(true);
+  });
+});
+
+describe('rule: one signal per day by the Asia/Bangkok calendar', () => {
+  const n = 5 * 96;
+  const series = (from: number) => {
+    const closes = Array.from({ length: n }, (_, i) => (i < from ? 1 : 0.8));
+    return candlesFrom(closes, { step: 900, t0: BKK_T0 });
+  };
+  it('23:45 and 00:00 Bangkok are two days → two signals', () => {
+    const cs = series(4 * 96 - 1);
+    expect(daySignals(cs.map((x) => x.t), cs.map((x) => x.c))).toEqual([4 * 96 - 1, 4 * 96]);
+  });
+  it('UTC midnight (07:00 Bangkok) does not start a new day → one signal', () => {
+    const cs = series(4 * 96 + 27); // 06:45 Bangkok = 23:45 UTC
+    expect(new Date(cs[4 * 96 + 28].t * 1000).toISOString()).toMatch(/T00:00:00/); // 07:00 Bangkok
+    expect(daySignals(cs.map((x) => x.t), cs.map((x) => x.c))).toEqual([4 * 96 + 27]);
+  });
+});
+
+describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middle dot', () => {
+  it('every word the card can show', () => {
+    const words = [
+      ...Object.values(VERDICT).map((v) => v.word), ...Object.values(PENDING).map((v) => v.word), ...Object.values(ACTION_LABEL),
+      ...TOGGLE_ROWS.map(([, l]) => l), 'Buy below', 'Entry price', '3d / 24h', 'Stop', 'Floor', 'Next sell', 'Sell 10%', 'Safety', 'Passed',
+      'RSI > 80', 'Drop 15m', 'Watching full', 'Confirm', 'Cancel', 'On', 'Off',
+    ];
+    for (const w of words) {
+      expect(w).not.toMatch(/\p{Extended_Pictographic}/u);
+      expect(w).not.toContain('·');
+      expect((w.match(/\b[A-Z]{3,}\b/g) ?? []).filter((x) => x !== 'RSI')).toEqual([]);
+    }
+    expect(Object.values(VERDICT).map((v) => v.word)).toEqual(['Entry', 'Wait', 'Holding', 'No trade', 'Incomplete data']);
+    expect(Object.values(PENDING).map((v) => v.word)).toEqual(['Sell 10%', 'Sell All', 'Stop Hit']);
   });
 });
 
@@ -218,6 +293,7 @@ function mkPair(over: Partial<DexPair> = {}): DexPair {
   return {
     chainId: 'solana', dexId: 'pumpswap', pairAddress: 'POOL1111111111111111111111111111111',
     baseToken: { address: 'TOKEN111111111111111111111111111111', name: 'T', symbol: 'T' },
+    quoteToken: { address: 'So11111111111111111111111111111111111111112', name: 'Wrapped SOL', symbol: 'SOL' },
     priceUsd: '0.001', txns: { h24: { buys: 500, sells: 400 }, h1: { buys: 20, sells: 20 } },
     liquidity: { usd: 50_000 }, marketCap: 300_000, pairCreatedAt: Date.now() - 48 * 3.6e6,
     info: { socials: [{ type: 'twitter', url: 'https://x.com/t' }] },
@@ -225,64 +301,41 @@ function mkPair(over: Partial<DexPair> = {}): DexPair {
   };
 }
 const ctxOf = (pair: DexPair): PoolContext => ({ pair, totalLiq: pair.liquidity?.usd || 0, poolCount: 1, others: 0 });
-const cleanHp = { data: { honeypotResult: { isHoneypot: false }, simulationResult: { buyTax: 0, sellTax: 0 } } };
-const cleanRug = (markets: unknown[]) => ({
-  full: true,
-  data: { mintAuthority: null, freezeAuthority: null, rugged: false, risks: [], topHolders: [{ address: 'H1', pct: 3 }], markets },
-}) as Parameters<typeof safetyChecks>[1];
-
-const series = pullbackSeries();
-const chart = analyzeChart(series, '5m', { nowSec: series[series.length - 1].t + 60, costPerLegFrac: COST });
+const series = dropSeries();
+const chart = analyzeChart(series, { nowSec: series[series.length - 1].t + 60 });
 const PASS: CheckItem[] = [{ label: 'ok', status: 'pass', detail: '' }];
-const lpUnknownOnly = (items: CheckItem[]) =>
-  items.map((x) => (x.label === 'LP ล็อก / เผา' ? x : { ...x, status: 'pass' as const }));
 
-describe('rule: EVM coins and concentrated pools top out at 🟡', () => {
-  it('the test chart is a clean setup (✅ with all checks passing)', () => {
-    expect(chart.setup).toBeTruthy();
-    expect(decide(PASS, chart, 48, []).cls).toBe('go');
+describe('rule: six filters on Dexscreener data only (v0.3 spec §1)', () => {
+  it('the test chart is a clean Drop signal (✅ with all checks passing)', () => {
+    expect(chart.entry).toBe(true);
+    expect(decide(PASS, chart).cls).toBe('go');
   });
-
-  it.each(['ethereum', 'bsc', 'base'])('EVM (%s): LP is ❔ and the best verdict is 🟡', (chainId) => {
-    const items = safetyChecks(ctxOf(mkPair({ chainId, dexId: 'uniswap' })), null, cleanHp, 48);
-    expect(items.find((x) => x.label === 'LP ล็อก / เผา')?.status).toBe('unknown');
-    expect(decide(items, chart, 48, []).cls).toBe('caution');
-    // even if every other check passed
-    expect(decide(lpUnknownOnly(items), chart, 48, []).cls).toBe('caution');
+  it('a clean coin: six passing items, no other source asked', () => {
+    const items = safetyChecks(ctxOf(mkPair()), 5 * 24);
+    expect(items.map((x) => x.ui?.name)).toEqual(['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']);
+    expect(items.every((x) => x.status === 'pass')).toBe(true);
+    expect(decide(items, chart).cls).toBe('go');
   });
-
-  it.each([
-    ['orca', ['wp']],
-    ['meteora', ['DLMM']],
-    ['raydium', ['CLMM']],
-    ['meteora', ['DYN2']],
-  ])('concentrated pool (%s %s): LP is ❔ and the best verdict is 🟡', (dexId, labels) => {
-    const items = safetyChecks(ctxOf(mkPair({ dexId, labels })), cleanRug([]), null, 48);
-    expect(items.find((x) => x.label === 'LP ล็อก / เผา')?.status).toBe('unknown');
-    expect(decide(lpUnknownOnly(items), chart, 48, []).cls).toBe('caution');
+  it('any filter fail → ❌ (No trade), overriding a clean setup', () => {
+    const fails: [Partial<DexPair>, number][] = [
+      [{ baseToken: { address: 'x', name: 'USD Coin', symbol: 'USDC' } }, 120],
+      [{ quoteToken: { address: 'q', name: 'Jupiter', symbol: 'JUP' } }, 120],
+      [{}, 95.9],
+      [{ liquidity: { usd: 4999 } }, 120],
+      [{ liquidity: { usd: 10_000 }, marketCap: 1e6 }, 120],
+      [{ txns: { h24: { buys: 31, sells: 0 } } }, 120],
+    ];
+    for (const [over, ageH] of fails) expect(decide(safetyChecks(ctxOf(mkPair(over)), ageH), chart).cls).toBe('no');
   });
-
-  it('🟡 title says caution, not a position size', () => {
-    expect(decide([{ label: 'LP', status: 'unknown', detail: '' }], chart, 48, []).title).toBe('🟡 เข้าได้ — มีข้อควรระวัง');
+  it('pool younger than 4 days is a fail (no more "< 2 h → wait"), unknown age is ❔', () => {
+    expect(safetyChecks(ctxOf(mkPair()), 1).find((x) => x.ui?.name === 'Pool age')?.ui?.reason).toBe('Pool < 4d');
+    expect(safetyChecks(ctxOf(mkPair()), Infinity).find((x) => x.ui?.name === 'Pool age')?.status).toBe('unknown');
+    expect(decide(safetyChecks(ctxOf(mkPair()), Infinity), chart).cls).not.toBe('go');
   });
-});
-
-describe('rule: pool younger than 2h → ⏳ always', () => {
-  it.each([0, 0.5, 1, 1.99])('age %sh with a clean setup → ⏳', (ageH) => {
-    expect(decide(PASS, chart, ageH, []).cls).toBe('wait');
-    expect(decide([{ label: 'x', status: 'warn', detail: '' }], chart, ageH, []).cls).toBe('wait');
-  });
-  it('never ✅/🟡 under 2h (a safety fail still shows ❌)', () => {
-    for (const ageH of [0, 1, 1.99]) {
-      expect(['go', 'caution']).not.toContain(decide(PASS, chart, ageH, []).cls);
-      expect(decide([{ label: 'x', status: 'fail', detail: '' }], chart, ageH, []).cls).toBe('no');
+  it('missing data is ❔ and never ✅', () => {
+    for (const over of [{ quoteToken: undefined }, { marketCap: undefined, fdv: undefined }, { txns: {} }] as Partial<DexPair>[]) {
+      expect(decide(safetyChecks(ctxOf(mkPair(over)), 120), chart).cls).not.toBe('go');
     }
-  });
-  it('the boundary is exactly 2h, and auto TF fetches no chart below it', () => {
-    expect(MIN_AGE_HOURS).toBe(2);
-    expect(decide(PASS, chart, 2, []).cls).toBe('go');
-    expect(pickTF(1.99)).toBeNull();
-    expect(pickTF(2)).not.toBeNull();
   });
 });
 
@@ -294,39 +347,34 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     expect(Object.keys(normalizeSettings({ positionUsd: 500 }))).not.toContain('positionUsd');
   });
 
-  it('the plan is in % and R only', () => {
-    const p = ladderPlan(1, 0.95, 0.02, 300, COST, DEFAULT_STRATEGY);
-    for (const k of Object.keys(p)) expect(k).not.toMatch(/usd|size/i);
+  it('the exit status is in prices and parts only', () => {
+    const s = exitStatus([{ t: 0, o: 1, h: 1, l: 1, c: 1, v: 1 }, { t: 900, o: 1, h: 1, l: 1, c: 1, v: 1 }], [null, null], { entry: 1, entryT: 0, soldT: [] }, 0.5);
+    for (const k of Object.keys(s)) expect(k).not.toMatch(/usd|size/i);
   });
 
   it('the safety checklist has no liquidity-vs-position check (the $5K floor stays)', () => {
-    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 6000 } })), cleanRug([]), null, 48);
+    const items = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 6000 }, marketCap: 100_000 })), 120);
     expect(items.map((x) => x.label).join('|')).not.toContain('ขนาดไม้');
     expect(items.find((x) => x.label === 'สภาพคล่อง')?.status).toBe('pass');
-    const thin = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 4999 } })), cleanRug([]), null, 48);
+    const thin = safetyChecks(ctxOf(mkPair({ liquidity: { usd: 4999 } })), 120);
     expect(thin.find((x) => x.label === 'สภาพคล่อง')?.status).toBe('fail');
   });
 
   it('the settings tab has no position-size field', () => {
     const root = document.createElement('div');
-    const out = renderSettingsTab(DEFAULT_SETTINGS, async () => {});
-    root.append(...(Array.isArray(out) ? out : [out]).filter((x): x is Node => x instanceof Node));
+    root.append(settingsView({ open() {}, refresh() {}, setTheme() {} }).root);
     expect(root.querySelectorAll('input').length).toBeGreaterThan(0);
     expect(root.textContent).not.toMatch(/ขนาดไม้|USD/);
   });
 
-  it('the chart overlay shows loss in % / R only, and a far SL is only a "Stop distance Over 30%" warning', () => {
+  it('the chart overlay shows prices and % only', () => {
     const ctx = pickPool(fixture('dex-tokens-pumpswap.json').pairs)!;
-    const far = { ...chart, plan: ladderPlan(1, 0.5, 0.05, 300, COST, DEFAULT_STRATEGY) };
     const r: FullResult = {
-      ctx, ageH: 48, safety: PASS, tfKey: '5m', tfAuto: true, chart: far, mflags: [], mflagShort: [], missing: [], asOf: {},
-      verdict: decide(PASS, chart, 48, []), candleSource: 'geckoterminal', chartScale: null,
+      ctx, ageH: 120, safety: PASS, tfKey: '15m', stopFrac: 0.5, chart, missing: [], asOf: {},
+      verdict: decide(PASS, chart), candleSource: 'geckoterminal', chartScale: null, trade: null, exit: null, watchId: null, closedHere: [], displayUnit: 'price',
     };
     const rows = [...tableModel(r).rows, ...expandedRows(r)];
     const text = rows.map((x) => `${x.label} ${x.value} ${x.extra ?? ''}`).join('\n');
-    expect(rows.find((x) => x.label === 'Stop')?.extra).toBe('\u221250.5%');
-    expect(text).toMatch(/1R with costs \u2212\d+\.\d%/);
-    expect(rows.find((x) => x.label === 'Stop distance')?.value).toBe('Over 30%');
     expect(text).not.toMatch(/\$|USD|size|ขนาดไม้/i);
   });
 
@@ -352,7 +400,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
   });
 
   it('the backtest uses the fixed cost per leg only and says size slippage is not included', () => {
-    const r = runBacktest(pullbackSeries(), cfg());
+    const r = runBacktest(swingSeries(), cfg());
     expect(r.legCostPct).toBe(COST * 100);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
     expect(DEFAULT_SETTINGS.costPerLegPct).toBe(1.5);
@@ -362,8 +410,8 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
 // ---------- random baseline ----------
 
 describe('rule: random baseline is reproducible from its seed', () => {
-  const cs = parseGtOhlcv(fixture('gt-ohlcv-pumpswap-15m.json'));
-  const run = (seed: number) => runBacktest(cs, cfg({ tfSec: 900, seed, randomRuns: 100 })).random;
+  const cs = swingSeries();
+  const run = (seed: number) => runBacktest(cs, cfg({ seed, randomRuns: 100 })).random;
 
   it('same seed → identical result, regardless of runs in between', () => {
     const a = run(42);
@@ -380,7 +428,7 @@ describe('rule: random baseline is reproducible from its seed', () => {
   });
 
   it('defaults to a fixed seed when none is given', () => {
-    const noSeed = () => runBacktest(cs, { ...cfg({ tfSec: 900, randomRuns: 100 }), seed: undefined }).random;
+    const noSeed = () => runBacktest(cs, { ...cfg({ randomRuns: 100 }), seed: undefined }).random;
     expect(noSeed()).toEqual(noSeed());
     expect(noSeed()).toEqual(run(42));
   });
