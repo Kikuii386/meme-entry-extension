@@ -4,6 +4,7 @@ import type { DiagInfo } from './diag';
 import type { WatchItem } from './watch';
 import type { UserTrade } from './trades';
 import type { TradeAction, TradeOutcome } from '../background/trades';
+import type { BackupResult, BackupView, RestoreOutcome } from '../background/backup';
 
 /** what the popup sees of the Telegram setup (the token only masked) */
 export interface TelegramView {
@@ -48,6 +49,11 @@ export type Request =
   | { type: 'tg:get' }
   | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
   | { type: 'tg:test' }
+  | { type: 'backup:get' }
+  | { type: 'backup:save'; url?: string; key?: string }
+  | { type: 'backup:now' }
+  | { type: 'backup:preview' }
+  | { type: 'backup:restore'; savedAt: number }
   | { type: 'wl:bulkAdd'; text: string }
   | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean } }
   | { type: 'wl:remove'; id: string }
@@ -71,6 +77,10 @@ export type ResultOf<R extends Request['type']> =
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
   R extends 'tg:get' | 'tg:save' | 'tg:test' ? TelegramView :
+  R extends 'backup:get' | 'backup:save' ? BackupView :
+  R extends 'backup:now' ? BackupResult & { view: BackupView } :
+  R extends 'backup:preview' ? { savedAt: number; summary: string } :
+  R extends 'backup:restore' ? RestoreOutcome :
   R extends 'diag:get' ? DiagInfo :
   unknown;
 

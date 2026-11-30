@@ -1,4 +1,4 @@
-// Settings page (side-panel spec §5, Settings.dc.html): Trading · Chart · Appearance · Telegram (last),
+// Settings page (side-panel spec §5, Settings.dc.html): Trading · Chart · Appearance · Backup · Telegram (last),
 // then Diagnostics / About as sub-pages with Back. The form is built once; update() sets values and
 // states in place and never overwrites a field the user is typing in.
 import { TOGGLE_ROWS } from '../../content/overlay';
@@ -11,6 +11,7 @@ import { LIMITATIONS } from '../../core/safety';
 import type { View } from '../shell';
 import { errText, S, saveSettings, saveToggles, type SubPage } from '../store';
 import { field, section, segmented, switchRow, text, titleRow } from '../ui';
+import { backupLine } from '../model';
 
 /** "50%", "50", " 50 % " → 50 (clamped to the stop limits); NaN when it isn't a number */
 export function parseStopPct(v: string): number {
@@ -82,11 +83,75 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     a.refresh();
   }
 
+  // ---- Backup (v0.4.2): URL and key masked like the bot token; Back up now / Restore with a confirm step ----
+  const bkUrl = h('input', { type: 'text', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false', inputmode: 'url' } });
+  const bkKey = h('input', { type: 'password', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false' } });
+  const bkLine = h('p', { class: 'note', attrs: { 'aria-live': 'polite' } });
+  const bkErr = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
+  const bkMsg = h('p', { class: 'note' });
+  const bkSave = (p: { url?: string; key?: string }) =>
+    send({ type: 'backup:save', ...p }).then((v) => { S.backup = v; S.bkError = ''; a.refresh(); }, (e: unknown) => { S.bkError = errText(e); a.refresh(); });
+  for (const [input, k] of [[bkUrl, 'url'], [bkKey, 'key']] as const) {
+    input.addEventListener('change', () => {
+      const v = input.value.trim();
+      if (!v) return;
+      input.value = '';
+      void bkSave({ [k]: v });
+    });
+  }
+  const bkNow = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void backUpNow() } });
+  const bkRestore = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void checkRestore() } });
+  const bkSummary = h('p', { class: 'note' });
+  const bkYes = h('button', { type: 'button', class: 'fill', on: { click: () => void doRestore() } }, 'Restore');
+  const bkNo = h('button', { type: 'button', class: 'ghost', on: { click: () => { S.bkConfirm = null; a.refresh(); } } }, 'Cancel');
+  const bkConfirm = h('div', { class: 'bk-confirm', attrs: { role: 'group', 'aria-label': 'Restore from backup' } }, bkSummary, h('div', { class: 'row' }, bkNo, bkYes));
+  async function busy(kind: typeof S.bkBusy, fn: () => Promise<void>): Promise<void> {
+    if (S.bkBusy !== 'idle') return;
+    S.bkBusy = kind;
+    S.bkError = '';
+    S.bkMsg = '';
+    a.refresh();
+    try {
+      await fn();
+    } catch (e) {
+      S.bkError = errText(e);
+    }
+    S.bkBusy = 'idle';
+    a.refresh();
+  }
+  const backUpNow = () => busy('saving', async () => {
+    const r = await send({ type: 'backup:now' });
+    S.backup = r.view;
+  });
+  const checkRestore = () => busy('checking', async () => {
+    S.bkConfirm = null;
+    S.bkConfirm = await send({ type: 'backup:preview' });
+  });
+  const doRestore = () => {
+    const c = S.bkConfirm;
+    if (!c) return Promise.resolve();
+    return busy('restoring', async () => {
+      try {
+        const r = await send({ type: 'backup:restore', savedAt: c.savedAt });
+        const parts = [`Restored ${r.trades} trade${r.trades === 1 ? '' : 's'}, ${r.closed} closed, ${r.watching} watching`];
+        if (r.watchFull) parts.push(`${r.watchFull} not added, Watching is full`);
+        if (r.tokenMissing) parts.push('Enter the bot token again');
+        S.bkMsg = parts.join('. ');
+      } finally {
+        S.bkConfirm = null;
+      }
+    });
+  };
+
   const root = h('div', { class: 'page settings' },
     titleRow('Settings'),
     section('Trading', field('stop', 'Stop loss', stop), h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Show values as'), unit.el)),
     section('Chart', chart.map((c) => c.sw.el)),
     section('Appearance', h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Theme'), theme.el)),
+    section('Backup',
+      field('bk-url', 'Backup URL', bkUrl),
+      field('bk-key', 'Backup key', bkKey, bkLine),
+      h('div', { class: 'field bk-btns' }, bkNow, bkRestore, bkConfirm, bkMsg, bkErr)),
     section('Telegram',
       field('token', 'Bot token', token),
       field('chat', 'Group chat ID', chat, topic),
@@ -112,9 +177,29 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     test.disabled = !S.tg?.ready;
     text(tgErr, S.tgError);
     tgErr.hidden = !S.tgError;
+
+    const b = S.backup;
+    bkUrl.placeholder = b?.url || 'https://script.google.com/macros/s/…/exec';
+    bkKey.placeholder = b?.key || 'Backup key';
+    const line = backupLine(b);
+    text(bkLine, line.text);
+    bkLine.className = `note ${line.tone === 'muted' ? '' : line.tone}`.trim();
+    bkLine.hidden = !b?.set || !line.text;
+    text(bkNow, S.bkBusy === 'saving' ? 'Backing up' : 'Back up now');
+    text(bkRestore, S.bkBusy === 'checking' ? 'Reading backup' : S.bkBusy === 'restoring' ? 'Restoring' : 'Restore from backup');
+    setAttr(bkNow, 'aria-busy', S.bkBusy === 'saving' ? 'true' : 'false');
+    setAttr(bkRestore, 'aria-busy', S.bkBusy === 'checking' || S.bkBusy === 'restoring' ? 'true' : 'false');
+    bkNow.disabled = bkRestore.disabled = !b?.set || S.bkBusy !== 'idle';
+    bkConfirm.hidden = !S.bkConfirm;
+    text(bkSummary, S.bkConfirm ? `Restore ${S.bkConfirm.summary}? Trades and Watching are added, settings are replaced.` : '');
+    bkYes.disabled = S.bkBusy !== 'idle';
+    text(bkMsg, S.bkMsg);
+    bkMsg.hidden = !S.bkMsg;
+    text(bkErr, S.bkError);
+    bkErr.hidden = !S.bkError;
   };
   update();
-  return { root, update, destroy: () => sentTimer && clearTimeout(sentTimer) };
+  return { root, update, destroy: () => { if (sentTimer) clearTimeout(sentTimer); S.bkConfirm = null; S.bkMsg = ''; } };
 }
 
 /** About: the only place for long text (Thai, as before) */
@@ -159,6 +244,7 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
     info.replaceChildren(...[
       h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
       d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
+      d?.backup ? h('p', { class: 'note' }, `Backup ${d.backup.set ? 'set' : 'not set'}  last ok ${d.backup.lastOkAt ? new Date(d.backup.lastOkAt).toLocaleString('en-GB') : 'never'}${d.backup.lastError ? `  last error ${d.backup.lastError}` : ''}`) : null,
     ].filter((x): x is HTMLParagraphElement => !!x));
     log.replaceChildren(...(d?.errors ?? []).map((e) =>
       h('div', { class: 'log-e' }, h('span', { class: 'muted num' }, new Date(e.last).toLocaleString('en-GB')), h('span', null, `${e.source}  ${e.message}${e.count > 1 ? `  ×${e.count}` : ''}`))));

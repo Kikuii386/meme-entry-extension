@@ -24,6 +24,8 @@ export interface DiagInfo {
   cacheEntries: number;
   /** Telegram setup and last send — never the token */
   telegram?: { chatId: string; ready: boolean; sendFromHere: boolean; status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null } };
+  /** Backup set / not set and the last result — never the key or the URL */
+  backup?: { set: boolean; lastOkAt: number | null; lastError: string | null };
   errors: ErrorEntry[];
 }
 
@@ -38,6 +40,7 @@ export function diagText(d: DiagInfo, now = Date.now()): string {
     `meta: ${JSON.stringify(d.meta)}`,
     `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
     `telegram: ${d.telegram ? `ready=${d.telegram.ready} fromHere=${d.telegram.sendFromHere} lastOk=${d.telegram.status.lastOkAt ? iso(d.telegram.status.lastOkAt) : '-'} lastError=${d.telegram.status.lastError ?? '-'}` : '-'}`,
+    `backup: ${d.backup ? `set=${d.backup.set} lastOk=${d.backup.lastOkAt ? iso(d.backup.lastOkAt) : '-'} lastError=${d.backup.lastError ?? '-'}` : '-'}`,
     `errors (${d.errors.length}):`,
     ...d.errors.map((e) => `- ${iso(e.last)} [${e.source}] ${e.message}${e.count > 1 ? ` ×${e.count} (ตั้งแต่ ${iso(e.at)})` : ''}${e.detail ? ` · ${e.detail}` : ''}`),
   ];

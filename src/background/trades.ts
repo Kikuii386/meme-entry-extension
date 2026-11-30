@@ -106,10 +106,20 @@ export async function recentClosed(): Promise<ClosedTrade[]> {
 }
 
 /** keep the newest 50 (oldest drop out) */
-async function trimRecent(): Promise<void> {
+export async function trimRecent(): Promise<void> {
   const list = (await recentClosed()).sort((a, b) => b.closedT - a.closedT);
   const drop = list.slice(RECENT_MAX).map((c) => `${RECENT_PREFIX}${c.id}`);
   if (drop.length) await area().remove(drop);
+}
+
+/** restore: closed trades from a backup into this computer's full history (by tradeId, no duplicates) */
+export function addToHistory(list: ClosedTrade[]): Promise<number> {
+  return locked(async () => {
+    const hist = await closedTrades();
+    const merged = mergeHistory(hist, list);
+    if (merged.length !== hist.length) await safeSet({ [KEYS.history]: merged });
+    return merged.length - hist.length;
+  });
 }
 
 /** merge trades closed on other computers into this computer's full history (by tradeId) */

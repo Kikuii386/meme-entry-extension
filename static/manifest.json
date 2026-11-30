@@ -59,7 +59,9 @@
     "https://dexscreener.com/*",
     "https://api.dexscreener.com/*",
     "https://api.geckoterminal.com/*",
-    "https://api.telegram.org/*"
+    "https://api.telegram.org/*",
+    "https://script.google.com/*",
+    "https://script.googleusercontent.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
