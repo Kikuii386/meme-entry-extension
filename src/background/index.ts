@@ -24,6 +24,11 @@ import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromH
 import { testText } from '../shared/alertText';
 import { samePair } from '../shared/trades';
 import { loadSettings, pruneArrowCaches, syncSet } from './storage';
+import {
+  applyRestore, autoBackup, BACKUP_DAILY, BACKUP_SOON, backupStatus, backupView, ensureDailyBackup, loadBackupConfig, previewRestore,
+  runBackup, saveBackupConfig, scheduleBackup, touchesBackup,
+} from './backup';
+import { backupReady } from '../shared/backup';
 
 const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
 setNotifier(notify);
@@ -43,6 +48,7 @@ const ready: Promise<void> = (async () => {
   await pruneArrowCaches().catch((e) => void logError('startup', e));
   // trades closed on other computers while this one was off
   await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
+  await ensureDailyBackup().catch((e) => void logError('startup', e));
 })();
 
 // ---- keep the MV3 service worker alive while API queues have work ----
@@ -90,6 +96,7 @@ async function diagnostics(): Promise<DiagInfo> {
     queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
     cacheEntries: cache.size,
     telegram: await telegramView().then(({ token: _t, ...rest }) => rest),
+    backup: await Promise.all([loadBackupConfig(), backupStatus()]).then(([c, s]) => ({ set: backupReady(c), lastOkAt: s.lastOkAt, lastError: s.lastError })),
     errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
   };
 }
@@ -157,6 +164,19 @@ async function handle(req: Request): Promise<unknown> {
     case 'tg:test':
       await sendTelegram(testText());
       return telegramView();
+    case 'backup:get':
+      return backupView();
+    case 'backup:save':
+      await saveBackupConfig({ url: req.url, key: req.key });
+      return backupView();
+    case 'backup:now': {
+      const r = await runBackup(true);
+      return { ...r, view: await backupView() };
+    }
+    case 'backup:preview':
+      return previewRestore();
+    case 'backup:restore':
+      return applyRestore(req.savedAt);
     case 'wl:bulkAdd':
       return bulkAdd(req.text);
     case 'wl:update':
@@ -196,6 +216,10 @@ chrome.runtime.onMessage.addListener((req: Request, _sender, sendResponse: (r: R
 
 // ---- watchlist scheduling (alarms survive worker restarts; the handler is idempotent) ----
 chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === BACKUP_SOON || a.name === BACKUP_DAILY) {
+    void ready.then(() => autoBackup());
+    return;
+  }
   if (a.name !== ALARM) return;
   void ready.then(() => {
     void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
@@ -210,6 +234,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
   void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
   if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());
+  // backup 30 s after the last change to what it carries (the alarm handler decides whether this computer writes)
+  if (touchesBackup(changes, area)) void scheduleBackup().catch((e) => void logError('backup', e));
 });
 /** side panel instead of a popup (side-panel spec §1): the toolbar icon opens it */
 function panelOnClick(): void {

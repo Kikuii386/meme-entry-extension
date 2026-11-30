@@ -16,6 +16,8 @@ describe('manifest', () => {
       'https://api.geckoterminal.com/*',
       'https://api.telegram.org/*', // v0.3 spec §7 (agreed with the owner)
       'https://dexscreener.com/*',
+      'https://script.google.com/*', // v0.4.2 backup web app (asked by the owner)
+      'https://script.googleusercontent.com/*', // Apps Script answers through a redirect here
     ]);
   });
 });

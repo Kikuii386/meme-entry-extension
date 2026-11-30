@@ -16,6 +16,9 @@ import { RateQueue, type Priority } from './queue';
 export const queues = {
   dex: new RateQueue('dexscreener', 210, 30_000), // 300/min
   gt: new RateQueue('geckoterminal', GT_GAP_SEC * 1000, 60_000), // ~10/min keyless
+  // backup web app (Apps Script): one call at a time, paused 60 s on 429 — writes are already spaced by the
+  // 30-second alarm and the daily one, so no extra gap
+  backup: new RateQueue('apps-script', 0, 60_000),
 };
 
 export const cache = new TtlCache();

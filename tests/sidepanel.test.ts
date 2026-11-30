@@ -308,8 +308,8 @@ describe('Settings (spec §5)', () => {
 
   it('sections in order, Telegram last; Topic n under the chat id; no card opacity', () => {
     const v = view();
-    expect([...v.root.querySelectorAll('section > h2')].map((x) => x.textContent)).toEqual(['Trading', 'Chart', 'Appearance', 'Telegram']);
-    expect([...v.root.querySelectorAll('label')].map((x) => x.textContent)).toEqual(['Stop loss', 'Bot token', 'Group chat ID']);
+    expect([...v.root.querySelectorAll('section > h2')].map((x) => x.textContent)).toEqual(['Trading', 'Chart', 'Appearance', 'Backup', 'Telegram']);
+    expect([...v.root.querySelectorAll('label')].map((x) => x.textContent)).toEqual(['Stop loss', 'Backup URL', 'Backup key', 'Bot token', 'Group chat ID']);
     expect(v.root.querySelector<HTMLInputElement>('#stop')!.value).toBe('50%');
     expect(v.root.querySelector<HTMLInputElement>('#token')!.type).toBe('password');
     expect(v.root.querySelector<HTMLInputElement>('#token')!.value).toBe('');
@@ -347,9 +347,45 @@ describe('Settings (spec §5)', () => {
     expect(btn.textContent).toBe('Sending test message');
     await new Promise((r) => setTimeout(r, 0));
     expect(btn.textContent).toBe('Send test message');
-    const err = v.root.querySelector('.note.clay')!;
+    const err = [...v.root.querySelectorAll('.note.clay')].at(-1)!; // Telegram is the last section
     expect(err.textContent).toBe('HTTP 400 (api.telegram.org): Bad Request: message thread not found');
     expect((err as HTMLElement).hidden).toBe(false);
+  });
+  it('Backup: masked URL / key, status line, Back up now and Restore with a confirm step', async () => {
+    const bv = { set: true, url: 'script.google.com/…/exec ••••x9Qa', key: '••••••••9f3a', status: { lastOkAt: null, lastError: null, lastErrorAt: null }, stale: false, changed: false };
+    S.backup = bv;
+    S.bkBusy = 'idle';
+    S.bkConfirm = null;
+    S.bkMsg = '';
+    S.bkError = '';
+    (chrome.runtime as unknown as { sendMessage: (m: { type: string }) => Promise<unknown> }).sendMessage = async (m) => {
+      sent.push(m);
+      if (m.type === 'backup:preview') return { ok: true, data: { savedAt: 5, summary: '12 trades, 3 closed, 25 watching, saved 30 Nov 14:20' } };
+      if (m.type === 'backup:restore') return { ok: true, data: { trades: 2, closed: 1, watching: 4, watchFull: 0, tokenMissing: true } };
+      return { ok: true, data: bv };
+    };
+    const v = settingsView({ open() {}, refresh: () => v.update(), setTheme() {} });
+    const url = v.root.querySelector<HTMLInputElement>('#bk-url')!;
+    const key = v.root.querySelector<HTMLInputElement>('#bk-key')!;
+    expect(url.placeholder).toBe('script.google.com/…/exec ••••x9Qa');
+    expect(key.type).toBe('password');
+    expect(key.placeholder).toBe('••••••••9f3a');
+    expect(key.parentElement!.textContent).toContain('Not backed up yet');
+    const btn = (t: string) => [...v.root.querySelectorAll('button')].find((b) => b.textContent === t)!;
+    expect(btn('Back up now').className).toBe('ghost outline');
+    expect(v.root.querySelector<HTMLElement>('.bk-confirm')!.hidden).toBe(true);
+    btn('Restore from backup').click();
+    await new Promise((r) => setTimeout(r, 0));
+    const box = v.root.querySelector<HTMLElement>('.bk-confirm')!;
+    expect(box.hidden).toBe(false);
+    expect(box.textContent).toContain('12 trades, 3 closed, 25 watching, saved 30 Nov 14:20');
+    expect(sent.map((m) => m.type)).toEqual(['backup:preview']); // nothing changed before the confirm
+    btn('Restore').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent.at(-1)).toEqual({ type: 'backup:restore', savedAt: 5 });
+    expect(box.hidden).toBe(true);
+    expect(v.root.textContent).toContain('Restored 2 trades, 1 closed, 4 watching. Enter the bot token again');
+    v.destroy?.();
   });
   it('stop loss input: "45%", "45", out of range clamped', () => {
     expect(parseStopPct('45%')).toBe(45);

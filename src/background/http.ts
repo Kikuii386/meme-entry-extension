@@ -58,6 +58,11 @@ export function postJSON(url: string, body: unknown, timeoutMs = TIMEOUT_MS): Pr
   return fetchJSON(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, timeoutMs);
 }
 
+/** POST JSON as text/plain (a "simple" request: no preflight; Apps Script reads the raw body) */
+export function postText(url: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+  return fetchJSON(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'text/plain;charset=utf-8' } }, timeoutMs);
+}
+
 async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);

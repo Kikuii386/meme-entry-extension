@@ -7,6 +7,7 @@ import { TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { chainName, pairLink } from '../shared/alertText';
 import type { HoldState, PopupState } from '../shared/messages';
+import type { BackupView } from '../background/backup';
 import { tradeResult } from '../shared/trades';
 
 export type Tone = 'moss' | 'clay' | 'ochre' | 'muted' | null;
@@ -197,6 +198,22 @@ export const costNote = (r: BacktestReport) =>
   `Costs ${+r.legCostPct.toFixed(2)}% per buy or sell. Coins that died are not in the data, so results look better than real trading.`;
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Settings → Backup status: "Last backup 14:20" (an earlier day: "Last backup 28 Nov 14:20") or "Not backed
+ * up yet", muted; ochre when older than 7 days or the data changed since; the error in clay when the last
+ * attempt failed.
+ */
+export function backupLine(v: BackupView | null, now = Date.now()): { text: string; tone: 'muted' | 'ochre' | 'clay' } {
+  if (!v) return { text: '', tone: 'muted' };
+  const s = v.status;
+  if (s.lastError && s.lastErrorAt && (!s.lastOkAt || s.lastErrorAt > s.lastOkAt)) return { text: s.lastError, tone: 'clay' };
+  if (!s.lastOkAt) return { text: 'Not backed up yet', tone: 'muted' };
+  const d = new Date(s.lastOkAt);
+  const sameDay = d.toDateString() === new Date(now).toDateString();
+  const when = sameDay ? clock(s.lastOkAt) : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${clock(s.lastOkAt)}`;
+  return { text: `Last backup ${when}`, tone: v.stale || v.changed ? 'ochre' : 'muted' };
+}
 
 /** "Last scan 14:15" (local time of this computer) */
 export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` : 'Not scanned yet');

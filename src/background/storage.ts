@@ -38,6 +38,10 @@ export const KEYS = {
   tgStatus: 'telegramStatus',
   /** per open trade: the pending rule and the last price, from the scan (popup Holding tab) */
   holdState: 'holdState',
+  /** backup web app URL + key (sync) — never logged, never in diagnostics */
+  backup: 'backup',
+  /** last backup result and the hash of what the sheet accepted (local) */
+  backupStatus: 'backupStatus',
 } as const;
 
 export const ALERT_LOG_MAX = 100;
@@ -93,7 +97,7 @@ export async function pruneArrowCaches(nowSec = Date.now() / 1000): Promise<numb
 }
 
 /** keys that live in chrome.storage.sync (exact keys and prefixes) */
-export const SYNC_KEYS = [KEYS.settings, KEYS.telegram, 'arrowToggles'] as const;
+export const SYNC_KEYS = [KEYS.settings, KEYS.telegram, 'arrowToggles', KEYS.backup] as const;
 export const SYNC_PREFIXES = [WATCH_PREFIX, 'trade:', 'rc:'] as const;
 export const isSyncKey = (k: string) => (SYNC_KEYS as readonly string[]).includes(k) || SYNC_PREFIXES.some((p) => k.startsWith(p));
 

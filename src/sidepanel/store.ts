@@ -7,6 +7,7 @@ import { normalizeSettings, type Settings } from '../core/settings';
 import type { SavedBacktest } from '../shared/backtestView';
 import type { DiagInfo } from '../shared/diag';
 import { reportError, send, type PairRef, type PopupState, type TelegramView } from '../shared/messages';
+import type { BackupView } from '../background/backup';
 
 export type Tab = 'holding' | 'watching' | 'backtest' | 'settings';
 export type SubPage = 'diag' | 'about' | null;
@@ -39,6 +40,13 @@ export const S = {
   test: 'idle' as 'idle' | 'sending' | 'sent',
   tgError: '',
   diagMsg: '',
+  /** Settings → Backup (masked URL / key, last result) */
+  backup: null as BackupView | null,
+  bkBusy: 'idle' as 'idle' | 'saving' | 'checking' | 'restoring',
+  /** the backup the user is asked to confirm before Restore */
+  bkConfirm: null as { savedAt: number; summary: string } | null,
+  bkMsg: '',
+  bkError: '',
 };
 
 export const isTab = (v: unknown): v is Tab => TABS.includes(v as Tab);
@@ -46,12 +54,14 @@ export const isGroup = (v: unknown): v is Group => GROUPS.includes(v as Group);
 
 /** Everything the panel shows. `first` also restores the remembered tab and group. */
 export async function loadAll(first = false): Promise<void> {
-  const [state, sync, local, tg] = await Promise.all([
+  const [state, sync, local, tg, backup] = await Promise.all([
     send({ type: 'pop:state' }).catch(() => null),
     chrome.storage.sync.get(['settings', TOGGLES_KEY]),
     chrome.storage.local.get(['lastBacktest', TAB_KEY, GROUP_KEY]),
     send({ type: 'tg:get' }).catch(() => null),
+    send({ type: 'backup:get' }).catch(() => null),
   ]);
+  S.backup = backup;
   S.state = state;
   S.settings = normalizeSettings(sync.settings);
   S.toggles = normalizeToggles(sync[TOGGLES_KEY]);

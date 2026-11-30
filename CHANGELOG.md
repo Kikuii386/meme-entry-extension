@@ -3,6 +3,20 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.2] — 2026-11-30
+
+### เพิ่ม — Backup ไป Google Sheet ของเจ้าของ (Apps Script web app)
+- Settings → **Backup** (เหนือ Telegram): `Backup URL` (เฉพาะ `https://script.google.com/macros/s/<id>/exec`), `Backup key` (ช่องรหัส แสดงท้าย 4 ตัว) ใน `storage.sync` · URL เต็มและ key ไม่ขึ้น log / วินิจฉัย
+- สถานะ `Last backup HH:MM` / `Not backed up yet` · ochre เมื่อเก่ากว่า 7 วันหรือข้อมูลเปลี่ยนหลัง backup · error สี clay · ปุ่ม `Back up now`, `Restore from backup`
+- เขียนอัตโนมัติเฉพาะเครื่องที่เปิด `Send from this computer`: 30 วินาทีหลังการเปลี่ยนไม้ / ไม้ที่ปิด / Watching / ตั้งค่า / สวิตช์ลูกศร / Chat ID–Topic และวันละครั้ง · hash เท่าเดิม = ข้าม · POST `{ key, backup, tables }` แบบ text/plain (ไม่มี bot token, ไม่มี sendFromHere) · ตาราง Holding / Closed / Watching เวลาไทย
+- Restore: GET `?key=` → ตรวจ schema เข้ม (ผิด = ไม่แตะข้อมูล บอกเหตุผล) → ยืนยันพร้อมจำนวน → รวมตาม id / คู่ (Watching ≤ 50) · ตั้งค่า / สวิตช์ / Chat ID / Topic แทนที่ · `Enter the bot token again` เมื่อ token ว่าง · ไม่ส่งแจ้งเตือนซ้ำสำหรับไม้ที่กู้คืน
+- Diagnostics: Backup set / not set, ครั้งล่าสุดที่สำเร็จ, error ล่าสุด
+- host permission: `https://script.google.com/*`, `https://script.googleusercontent.com/*` (เจ้าของขอ)
+
+### เปลี่ยน
+- ชื่อสั้น: `extName` = `Dexie Entry` (en / th)
+- New icon: Moss tile, three cream rounded bars stepping down, a tilted gold coin (`docs/design/icon/icon.svg` for 48 / 128 px, `icon-small.svg` for 16 / 32 px; `npm run icons` draws them)
+
 ## [0.4.1] — 2026-11-30
 
 v0.4.0 ออกไปโดยยังไม่มี entry floor — ให้ติดตั้ง v0.4.1 แทน (อัปเดตจาก 0.4.0 ข้อมูลอยู่ครบ ID เดิม)

@@ -24,8 +24,8 @@ import { openTrades } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
-  chartsPerCycle, joinItems, MAX_WL, normalizeMeta, splitItem, WATCH_PREFIX,
-  type AlertLogEntry, type BulkProgress, type WatchItem, type WlMeta,
+  chartsPerCycle, joinItems, MAX_WL, normalizeItem, normalizeMeta, splitItem, WATCH_PREFIX,
+  type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { fetchCandles, fetchPairs } from './api';
 import { runSafety } from './analyze';
@@ -76,6 +76,23 @@ function mutate<T>(fn: (list: WatchItem[]) => T): Promise<T> {
     return out;
   });
 }
+/** restore: add backed-up coins (already de-duplicated by pair and capped by planRestore), scan state fresh */
+export function restoreWatch(defs: WatchDef[]): Promise<number> {
+  return mutate((list) => {
+    let n = 0;
+    for (const d of defs) {
+      if (list.length >= MAX_WL) break;
+      const k = `${d.chain}:${d.pair.toLowerCase()}`;
+      if (list.some((w) => w.id === d.id || `${w.chain}:${w.pair.toLowerCase()}` === k)) continue;
+      const w = normalizeItem({ ...d, status: 'รอสแกน', checked: null, sig: null });
+      if (!w) continue;
+      list.push(w);
+      n++;
+    }
+    return n;
+  });
+}
+
 function patchMeta(p: Partial<WlMeta> | ((m: WlMeta) => Partial<WlMeta>)): Promise<void> {
   return locked(async () => {
     const m = await getMeta();
