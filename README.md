@@ -142,6 +142,19 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - เขียน sync เฉพาะ key ที่ค่าเปลี่ยน (เพดาน 100 KB / 8 KB ต่อ key / 120 ครั้งต่อนาที) · ชนกัน = เขียนทีหลังชนะ · การ์ดที่เปิดอยู่อัปเดตเองเมื่อกดจากเครื่องอื่น · ไม่มี Import / Export
 - อัปเดตครั้งแรก: ย้ายข้อมูลเดิมจาก local → sync อัตโนมัติ (ค่าที่อีกเครื่องซิงค์ไว้แล้วชนะ)
 
+### 8. Backup ไป Google Sheet (v0.4.2)
+
+- Side panel → Settings → **Backup** (อยู่เหนือ Telegram): `Backup URL` (รับเฉพาะ `https://script.google.com/macros/s/<id>/exec`) และ `Backup key` · ทั้งสองอยู่ใน `storage.sync` แสดงแบบปิดบัง **ไม่ขึ้น log / วินิจฉัย** (กฎเดียวกับ bot token)
+- เขียนอัตโนมัติ**เฉพาะเครื่องที่เปิด `Send from this computer`** (เขียนเครื่องเดียว): 30 วินาทีหลังการเปลี่ยนไม้ที่ถือ / ไม้ที่ปิด / Watching / ตั้งค่า / สวิตช์ลูกศร / Chat ID หรือ Topic และวันละครั้ง · ข้อมูลไม่เปลี่ยนจากครั้งล่าสุดที่สำเร็จ = ไม่เขียน · `Back up now` กดได้ทุกเครื่อง
+- สถานะ: `Last backup HH:MM` / `Not backed up yet` (สีเทา) · สี ochre เมื่อเก่ากว่า 7 วันหรือข้อมูลเปลี่ยนหลังจากนั้น · ล้มเหลว = ข้อความ error สี clay แล้วลองใหม่รอบถัดไป (ข้อมูลในเครื่องไม่เปลี่ยน)
+- `Restore from backup`: อ่าน backup → ตรวจรูปแบบ (ผิดตรงไหน = ไม่แตะข้อมูล บอกเหตุผล) → ถามยืนยัน (`12 trades, 3 closed, 25 watching, saved 30 Nov 14:20`) → **รวม** ไม่ลบของเดิม: ไม้ / ไม้ที่ปิดตาม id (มีแล้วข้าม), Watching ตามคู่ (ไม่เกิน 50), ตั้งค่า / สวิตช์ / Chat ID / Topic แทนที่ · bot token ไม่อยู่ใน backup → ขึ้น `Enter the bot token again` ถ้ายังว่าง · ไม้ที่กู้คืนไม่ส่งแจ้งเตือน Entered / Sold / Closed ซ้ำ
+- สัญญากับ Apps Script ของเจ้าของ:
+  - เขียน: `POST <url>` body เป็น JSON ส่งแบบ `text/plain` = `{ key, backup, tables }` · ตอบ `{ "ok": true }` หรือ `{ "ok": false, "error": "…" }`
+  - `backup` = `{ schema: 1, savedAt, appVersion, trades, closed, watchlist, settings, arrowToggles, telegram: { chatId, threadId } }` — ไม่มี bot token และ `sendFromHere` · trades เก็บทุกการกด Sold (เวลา / ราคา) และ supply
+  - `tables` = 3 ชีต แถวแรกเป็นหัว เวลาไทย: `Holding` (Pair, Chain, Link, Entry, Entry MC, Entered, Sold, First sale, Floor, Sales) · `Closed` (Pair, Chain, Link, Entry, Closed, Result %) · `Watching` (Pair, Chain, Link, Added)
+  - อ่าน: `GET <url>?key=<key>` ตอบ `{ "ok": true, "backup": { … } }` (หรือ object backup ตรงๆ)
+- host permission เพิ่ม: `script.google.com`, `script.googleusercontent.com` (Apps Script ตอบผ่าน redirect)
+
 ## ความเสถียร (SPEC §9)
 
 - **ข้อมูลไม่ครบ = ไม่มีทางขึ้น Entry** — ส่วนไหนโหลดไม่ได้หรือรูปแบบผิด ตารางขึ้น `Incomplete data` + ชื่อแหล่งที่ขาด · ส่วนขยายบอกอายุข้อมูลแต่ละแหล่งและว่าแท่งเทียนมาจากกราฟหรือ GeckoTerminal
