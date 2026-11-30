@@ -1,0 +1,210 @@
+# Dexie Entry — Chrome extension สำหรับ Dexscreener
+
+## ติดตั้ง
+
+1. ไปที่ **[หน้า Releases ล่าสุด](https://github.com/Kikuii386/meme-entry-extension/releases/latest)**
+2. ใต้หัวข้อ **Assets** ดาวน์โหลดไฟล์ **`meme-entry-vX.Y.Z-ติดตั้งไฟล์นี้.zip`** (ไฟล์ที่ได้จะชื่อ `meme-entry-vX.Y.Z-install.zip`)
+
+> [!CAUTION]
+> # ⛔ อย่ากดปุ่ม "Source code (zip)" หรือ "Source code (tar.gz)"
+> **สองไฟล์นั้นเป็นซอร์สโค้ดที่ยังไม่ได้ build — เอาไป Load unpacked ไม่ได้** ให้โหลดไฟล์ที่ชื่อลงท้ายว่า `ติดตั้งไฟล์นี้.zip` เท่านั้น
+
+3. แตกไฟล์ zip → ได้โฟลเดอร์ **`meme-entry-extension`** (ย้ายไปไว้ที่ที่จะไม่ลบ เช่น Documents — Chrome อ่านจากโฟลเดอร์นี้ตลอด)
+4. เปิด `chrome://extensions` → เปิด **Developer mode** (มุมขวาบน)
+5. กด **Load unpacked** → เลือกโฟลเดอร์ **`meme-entry-extension`**
+6. เปิดหน้า pair บน dexscreener.com เช่น `https://dexscreener.com/solana/<pairAddress>` → ตารางเล็กจะขึ้นที่มุมขวาบน**ในกราฟ** (คลิกเพื่อดูรายละเอียด)
+
+Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `key` ใน manifest — ไม่ขึ้นกับว่าแตกไฟล์ไว้โฟลเดอร์ไหน) · Every computer gets the same extension ID, so settings, Watching and trades sync through the same Google account.
+
+**อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
+- ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
+- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่ — ยกเว้นตอนอัปเดตเป็น 0.4.0 ที่ ID เปลี่ยนครั้งเดียว ดู CHANGELOG)
+
+ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
+
+macOS: ถ้าไม่เห็นแจ้งเตือน ให้เปิดสิทธิ์แจ้งเตือนของ Google Chrome ใน System Settings → Notifications
+
+## Dexie Entry ทำอะไร
+
+ตารางเล็กที่มุมกราฟบนหน้า pair ของ Dexscreener (หน้าตาแบบ indicator ของ TradingView) + เส้นและลูกศรบนกราฟ ที่ทำ 4 อย่าง:
+
+1. **กรองเหรียญ 6 ข้อ** จากข้อมูล Dexscreener (ประเภทเหรียญ, คู่เทรด, อายุ pool, liquidity, Liq/MC, ขายได้จริง) — ไม่ผ่านข้อไหนขึ้น ❌ ทับทุกสัญญาณ
+2. **หาจุดเข้า Drop 15m** จากแท่ง 15m ที่ปิดแล้วล่าสุด → `Entry` / `Wait` / `Holding` / `No trade` / `Incomplete data` พร้อมเหตุผลสั้นๆ (`Drop 15m`, `Pool < 4d`, `Quote JUP` …)
+3. **บอกจุดขายตามกฎ** ของไม้ที่กด `Entered`: ขาย 1/10 ทุกแท่ง 15m ที่ปิด RSI > 80 (สูงสุด 9), ขายแล้ว ≥ 1 และปิด ≤ ราคาเข้า → ขายที่เหลือ, stop −50%, moonbag 1/10 ไม่ขายด้วยกฎ — แสดงเป็นราคาและ % เท่านั้น ไม่มีขนาดไม้
+4. **Watching ≤ 50 เหรียญ + ไม้ที่ถือ** สแกนเบื้องหลัง แจ้งเตือนทาง **Telegram**, ซิงค์ข้ามเครื่อง และ **backtest** บนเหรียญที่เปิดดู เทียบกับการเข้าวันละครั้งแบบไม่มีเงื่อนไข
+
+ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย ไม่โหลดโค้ดจากภายนอก — ข้อมูลอยู่ใน `chrome.storage` ของ Chrome (ซิงค์ผ่านบัญชี Google ของคุณ) ส่งออกนอกเครื่องเฉพาะข้อความ Telegram ที่คุณตั้งไว้
+
+> ⚠️ ไม่ใช่คำแนะนำทางการเงิน เครื่องมือนี้คัดกรองตามกฎ ไม่รับประกันกำไร
+
+## ใช้งาน
+
+| ที่ | ทำอะไร |
+|---|---|
+| ตารางมุมกราฟ (หน้า pair) | `Wait` / `Entry` / `Holding` / `No trade` / `Incomplete data` ไม่เกิน 6 แถว · ใต้ Safety: Wait/Entry มี `Watch` · `Entered` · `Backtest` เห็นก่อนกาง · Holding มี `Sold 1/10` / `Closed` · **คลิก** (หรือ Enter) เพื่อขยาย: ประวัติการกดของไม้, ผลกรอง 6 ข้อ, อายุข้อมูล, ปุ่ม `Sold 1/10` · `Closed` · `Edit entry` · `Undo` และสวิตช์ลูกศร · Escape เพื่อย่อ |
+| ป้ายมุมขวาล่าง | ขึ้นแทนตารางเมื่อหากราฟไม่เจอ กราฟเล็กเกิน หรือเลื่อนกราฟออกจอ |
+| บนกราฟ | เส้น `Buy below` (Wait) · Entry / `Stop −50%` (Entry, Holding) · `Floor` (Holding หลังขาย ≥ 1) · ลูกศรไม้ของคุณ (Holding เสมอ) · สวิตช์ในส่วนขยายของการ์ด: `Entry signals` / `Sell signals` / `Closed trades` (ค่าเริ่มต้น Off ใช้กับทุกเหรียญ) |
+| Popup → `Holding` (เปิดมาเจอก่อน) | ไม้ที่ถือ: `RINGS/SOL  Sol  Sold 3/9  +18.2%` (% = ผลถ้าปิดตอนนี้ สุทธิ) · คำสั่งที่รอ (`Sell 1/10` / `Sell all` / `Stop hit`) แทน `Sold n/9` · กดแถว = เปิดหน้า pair · `Last scan 14:15` |
+| Popup → `Watching` | วาง**ลิงก์หน้า pair ของ Dexscreener เท่านั้น** (หลายลิงก์ได้ ตัดซ้ำ — วาง CA จะขึ้น `Paste a Dexscreener pair link`) · เรียง `Entry` → `Wait` ตามระยะถึง Buy below → `No trade (n)` พับไว้ · `Unwatch` โผล่ตอนชี้ · `38 of 50` · กด `Entered` แล้วเหรียญย้ายไป Holding (ไม่นับในโควตา) · `Closed` แล้วกลับมา (ถ้าเต็ม 50 การ์ดถามก่อน: `Close and remove` / `Cancel`) |
+| Popup → `Settings` | `Stop` %, Telegram (Bot token, Chat ID, `Send from this computer`, `Send test`, Chrome notifications), `Card opacity` · ลิงก์ `Backtest` / `Diagnostics` / `About` (หน้าย่อยมี `Back`) |
+
+## เงื่อนไขเข้าออก (v0.3)
+
+กฎ v0.3 อยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md) · ส่วนที่ยังไม่ได้ย้ายมา v0.3 อยู่ใน [SPEC.md](SPEC.md) และเหตุผลอยู่ใน [docs/research-report.md](docs/research-report.md) · โค้ดที่ใช้จริง: `src/core/strategy.ts` (เข้า), `src/core/exits.ts` (ออก), `src/core/safety.ts` (ความปลอดภัย), `src/core/decide.ts` (ผลตัดสิน)
+
+### 1. ก่อนดูกราฟ
+
+| ขั้น | กฎ |
+|---|---|
+| เลือก pool | pool ที่เปิดดูอยู่ ถ้าไม่ระบุ ใช้ pool ที่มีการเทรด 24 ชม. มากที่สุดในกลุ่มที่ liquidity ≥ $1K (ไม่เลือกตาม liquidity สูงสุด เพราะมี pool ปลอม) |
+| Timeframe | **15m เสมอ** (v0.3 เลิก TF อัตโนมัติและตัวเลือก TF) |
+| ข้อมูลกราฟ | ต้องมีราคาย้อนหลัง 3 วัน (≥ 290 แท่ง 15m) และแท่งล่าสุดไม่เก่ากว่า 1 ชม. ไม่งั้น ⏳ / `Incomplete data` |
+
+### 2. กรองเหรียญ 6 ข้อ (v0.3 — ข้อไหน ❌ = `No trade` ทับทุกสัญญาณ)
+
+ใช้ข้อมูล Dexscreener อย่างเดียว ใช้ได้ทุกเชน · โค้ด: `src/core/safety.ts`, `src/core/coinType.ts`
+
+| # | ข้อ | ❌ ไม่ผ่านเมื่อ | เหตุผลบนการ์ด |
+|---|---|---|---|
+| 1 | ประเภทเหรียญ | stablecoin, เหรียญหลัก (BTC/ETH/SOL/BNB …) แบบ wrapped/bridged/staked, หุ้น/ทองแบบโทเคน | `Stablecoin` / `Wrapped asset` / `Tokenized asset` |
+| 2 | คู่เทรด | quote ไม่ใช่เหรียญหลักของเชน (หรือ wrapped), ไม่ใช่ USDC/USDT/USD1 และไม่ใช่ stablecoin / wrapped ตัวอื่น (ทุกเชน) · เชนที่ไม่อยู่ในรายการ = ผ่าน | `Quote <symbol>` |
+| 3 | อายุ pool | < 4 วัน | `Pool < 4d` |
+| 4 | Liquidity | < $5,000 หรือไม่มีข้อมูล | `Liq < $5K` |
+| 5 | Liq รวมทุก pool / Market cap | < 5% และ MC ≤ $50M | `Liq/MC 3%` |
+| 6 | ขายได้จริง | 24 ชม. ซื้อ > 30 ครั้ง และขาย 0 | `No sells 24h` |
+
+ข้อมูลข้อใดขาด (ไม่มีเวลาสร้าง pool, ไม่มี quote, ไม่มี MC, ไม่มีจำนวนซื้อขาย, เชนที่ไม่รู้จักเหรียญหลัก) → ❔ `Incomplete data` ไม่แสดง Entry · **เลิกใช้แล้ว**: RugCheck, Honeypot.is, mint, freeze, LP lock, holder, socials และ "อายุ < 2 ชม. → รอ"
+
+### 3. จุดเข้า: Drop 15m (v0.3)
+
+คำนวณบน **แท่ง 15m ที่ปิดแล้ว** เท่านั้น · โค้ด: `src/core/strategy.ts`
+
+| เงื่อนไข (ต้องครบทั้งสอง) | |
+|---|---|
+| ต่ำกว่าเมื่อ 3 วันก่อนเกิน 13% | `ราคาปิด ≤ ราคาปิดเมื่อ 288 แท่งก่อน × 0.87` |
+| ต่ำกว่าเมื่อ 24 ชม. ก่อนเกิน 9% | `ราคาปิด ≤ ราคาปิดเมื่อ 96 แท่งก่อน × 0.91` |
+
+- **เข้า = ราคาเปิดของแท่งถัดไป**
+- การ์ดขึ้น `Entry` ทุกครั้งที่แท่งปิดล่าสุดเข้าเงื่อนไข · **วันละ 1 สัญญาณต่อเหรียญ** (แจ้งเตือน, ลูกศรสัญญาณ, backtest) นับตามวันปฏิทิน **Asia/Bangkok** = แท่งแรกของวันที่เข้าเงื่อนไข
+- `Buy below` = `min(ราคาปิด 288 แท่งก่อน × 0.87, ราคาปิด 96 แท่งก่อน × 0.91)` อิงแท่งปิดล่าสุด (ค่าเลื่อนทุกแท่ง เป็นราคาโดยประมาณ)
+- พารามิเตอร์ (0.87, 0.91, 288, 96) อยู่ใน `src/core/settings.ts` ไม่เปิดให้แก้ใน UI
+- **เลิกใช้แล้ว:** Pullback EMA20/VWAP และสัญญาณให้รอทั้งหมด (RSI > 80, ไล่ราคา, ยืดเกิน, volume หาย, ไส้บน, ขาลง, +500% 24h, Buy/Sell 1h)
+
+**ตัวอย่าง:** ราคาปิดเมื่อ 3 วันก่อน 0.000860 และเมื่อ 24 ชม. ก่อน 0.000815 → Buy below = min(0.000860 × 0.87, 0.000815 × 0.91) = min(0.000748, 0.000742) = **0.000742** · แท่ง 14:00–14:15 ปิด 0.000731 (−15.0% / −10.3%) → สัญญาณที่แท่ง 14:00 (ถ้าเป็นแท่งแรกของวันนี้ที่เข้าเงื่อนไข) → เข้าที่ราคาเปิดแท่ง 14:15
+
+### 4. จุดออก: ขาย 10% ที่ RSI > 80 + floor + stop + moonbag
+
+ไม้ = 10 ส่วน: **9 ส่วนขายตามกฎ** + **1 ส่วน (moonbag) ไม่ขายด้วยกฎใดเลย** · โค้ด: `src/core/exits.ts`
+
+| กฎ | เงื่อนไข | บนการ์ด |
+|---|---|---|
+| **Sell 10%** | แท่ง 15m ปิดโดย RSI(14, Wilder) **> 80** · ทุกแท่งที่เข้าเงื่อนไข = 1 ครั้ง · สูงสุด 9 ครั้ง · 10% ของจำนวนตอนซื้อ | `Sell 10%` |
+| **Floor** | ขายไปแล้ว ≥ 1 ครั้ง **และ** แท่ง 15m ปิด ≤ floor | `Sell All` (ส่วนที่เหลือของ 9 ส่วน) |
+| **Stop** | ราคาแตะ ≤ ราคาเข้า × 0.50 (ใช้ low ของแท่ง ไม่ต้องรอปิด) | `Stop Hit` (ส่วนที่เหลือของ 9 ส่วน) |
+
+- **floor = ราคาเข้า + (ราคาขายครั้งแรก − ราคาเข้า) / 2** — ครึ่งหนึ่งของกำไรตอนขายครั้งแรก ไม่ต่ำกว่าราคาเข้า · ตั้งครั้งเดียวตอนขายครั้งแรก ขายครั้งต่อไปไม่ขยับ · ราคาขายครั้งแรก = ราคาตอนกด `Sold 10%` ครั้งแรก (backtest ใช้ราคาปิดของแท่ง RSI > 80 แท่งแรก)
+- เดิมขายที่ราคาเข้า (breakeven) · เปลี่ยน 30 พ.ย. จาก backtest 362 ไม้: ไม้กำไร 43% → 50%, median −1.9% → 0.0%, mean +14.3% → +15.9%
+
+- ไม่มีเป้าราคาตายตัว, ไม่มี R, ไม่มี trailing ATR, ไม่มี time stop, ไม่มี moonbag stop
+- **Stop −50%** ตั้งได้ใน Popup → ตั้งค่า (10–90%) — ค่าอื่นคงที่
+- extension ไม่รู้ว่าซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น: `Sell 10%` ค้างจนกด `Sold 10%` (หลายแท่ง RSI > 80 ก่อนกด = ขึ้นครั้งเดียว) · `Sell All` / `Stop Hit` ค้างจนกด `Closed` · "ขายแล้ว ≥ 1" นับจากการกด `Sold 10%`
+- ลำดับเมื่อเข้าหลายกฎพร้อมกัน: Stop → Sell All → Sell 10%
+
+**ตัวอย่าง:** เข้าที่ 0.000731 → Stop = 0.000731 × 0.5 = **0.000366** · แท่ง 18:30 ปิด RSI 82 → `Sell 10%` · กด `Sold 10%` ที่ 0.001169 (+60%) → floor = 0.000731 + (0.001169 − 0.000731) / 2 = **0.000950** · แท่ง 18:45 ปิด RSI 84 → ขายอีก 1 ส่วน (รวม 2/9, floor ยัง 0.000950) · แท่ง 20:45 ปิด 0.000951 → ถือต่อ · แท่ง 21:00 ปิด 0.000950 ≤ floor → `Sell All` ขาย 7 ส่วนที่เหลือ (backtest: ที่ราคาเปิดแท่ง 21:15) · moonbag 1 ส่วนถือต่อ ไม่มีกฎขาย
+
+### 5. Backtest จำลองแบบนี้ (v0.3)
+
+- จุดเข้า: สัญญาณ Drop 15m แท่งแรกของแต่ละวัน (Asia/Bangkok) ที่แท่งปิด → เข้าที่ราคาเปิดแท่งถัดไป (+ latency ที่ตั้งได้) · **สัญญาณแต่ละวัน = 1 ไม้แยกกัน** (ไม้ทับกันได้ เพราะ moonbag ไม่มีวันขายด้วยกฎ)
+- ทางออก: RSI > 80 / ปิด ≤ ราคาเข้า ที่แท่งปิด → ขายที่ราคาเปิดแท่งถัดไป · stop เช็คจาก low ระหว่างแท่งก่อนกฎอื่นของแท่งนั้น · ราคาเปิด gap ทะลุ stop → ขายที่ราคาเปิด · moonbag และส่วนที่ยังไม่ได้ขายตอนข้อมูลหมด คิดที่ราคาปิดแท่งสุดท้าย
+- ต้นทุน 1.5% ต่อขา (คงที่ ไม่รวม slippage ตามขนาดไม้)
+- **ผลสรุป:** จำนวนไม้ · เฉลี่ย · ค่ากลาง · % ไม้กำไร · กำไรรวม ÷ ขาดทุนรวม · **เฉลี่ยเมื่อตัด 5 ไม้ดีสุดออก**
+- **เทียบกับ:** เข้าวันละครั้งแบบไม่มีเงื่อนไข (สุ่ม 1 แท่งต่อวัน ในวันเดียวกับที่สัญญาณเกิดได้) + ทางออกเดียวกัน 200 รอบ seed คงที่ → ค่าเฉลี่ย + สัดส่วนรอบที่ทำได้ ≥ กลยุทธ์
+- **ต่ำกว่า 30 ไม้ = สรุปไม่ได้** · วัดผลจากกำไรเฉลี่ยต่อไม้ ไม่ใช่ win rate · แท็บ Backtest ใน side panel แสดงข้อจำกัด survivorship bias เสมอ
+- ข้อมูล 1000 แท่ง 15m (~10 วัน) ต่อเหรียญ → ได้ไม่เกินราว 7 ไม้ ผลจากเหรียญเดียวจึงมักขึ้น "น้อยเกินกว่าจะสรุป"
+
+### 6. แจ้งเตือน (v0.3): Telegram
+
+- สแกนเบื้องหลังด้วย `chrome.alarms` (ไม่ต้องเปิดแท็บ) · **ไม้ที่ถืออยู่สแกนทุกรอบก่อน watchlist** (ทุกแท่ง 15m) · watchlist วนตามงบ GeckoTerminal
+- ข้อความ (ข้อความล้วน ไม่มี emoji) ทุกข้อความเกี่ยวกับแท่งมีเวลาแท่ง (HH:MM เวลาไทย) ไว้เทียบกับลูกศรบนกราฟ:
+  - `Entry  RINGS/SOL  Solana` / `Bar 14:15  Price 0.000731  3d −15.2%  24h −10.4%` / `Stop 0.000366 (−50%)` / ลิงก์ — เหรียญใน watchlist วันละ 1 ครั้ง
+  - `Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` (ทุกแท่งที่เข้ากฎ) · `Sell All  …  Bar 21:00  floor 0.000950` · `Stop Hit  …  0.000366 (−50%)` — เฉพาะไม้ Holding
+  - กดปุ่ม: `Entered  …  Entry …  Stop …` · `Sold 4/9  …` · `Closed  …  +18.2%`
+- กันซ้ำด้วย key `pair + เวลาแท่ง + ชนิด` (เก็บ 7 วัน) · **ส่งจากเครื่องที่เปิด `Send alerts from this computer` เท่านั้น** (สวิตช์นี้ไม่ซิงค์ — เปิดไว้เครื่องเดียว) กดปุ่มที่เครื่องไหนก็ได้ เครื่องที่เปิดสวิตช์เป็นคนส่ง
+- ส่งผ่าน `api.telegram.org` (retry 3 ครั้ง) · ส่งไม่ได้ → error log + สถานะในหน้าวินิจฉัย · **token ไม่ขึ้น log / วินิจฉัย / error report**
+
+### 7. ซิงค์ข้ามเครื่อง (v0.3, บัญชี Google เดียวกัน)
+
+- `chrome.storage.sync`: watchlist (1 key ต่อเหรียญ), ไม้ที่ถืออยู่ (1 key ต่อไม้), ตั้งค่า, Telegram (token / chat id), สวิตช์ลูกศร, ไม้ที่เพิ่งปิด 50 ไม้ล่าสุด (`rc:<id>` แบบย่อ)
+- เก็บเฉพาะเครื่องนี้ (`storage.local`): `Send alerts from this computer`, สถานะการสแกน (ราคา/สถานะ), ประวัติไม้ที่ปิดแล้วทั้งหมด (ทุกเครื่องรวม 50 ไม้ล่าสุดเข้าประวัติของตัวเอง ตาม tradeId), แคชลูกศร (ลบเกิน 30 วัน), error log
+- เขียน sync เฉพาะ key ที่ค่าเปลี่ยน (เพดาน 100 KB / 8 KB ต่อ key / 120 ครั้งต่อนาที) · ชนกัน = เขียนทีหลังชนะ · การ์ดที่เปิดอยู่อัปเดตเองเมื่อกดจากเครื่องอื่น · ไม่มี Import / Export
+- อัปเดตครั้งแรก: ย้ายข้อมูลเดิมจาก local → sync อัตโนมัติ (ค่าที่อีกเครื่องซิงค์ไว้แล้วชนะ)
+
+## ความเสถียร (SPEC §9)
+
+- **ข้อมูลไม่ครบ = ไม่มีทางขึ้น Entry** — ส่วนไหนโหลดไม่ได้หรือรูปแบบผิด ตารางขึ้น `Incomplete data` + ชื่อแหล่งที่ขาด · ส่วนขยายบอกอายุข้อมูลแต่ละแหล่งและว่าแท่งเทียนมาจากกราฟหรือ GeckoTerminal
+- **แท่งเทียนจากกราฟ:** ตอนอยู่หน้าเหรียญใช้แท่งของกราฟเอง (`exportData`) หลังเทียบหน่วยกับราคาจาก API (กราฟ Dexscreener เริ่มต้นเป็น Market Cap) — เทียบไม่ได้ หรือ TF ไม่เข้ากัน → ใช้ GeckoTerminal
+- selector ของหน้าเว็บอยู่ไฟล์เดียว (`src/content/anchors.ts`) · Dexscreener เปลี่ยนหน้าเว็บ → UI อาจย้าย/หาย (ขึ้นป้ายแทน) แต่ผลเช็คความปลอดภัยไม่เปลี่ยน · `npm run check:anchors` เช็คก่อนออกทุกเวอร์ชัน
+- ตรวจรูปแบบ response ทุก API · timeout 15 วิ · retry 5xx/network สูงสุด 3 ครั้ง · 429 พักคิวของ API นั้น
+- service worker ถูก kill กลางคันก็ทำต่อได้ (state อยู่ใน storage, handler รันซ้ำได้) · storage มี schema version + migration
+- ถ้ามีอะไรแปลก: side panel → Settings → Diagnostics → Copy
+
+## ข้อจำกัดที่ควรรู้
+
+- ตัวกรองใช้ข้อมูล Dexscreener อย่างเดียว ไม่ได้ตรวจสัญญา (mint, freeze, honeypot, LP lock, holder) — เช็คเองถ้าต้องการ
+- ตัวเลขของกฎมาจากการทดสอบบนเหรียญที่ยังรอดถึงวันทดสอบ (**survivorship bias**) → stop กว้างและการถือนานดูดีเกินจริง
+- Backtest ใช้ได้แค่เหรียญที่เปิดดู และ 1000 แท่ง 15m (~10 วัน) ไม่พอสำหรับข้อสรุปทางสถิติ · ใช้ต้นทุนคงที่ % ต่อขา ยังไม่รวม slippage ตามขนาดไม้
+- extension ไม่รู้ว่าคุณซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น
+- GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูเวลาสแกนล่าสุดท้าย side panel) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
+
+## พัฒนา
+
+ต้องมี Node.js 20+ — build จากซอร์สแล้ว Load unpacked โฟลเดอร์ `dist/`:
+
+```bash
+npm ci
+npm run build        # ได้โฟลเดอร์ dist/ · แก้โค้ดแล้ว build ใหม่ → กด ⟳ ที่การ์ด extension แล้วรีเฟรชหน้า Dexscreener
+npm run check        # lint + typecheck + test + build — ต้องผ่านก่อน commit ทุกครั้ง
+npm test             # vitest (unit + fixture จาก response จริงใน tests/fixtures/)
+npm run lint         # ESLint: ห้าม floating promise / eval / innerHTML / เรียกเครือข่ายนอก http.ts
+npm run check:live   # เรียก API จริง เช็คว่ารูปแบบ response ยังตรง schema (รันเองเป็นครั้งคราว)
+npm run check:anchors              # เปิดหน้า Dexscreener จริงใน Chrome (Playwright) รายงาน anchor ที่เจอ — รันก่อนทุก release
+npm run check:anchors -- --extension  # + โหลด dist/ เช็คว่า page script และตารางขึ้น (build ก่อน)
+npm run zip          # build + แพ็กไฟล์ติดตั้ง → artifacts/meme-entry-vX.Y.Z-install.zip (+ SHA256SUMS)
+npm run watch        # build ใหม่อัตโนมัติเมื่อแก้ src/ (static/ คัดลอกครั้งเดียวตอนเริ่ม)
+npm run icons        # สร้างไอคอนใน static/icons/ ใหม่
+```
+
+### ออกเวอร์ชัน
+
+1. `npm run build && npm run check:anchors -- --extension` ต้องผ่าน แล้วเพิ่มหัวข้อ `## [x.y.z] — วันที่` ใน [CHANGELOG.md](CHANGELOG.md) แล้ว commit
+2. `npm run release -- x.y.z` → bump เวอร์ชัน (package.json / lockfile / manifest), รัน `npm run check` + `npm run zip`, commit และสร้าง tag `vx.y.z` (ลองก่อนได้ด้วย `--dry-run`)
+3. `git push && git push origin vx.y.z` → GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) รัน typecheck + lint + test + build + zip แล้วสร้าง GitHub Release แนบ `meme-entry-vx.y.z-install.zip` (แสดงชื่อเป็น `…-ติดตั้งไฟล์นี้.zip`) กับ `SHA256SUMS` พร้อมคำอธิบายจาก CHANGELOG ของเวอร์ชันนั้น
+
+ย้อนกลับเวอร์ชัน: ดาวน์โหลด zip ของเวอร์ชันเก่าจาก [หน้า Releases](https://github.com/Kikuii386/meme-entry-extension/releases) แล้วติดตั้งทับ
+
+```
+src/
+  core/        logic ล้วน ไม่แตะ DOM/chrome — indicators, safety, strategy, plan, decide, backtest, settings,
+               validate + schemas (ตรวจ response), candles (sanitize แท่งเทียน)
+  background/  service worker: http (timeout/retry) + คิว rate limit ต่อ host + cache, storage (schema/migration/quota),
+               errlog, watchlist scan (chrome.alarms), notifications
+  content/     ตารางมุมกราฟ / ป้ายสำรอง (Shadow DOM), anchors.ts = selector ของหน้าเว็บทั้งหมด, model.ts = ข้อความในตาราง
+  page/        page script (MAIN world ทุก frame): หากราฟ TradingView, exportData, วาด/ลบเส้น
+  sidepanel/   side panel: holding / watching / backtest / ตั้งค่า / วินิจฉัย
+  shared/      message types, DOM helper (ใส่ข้อความด้วย textContent เท่านั้น), ตัว render backtest
+static/        manifest.json, sidepanel.html/css, icons, _locales (ฟอนต์คัดลอกจาก @fontsource ตอน build)
+scripts/       build, zip, release, live-check, check-anchors, icons (ไฟล์ .ts รันผ่าน scripts/run-ts.mjs)
+.claude/skills/dexscreener-native-ui/  กฎหน้าตา UI บนหน้า Dexscreener
+.github/       workflow ออก GitHub Release เมื่อ push tag v*
+tests/         vitest + fixtures
+```
+
+- API ทั้งหมดเรียกจาก background ผ่านคิวกลาง: Dexscreener 210ms, GeckoTerminal 6.5 วิ (HTTP 429 → พัก 60 วิ) · คำขอจากหน้าที่เปิดอยู่แซงคิวสแกน watchlist
+- ทุก string จาก API ใส่ลง DOM ด้วย `textContent` และลิงก์รับเฉพาะ `http(s)` (มี test ยืนยันว่าชื่อเหรียญที่เป็น HTML ไม่ถูก render)
+- `host_permissions` มีแค่ 5 โดเมนตามสเปก
+
+## v0.2 (ยังไม่ทำ)
+
+- รวมกลุ่มกระเป๋าที่เชื่อมกันก่อนคิด holder concentration · เช็คว่าใครถือ position ของ concentrated pool
+- Backtest นอก extension บน universe ที่รวมเหรียญที่ตายแล้ว + walk-forward + Deflated Sharpe / PBO
+- ข้อมูลแท่งเทียนภายในของ Dexscreener (รอคำตอบ — ดู SPEC §11)

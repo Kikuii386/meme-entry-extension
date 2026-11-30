@@ -1,0 +1,59 @@
+# Push a tag vX.Y.Z → check everything, build the installable zip, publish a GitHub Release.
+# The tag must match package.json (npm run release -- X.Y.Z sets both).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # create the release and upload its files
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tag matches package.json / manifest
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          man="$(node -p "require('./static/manifest.json').version")"
+          if [ "$pkg" != "$v" ] || [ "$man" != "$v" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but package.json=$pkg manifest=$man — use npm run release -- $v"
+            exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Build + zip
+        run: npm run zip
+
+      - name: Release notes from CHANGELOG
+        run: node scripts/run-ts.mjs scripts/notes.ts "$VERSION" > release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # asset names must be ASCII (GitHub strips Thai); the Thai name goes in the display label
+          gh release create "$GITHUB_REF_NAME" \
+            "artifacts/meme-entry-v${VERSION}-install.zip#meme-entry-v${VERSION}-ติดตั้งไฟล์นี้.zip" \
+            artifacts/SHA256SUMS \
+            --verify-tag \
+            --title "Meme Entry $GITHUB_REF_NAME" \
+            --notes-file release-notes.md

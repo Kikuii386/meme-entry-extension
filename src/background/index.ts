@@ -1,0 +1,235 @@
+// Service worker entry. MV3 notes:
+//  - listeners are registered synchronously at top level (the worker can be woken by any of them)
+//  - nothing important is kept only in memory; `ready` migrates storage and recovers
+//    unfinished work every time a new worker instance starts
+import { parseChartPayload, type ChartPayload } from '../core/chartData';
+import type { ParsedInput } from '../core/parse';
+import type { DiagInfo } from '../shared/diag';
+import type { HoldState, PairRef, PopupState, Request, Response } from '../shared/messages';
+import { normalizeMeta } from '../shared/watch';
+import { runFull, runSafety } from './analyze';
+import { cache, queues } from './api';
+import { backtestPair } from './backtest';
+import { clearErrors, logError } from './errlog';
+import { errMsg } from './http';
+import { KEYS, runMigrations } from './storage';
+import {
+  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+} from './watchlist';
+import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, TRADE_PREFIX, tradeFor } from './trades';
+import { MAX_WL } from '../shared/watch';
+import { RECENT_PREFIX } from '../shared/trades';
+import { onStorageChange, setNotifier } from './alerts';
+import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
+import { testText } from '../shared/alertText';
+import { samePair } from '../shared/trades';
+import { loadSettings, pruneArrowCaches, syncSet } from './storage';
+
+const toInput = (ref: PairRef): ParsedInput => ({ type: 'pair', chain: ref.chain, addr: ref.pair });
+setNotifier(notify);
+
+// ---- start-up: migrate, then recover; handlers wait for it ----
+const ready: Promise<void> = (async () => {
+  try {
+    await runMigrations();
+  } catch (e) {
+    void logError('migration', e);
+  }
+  try {
+    await recoverAfterRestart();
+  } catch (e) {
+    void logError('startup', e);
+  }
+  await pruneArrowCaches().catch((e) => void logError('startup', e));
+  // trades closed on other computers while this one was off
+  await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
+})();
+
+// ---- keep the MV3 service worker alive while API queues have work ----
+// (a queued GeckoTerminal call can wait tens of seconds; calling an extension API resets the idle timer)
+let busy = 0;
+let keepAlive: ReturnType<typeof setInterval> | undefined;
+for (const q of Object.values(queues)) {
+  q.onBusyChange = (b) => {
+    busy += b ? 1 : -1;
+    if (busy > 0 && !keepAlive) keepAlive = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
+    if (busy <= 0 && keepAlive) {
+      clearInterval(keepAlive);
+      keepAlive = undefined;
+      busy = 0;
+    }
+  };
+}
+
+async function popupState(): Promise<PopupState> {
+  const r = await chrome.storage.local.get([KEYS.holdState, KEYS.wlMeta]);
+  const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
+  const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
+  return { holdings, list: await getList(), lastScan: normalizeMeta(r[KEYS.wlMeta]).lastScan };
+}
+
+/** what the popup may see of the Telegram setup — the token only masked */
+async function telegramView() {
+  const c = await loadTelegram();
+  return { token: maskToken(c.token), chatId: c.chatId, threadId: c.threadId, ready: telegramReady(c), sendFromHere: await sendsFromHere(), status: await telegramStatus() };
+}
+
+async function diagnostics(): Promise<DiagInfo> {
+  const r = await chrome.storage.local.get([KEYS.schema, KEYS.wlMeta, KEYS.errors]);
+  const list = await getList();
+  const byChain: Record<string, number> = {};
+  for (const w of list) byChain[w.chain] = (byChain[w.chain] ?? 0) + 1;
+  const { bulk, ...meta } = normalizeMeta(r[KEYS.wlMeta]);
+  return {
+    version: chrome.runtime.getManifest().version,
+    schemaVersion: typeof r[KEYS.schema] === 'number' ? (r[KEYS.schema] as number) : null,
+    userAgent: navigator.userAgent,
+    settings: await loadSettings(),
+    watchlist: { count: list.length, byChain, unsafe: list.filter((w) => w.safe === 'fail').length },
+    meta: { ...meta, bulk: bulk ? { ...bulk, pending: bulk.pending.length } : null },
+    queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
+    cacheEntries: cache.size,
+    telegram: await telegramView().then(({ token: _t, ...rest }) => rest),
+    errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
+  };
+}
+
+async function handle(req: Request): Promise<unknown> {
+  await ready;
+  switch (req.type) {
+    case 'analyze:safety':
+      return runSafety(toInput(req.ref), await loadSettings());
+    case 'analyze:full': {
+      const settings = await loadSettings();
+      // candles read from the page are untrusted: validated here, unit-checked in runFull
+      let chart: ChartPayload | undefined;
+      if (req.chart !== undefined) {
+        try {
+          chart = parseChartPayload(req.chart);
+        } catch (e) {
+          void logError('chart data', e);
+        }
+      }
+      const held = await tradeFor(req.ref);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held);
+      const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
+      const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
+      return { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
+    }
+    case 'wl:add':
+      return addRef(req.ref);
+    case 'wl:list':
+      return getList();
+    case 'trade:act': {
+      const out = await applyTrade(req.action);
+      const a = req.action;
+      if (a.kind === 'enter') {
+        // Watching → Holding: a held coin is not counted in the 50 (v0.3 spec §8.5)
+        const w = (await getList()).find((x) => x.chain === a.ref.chain && x.pair.toLowerCase() === a.ref.pair.toLowerCase());
+        if (w) await removeItem(w.id);
+      }
+      if (a.kind === 'close' && out.closed && a.rewatch !== false) {
+        // back to Watching (the card asked first when it was full)
+        await addRef({ chain: out.closed.chain, pair: out.closed.pair }).catch((e) => void logError('watchlist', e));
+      }
+      return out;
+    }
+    case 'pop:state':
+      return popupState();
+    case 'wl:addLinks':
+      return addLinks(req.text);
+    case 'tg:get':
+      return telegramView();
+    case 'tg:save': {
+      const cur = await loadTelegram();
+      let target = { chatId: cur.chatId, threadId: cur.threadId };
+      if (req.chatId != null) {
+        const raw = req.chatId.trim();
+        const parsed = raw ? parseChatTarget(raw) : { chatId: '', threadId: null };
+        if (!parsed) throw new Error('อ่าน Chat ID ไม่ได้ — ใส่ -100…, -100…_topic, ลิงก์ web.telegram.org หรือ @channel');
+        target = parsed;
+      }
+      const next = normalizeTelegram({ token: req.token ?? cur.token, ...target });
+      await syncSet({ [KEYS.telegram]: next });
+      if (typeof req.sendFromHere === 'boolean') await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
+      return telegramView();
+    }
+    case 'tg:test':
+      await sendTelegram(testText());
+      return telegramView();
+    case 'wl:bulkAdd':
+      return bulkAdd(req.text);
+    case 'wl:update':
+      return updateItem(req.id, req.patch);
+    case 'wl:remove':
+      return removeItem(req.id);
+    case 'wl:clear':
+      return clearList();
+    case 'backtest:run':
+      return backtestPair(req.ref, req.save !== false);
+    case 'wl:scanNow':
+      void scan();
+      return { started: true };
+    case 'diag:get':
+      return diagnostics();
+    case 'diag:clear':
+      return clearErrors();
+    case 'diag:log':
+      // errors from the content script / popup (their own code only), kept locally
+      return logError(String(req.source).slice(0, 40), String(req.message).slice(0, 500), req.detail?.slice(0, 300));
+    default:
+      throw new Error(`unknown message ${(req as { type: string }).type}`);
+  }
+}
+
+chrome.runtime.onMessage.addListener((req: Request, _sender, sendResponse: (r: Response<unknown>) => void) => {
+  handle(req).then(
+    (data) => sendResponse({ ok: true, data }),
+    (e) => {
+      // diag:* failures are not logged: the popup re-reads the log on every change (would loop)
+      if (!String(req?.type).startsWith('diag:')) void logError(`message ${req?.type}`, e);
+      sendResponse({ ok: false, error: errMsg(e) });
+    },
+  );
+  return true; // async response
+});
+
+// ---- watchlist scheduling (alarms survive worker restarts; the handler is idempotent) ----
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name !== ALARM) return;
+  void ready.then(() => {
+    void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
+    return scan();
+  });
+});
+chrome.notifications.onClicked.addListener(onNotificationClick);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
+  // a trade closed here or elsewhere: fold the synced buffer into this computer's full history
+  if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith(RECENT_PREFIX))) void ready.then(() => mergeRecentIntoHistory()).catch((e) => void logError('sync', e));
+  // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
+  void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
+  if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());
+});
+/** side panel instead of a popup (side-panel spec §1): the toolbar icon opens it */
+function panelOnClick(): void {
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch((e: unknown) => void logError('side panel', e));
+}
+chrome.runtime.onInstalled.addListener(() => {
+  panelOnClick();
+  void ready;
+});
+chrome.runtime.onStartup.addListener(() => {
+  panelOnClick();
+  void ready;
+});
+
+// ---- anything that escapes a handler ends up in the local error log ----
+const scope = globalThis as unknown as Partial<Pick<EventTarget, 'addEventListener'>>;
+scope.addEventListener?.('unhandledrejection', (ev) => void logError('worker (unhandled)', (ev as PromiseRejectionEvent).reason));
+scope.addEventListener?.('error', (ev) => void logError('worker (error)', (ev as ErrorEvent).error ?? (ev as ErrorEvent).message));
+
+/** for tests: resolves once start-up (migration + recovery) is done */
+export const whenReady = () => ready;
+/** for tests: the message handler */
+export const handleForTests = handle;

@@ -1,0 +1,165 @@
+import { MAX_GAP_RATIO, sanitizeCandles, type CandleQuality } from './candles';
+import { atrArr, emaArr, rsiArr, vwapArr, type Series } from './indicators';
+import { ENTRY, STRATEGY_TF_SEC, type EntryParams } from './settings';
+import type { Candle } from './types';
+
+// Entry: Drop 15m (v0.3 spec §2). Closed 15m bars only; c[i] = close of bar i.
+//   c[i] ≤ c[i − 288] × 0.87   (more than 13% below 3 days ago)
+//   c[i] ≤ c[i − 96]  × 0.91   (more than 9% below 24 hours ago)
+//   fill = open of the next bar
+// One signal per coin per calendar day in Asia/Bangkok (UTC+7, no DST): the first bar of the day
+// that meets the condition. The daily limit applies to alerts, signal arrows and the backtest;
+// the card shows Entry whenever the last closed bar meets the condition (owner, 28 Nov).
+
+/** bars needed before the last closed bar can be judged: 288 back + that bar + the forming one */
+export const MIN_BARS = ENTRY.bars3d + 2;
+
+export const BKK_OFFSET_SEC = 7 * 3600;
+const DAY = 86400;
+/** Asia/Bangkok calendar day number of a unix time (seconds) */
+export const bkkDay = (t: number) => Math.floor((t + BKK_OFFSET_SEC) / DAY);
+/** unix time of 00:00 Asia/Bangkok of that day number */
+export const bkkDayStart = (day: number) => day * DAY - BKK_OFFSET_SEC;
+/** "HH:MM" in Asia/Bangkok */
+export function bkkClock(t: number): string {
+  const s = (((t + BKK_OFFSET_SEC) % DAY) + DAY) % DAY;
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export interface Indicators {
+  t: number[];
+  o: number[];
+  h: number[];
+  l: number[];
+  c: number[];
+  v: number[];
+  e9: Series;
+  e20: Series;
+  vw: number[];
+  rsi: Series;
+  atr: Series;
+}
+
+export function computeIndicators(cs: Candle[]): Indicators {
+  const t = cs.map((x) => x.t), o = cs.map((x) => x.o), h = cs.map((x) => x.h);
+  const l = cs.map((x) => x.l), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
+  return { t, o, h, l, c, v, e9: emaArr(c, 9), e20: emaArr(c, 20), vw: vwapArr(h, l, c, v), rsi: rsiArr(c, 14), atr: atrArr(h, l, c, 14) };
+}
+
+export interface DropCheck {
+  hit: boolean;
+  /** c[i] / c[i − 288] − 1 */
+  ch3d: number;
+  /** c[i] / c[i − 96] − 1 */
+  ch24h: number;
+  /** min(c[i − 288] × 0.87, c[i − 96] × 0.91) — approximate, moves every bar */
+  buyBelow: number;
+}
+
+/** float noise only: 13.00% below must count as "≤ 13% below" */
+const EPS = 1e-12;
+
+/** The Drop condition on bar i; null when bar i has fewer than 288 bars before it. */
+export function dropAt(c: readonly number[], i: number, p: EntryParams = ENTRY): DropCheck | null {
+  if (i < p.bars3d || i >= c.length) return null;
+  const ref3d = c[i - p.bars3d], ref24 = c[i - p.bars24h], x = c[i];
+  if (!(ref3d > 0) || !(ref24 > 0) || !(x > 0)) return null;
+  const lim3d = ref3d * p.drop3d, lim24 = ref24 * p.drop24h;
+  return {
+    hit: x <= lim3d * (1 + EPS) && x <= lim24 * (1 + EPS),
+    ch3d: x / ref3d - 1,
+    ch24h: x / ref24 - 1,
+    buyBelow: Math.min(lim3d, lim24),
+  };
+}
+
+/**
+ * Signal bars, one per Asia/Bangkok day: the first bar of the day where the Drop condition holds.
+ * A day counts only when the data has its 00:00 bar (does not start mid-day) and 288 bars before
+ * that bar — otherwise an earlier bar of the same day could have been the signal.
+ * `lastIdx` = last bar that may be used (the last closed bar).
+ */
+export function daySignals(t: readonly number[], c: readonly number[], lastIdx = c.length - 1, p: EntryParams = ENTRY): number[] {
+  const out: number[] = [];
+  let day = NaN;
+  let dayOk = false;
+  let done = false;
+  for (let i = 0; i <= lastIdx && i < c.length; i++) {
+    const d = bkkDay(t[i]);
+    if (d !== day) {
+      day = d;
+      done = false;
+      dayOk = t[i] === bkkDayStart(d) && i >= p.bars3d;
+    }
+    if (!dayOk || done) continue;
+    if (dropAt(c, i, p)?.hit) {
+      out.push(i);
+      done = true;
+    }
+  }
+  return out;
+}
+
+export interface ChartAnalysis {
+  insufficient?: true;
+  bars: number;
+  /** what sanitizeCandles had to fix */
+  quality?: CandleQuality;
+  /** data-quality problems that keep the verdict from Entry (❔) */
+  dataWarnings?: string[];
+  stale?: boolean;
+  staleMin?: number;
+  /** open time of the last closed bar */
+  barTime?: number;
+  /** last price (close of the forming bar) */
+  price?: number;
+  /** low of the last closed bar (signal arrow) */
+  barLow?: number;
+  /** the Drop condition on the last closed bar */
+  drop?: DropCheck;
+  /** the last closed bar meets the condition → Entry */
+  entry?: boolean;
+  /** RSI(14, Wilder) of the last closed bar */
+  rsi?: number | null;
+  /** today's signal bar (Asia/Bangkok day of the last closed bar), if there was one */
+  todaySignal?: { t: number; idx: number; close: number; ch3d: number; ch24h: number } | null;
+}
+
+export interface AnalyzeOptions {
+  nowSec?: number;
+}
+
+/** Live analysis on 15m candles: decide on the last CLOSED bar (n − 2); the last bar is still forming. */
+export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnalysis {
+  const tfSec = STRATEGY_TF_SEC;
+  const { candles: cs, quality } = sanitizeCandles(raw, tfSec);
+  const n = cs.length;
+  if (n < MIN_BARS) return { insufficient: true, bars: n, quality };
+  const nowSec = opt.nowSec ?? Date.now() / 1000;
+  const dataWarnings: string[] = [];
+  if (quality.gapRatio > MAX_GAP_RATIO) {
+    dataWarnings.push(`แท่งเทียนขาดช่วง ${Math.round(quality.gapRatio * 100)}% (ไม่มีการเทรด — เติมเป็นแท่งราคาเดิม)`);
+  }
+  const t = cs.map((x) => x.t), c = cs.map((x) => x.c);
+  const i = n - 2;
+  const drop = dropAt(c, i)!;
+  const sigs = daySignals(t, c, i);
+  const last = sigs[sigs.length - 1];
+  const sd = last != null && bkkDay(t[last]) === bkkDay(t[i]) ? dropAt(c, last) : null;
+  const todaySignal = sd && last != null ? { t: t[last], idx: last, close: c[last], ch3d: sd.ch3d, ch24h: sd.ch24h } : null;
+  return {
+    bars: n,
+    quality,
+    dataWarnings,
+    staleMin: Math.round((nowSec - cs[n - 1].t) / 60),
+    stale: nowSec - cs[n - 1].t > Math.max(4 * tfSec, 1800),
+    barTime: t[i],
+    price: c[n - 1],
+    barLow: cs[i].l,
+    drop,
+    entry: drop.hit,
+    rsi: rsiArr(c, 14)[i],
+    todaySignal,
+  };
+}

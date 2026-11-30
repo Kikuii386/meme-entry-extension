@@ -3,3 +3,11 @@ dist/
 *.zip
 .DS_Store
 .env
+
+# build outputs: zips are published as GitHub Releases, not committed
+artifacts/
+releases/
+release-notes.md
+
+# extension signing key (pins the extension ID; never commit)
+*.pem

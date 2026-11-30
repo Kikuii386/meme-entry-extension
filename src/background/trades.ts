@@ -1,0 +1,124 @@
+// Storage of the user's trades (v0.3 spec §8): one sync key per open trade (`trade:<id>`); closed trades
+// in a full local history plus a short synced buffer (`rc:<id>`, ≤ 50) that every computer merges.
+// Every press goes through here (one writer per computer, serialised), so two quick presses can't lose one.
+// Two computers pressing at once: the last write wins (chrome.storage.sync).
+
+import {
+  fromCompact, mergeHistory, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEntered, pressSold, pressUndo, RECENT_MAX,
+  RECENT_PREFIX, samePair, toCompact, type ClosedTrade, type PressResult, type UserTrade,
+} from '../shared/trades';
+import type { PairRef } from '../shared/messages';
+import { KEYS, safeSet, syncSet } from './storage';
+
+export const TRADE_PREFIX = 'trade:';
+const area = () => chrome.storage.sync;
+
+let chain: Promise<unknown> = Promise.resolve();
+function locked<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+export async function openTrades(): Promise<UserTrade[]> {
+  const all = (await area().get(null)) as Record<string, unknown>;
+  const out: UserTrade[] = [];
+  for (const [k, v] of Object.entries(all)) {
+    if (!k.startsWith(TRADE_PREFIX)) continue;
+    const t = normalizeTrade(v);
+    if (t && `${TRADE_PREFIX}${t.id}` === k) out.push(t);
+  }
+  return out.sort((a, b) => a.entryT - b.entryT);
+}
+
+export async function tradeFor(ref: PairRef): Promise<UserTrade | null> {
+  return (await openTrades()).find((t) => samePair(t, ref.chain, ref.pair)) ?? null;
+}
+
+export async function closedTrades(): Promise<ClosedTrade[]> {
+  const r = await chrome.storage.local.get(KEYS.history);
+  const list = Array.isArray(r[KEYS.history]) ? (r[KEYS.history] as unknown[]) : [];
+  return list.map(normalizeClosed).filter((x): x is ClosedTrade => !!x);
+}
+
+async function getTrade(id: string): Promise<UserTrade> {
+  const key = `${TRADE_PREFIX}${id}`;
+  const t = normalizeTrade((await area().get(key))[key]);
+  if (!t) throw new Error('ไม่พบไม้นี้ — อาจถูกปิดจากเครื่องอื่นแล้ว');
+  return t;
+}
+
+async function write(id: string, r: PressResult): Promise<UserTrade | null> {
+  if ('error' in r) throw new Error(r.error);
+  const key = `${TRADE_PREFIX}${id}`;
+  if (r.trade) await syncSet({ [key]: r.trade });
+  else await area().remove(key);
+  return r.trade;
+}
+
+export type TradeAction =
+  | { kind: 'enter'; ref: PairRef; symbol: string; entry: number; supply?: number | null }
+  | { kind: 'sold'; id: string; px: number }
+  | { kind: 'edit'; id: string; entry: number }
+  | { kind: 'undo'; id: string }
+  /** `rewatch: false` = Watching is full and the user chose to drop the coin (v0.3 spec §8.5) */
+  | { kind: 'close'; id: string; px: number; rewatch?: boolean };
+
+export interface TradeOutcome {
+  trade: UserTrade | null;
+  closed?: ClosedTrade;
+}
+
+export function applyTrade(a: TradeAction, now = Date.now()): Promise<TradeOutcome> {
+  return locked(async () => {
+    switch (a.kind) {
+      case 'enter': {
+        if (await tradeFor(a.ref)) throw new Error('มีไม้ที่ถืออยู่ในเหรียญนี้แล้ว');
+        const id = crypto.randomUUID();
+        return { trade: await write(id, pressEntered({ id, chain: a.ref.chain, pair: a.ref.pair, symbol: a.symbol, entry: a.entry, at: now, supply: a.supply })) };
+      }
+      case 'sold':
+        return { trade: await write(a.id, pressSold(await getTrade(a.id), a.px, now)) };
+      case 'edit':
+        return { trade: await write(a.id, pressEdit(await getTrade(a.id), a.entry)) };
+      case 'undo':
+        return { trade: await write(a.id, pressUndo(await getTrade(a.id))) };
+      case 'close': {
+        const t = await getTrade(a.id);
+        const c = pressClosed(t, a.px, now);
+        if ('error' in c) throw new Error(c.error);
+        const hist = await closedTrades();
+        if (!hist.some((x) => x.id === c.id)) hist.push(c);
+        await safeSet({ [KEYS.history]: hist });
+        await syncSet({ [`${RECENT_PREFIX}${c.id}`]: toCompact(c) });
+        await trimRecent();
+        await area().remove(`${TRADE_PREFIX}${t.id}`);
+        return { trade: null, closed: c };
+      }
+    }
+  });
+}
+
+/** the synced buffer of recently closed trades */
+export async function recentClosed(): Promise<ClosedTrade[]> {
+  const all = (await area().get(null)) as Record<string, unknown>;
+  return Object.entries(all).filter(([k]) => k.startsWith(RECENT_PREFIX)).map(([, v]) => fromCompact(v)).filter((x): x is ClosedTrade => !!x);
+}
+
+/** keep the newest 50 (oldest drop out) */
+async function trimRecent(): Promise<void> {
+  const list = (await recentClosed()).sort((a, b) => b.closedT - a.closedT);
+  const drop = list.slice(RECENT_MAX).map((c) => `${RECENT_PREFIX}${c.id}`);
+  if (drop.length) await area().remove(drop);
+}
+
+/** merge trades closed on other computers into this computer's full history (by tradeId) */
+export function mergeRecentIntoHistory(): Promise<number> {
+  return locked(async () => {
+    const hist = await closedTrades();
+    const merged = mergeHistory(hist, await recentClosed());
+    if (merged.length !== hist.length) await safeSet({ [KEYS.history]: merged });
+    return merged.length - hist.length;
+  });
+}
+

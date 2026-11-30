@@ -1,0 +1,179 @@
+// The user's own trades (v0.3 spec §5). The extension cannot see real orders: a trade exists because
+// `Entered` was pressed, and changes only by `Sold 1/10`, `Edit entry`, `Undo` and `Closed`.
+// Pure functions here; storage lives in src/background/trades.ts.
+
+import { netReturn } from '../core/backtest';
+import { EXIT, type HeldTrade } from '../core/exits';
+
+export interface SoldPress {
+  /** ms epoch of the press */
+  t: number;
+  /** USD price at the press */
+  px: number;
+}
+
+/** one step back (v0.3 spec §5: Undo = the last press, once) */
+export type UndoStep = { kind: 'entered' } | { kind: 'sold' } | { kind: 'edit'; entry: number };
+
+export interface UserTrade {
+  /** uuid made at `Entered` (de-duplicates across computers) */
+  id: string;
+  chain: string;
+  pair: string;
+  symbol: string;
+  /** USD price */
+  entry: number;
+  /** ms epoch of the `Entered` press */
+  entryT: number;
+  sold: SoldPress[];
+  undo: UndoStep | null;
+  /** token supply at Entered (market cap ÷ price) — only to show values as market cap */
+  supply?: number;
+}
+
+export interface ClosedTrade {
+  id: string;
+  chain: string;
+  pair: string;
+  symbol: string;
+  entry: number;
+  entryT: number;
+  sold: SoldPress[];
+  closedT: number;
+  closePx: number;
+  /** net result as a fraction (owner, 28 Nov: same formula as the backtest) */
+  result: number;
+}
+
+/** cost per leg used for the results shown to the user (the backtest default, v0.3 spec §9) */
+export const RESULT_COST_PER_LEG = 0.015;
+
+/**
+ * Net result of a trade (owner, 28 Nov): each `Sold 1/10` press = one part at its price, every other
+ * part (the moonbag included) at `markPx`, 1.5% cost on each leg — the backtest's formula.
+ * With `markPx` = the current price this is "the result if closed now".
+ */
+export function tradeResult(entry: number, sold: readonly SoldPress[], markPx: number, cost = RESULT_COST_PER_LEG): number {
+  const part = 1 / EXIT.parts;
+  const n = Math.min(EXIT.maxSells, sold.length);
+  const legs = [...sold.slice(0, n).map((s) => ({ px: s.px, frac: part })), { px: markPx, frac: (EXIT.parts - n) * part }];
+  return netReturn(entry, legs, cost);
+}
+
+export const toHeld = (t: UserTrade): HeldTrade => ({
+  entry: t.entry,
+  entryT: t.entryT / 1000,
+  soldT: t.sold.map((s) => s.t / 1000),
+  ...(t.sold.length ? { firstSalePx: t.sold[0].px } : {}),
+});
+
+export const samePair = (t: { chain: string; pair: string }, chain: string, pair: string) =>
+  t.chain === chain && t.pair.toLowerCase() === pair.toLowerCase();
+
+const pos = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+function normSold(v: unknown): SoldPress[] {
+  if (!Array.isArray(v)) return [];
+  const out: SoldPress[] = [];
+  for (const x of v) {
+    const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    const t = pos(r.t), px = pos(r.px);
+    if (t && px) out.push({ t, px });
+  }
+  return out.slice(0, EXIT.maxSells);
+}
+
+function normUndo(v: unknown): UndoStep | null {
+  const r = (v && typeof v === 'object' ? v : null) as Record<string, unknown> | null;
+  if (!r) return null;
+  if (r.kind === 'entered' || r.kind === 'sold') return { kind: r.kind };
+  if (r.kind === 'edit' && pos(r.entry)) return { kind: 'edit', entry: pos(r.entry)! };
+  return null;
+}
+
+/** A stored trade → a valid one, or null when it can't be used. */
+export function normalizeTrade(x: unknown): UserTrade | null {
+  const r = (x && typeof x === 'object' ? x : null) as Record<string, unknown> | null;
+  if (!r) return null;
+  const id = str(r.id), chain = str(r.chain), pair = str(r.pair);
+  const entry = pos(r.entry), entryT = pos(r.entryT);
+  if (!id || !chain || !pair || !entry || !entryT) return null;
+  const supply = pos(r.supply);
+  return { id, chain, pair, symbol: str(r.symbol) || '?', entry, entryT, sold: normSold(r.sold), undo: normUndo(r.undo), ...(supply ? { supply } : {}) };
+}
+
+export function normalizeClosed(x: unknown): ClosedTrade | null {
+  const t = normalizeTrade(x);
+  const r = x as Record<string, unknown>;
+  const closedT = pos(r?.closedT), closePx = pos(r?.closePx);
+  if (!t || !closedT || !closePx) return null;
+  const { undo: _u, ...rest } = t;
+  const result = typeof r.result === 'number' && Number.isFinite(r.result) ? r.result : tradeResult(t.entry, t.sold, closePx);
+  return { ...rest, closedT, closePx, result };
+}
+
+// ---------- presses (pure; each returns the new trade, or an error message) ----------
+
+export type PressResult = { trade: UserTrade | null } | { error: string };
+
+export function pressEntered(p: { id: string; chain: string; pair: string; symbol: string; entry: number; at: number; supply?: number | null }): PressResult {
+  if (!pos(p.entry)) return { error: 'Entry price' };
+  const supply = pos(p.supply);
+  return { trade: { id: p.id, chain: p.chain, pair: p.pair, symbol: p.symbol, entry: p.entry, entryT: p.at, sold: [], undo: { kind: 'entered' }, ...(supply ? { supply } : {}) } };
+}
+
+export function pressSold(t: UserTrade, px: number, at: number): PressResult {
+  if (t.sold.length >= EXIT.maxSells) return { error: 'Sold 9/9' };
+  if (!pos(px)) return { error: 'Price' };
+  return { trade: { ...t, sold: [...t.sold, { t: at, px }], undo: { kind: 'sold' } } };
+}
+
+export function pressEdit(t: UserTrade, entry: number): PressResult {
+  if (!pos(entry)) return { error: 'Entry price' };
+  return { trade: { ...t, entry, undo: { kind: 'edit', entry: t.entry } } };
+}
+
+/** Undo the last press once; undoing `Entered` removes the trade (trade: null). */
+export function pressUndo(t: UserTrade): PressResult {
+  const u = t.undo;
+  if (!u) return { error: 'Nothing to undo' };
+  if (u.kind === 'entered') return { trade: null };
+  if (u.kind === 'sold') return { trade: { ...t, sold: t.sold.slice(0, -1), undo: null } };
+  return { trade: { ...t, entry: u.entry, undo: null } };
+}
+
+export function pressClosed(t: UserTrade, px: number, at: number): ClosedTrade | { error: string } {
+  if (!pos(px)) return { error: 'Price' };
+  const { undo: _u, ...rest } = t;
+  return { ...rest, closedT: at, closePx: px, result: tradeResult(t.entry, t.sold, px) };
+}
+
+// ---------- recently closed buffer in sync (v0.3 spec §8) ----------
+// Closing puts a short copy in sync (`rc:<id>`, at most 50, oldest dropped); every computer merges the
+// buffer into its own full history (by tradeId). No import / export.
+
+export const RECENT_PREFIX = 'rc:';
+export const RECENT_MAX = 50;
+
+/** short form for sync (8 KB per key, 100 KB in all) */
+export function toCompact(c: ClosedTrade): Record<string, unknown> {
+  return { i: c.id, c: c.chain, p: c.pair, s: c.symbol, e: c.entry, et: c.entryT, so: c.sold.map((x) => [x.t, x.px]), ct: c.closedT, cp: c.closePx, r: c.result };
+}
+
+export function fromCompact(x: unknown): ClosedTrade | null {
+  const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const sold = Array.isArray(r.so) ? r.so.map((v) => (Array.isArray(v) ? { t: v[0], px: v[1] } : null)) : [];
+  return normalizeClosed({ id: r.i, chain: r.c, pair: r.p, symbol: r.s, entry: r.e, entryT: r.et, sold, closedT: r.ct, closePx: r.cp, result: r.r });
+}
+
+/** Pure: the local history with every buffered trade it does not have yet, oldest first. */
+export function mergeHistory(history: ClosedTrade[], buffer: ClosedTrade[]): ClosedTrade[] {
+  const ids = new Set(history.map((c) => c.id));
+  const out = [...history];
+  for (const c of buffer) if (!ids.has(c.id)) {
+    out.push(c);
+    ids.add(c.id);
+  }
+  return out.sort((a, b) => a.closedT - b.closedT);
+}
