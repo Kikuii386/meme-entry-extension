@@ -3,7 +3,7 @@
 import type { FullResult } from '../background/analyze';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
-import { EXIT, stopPrice, type PendingKind } from '../core/exits';
+import { EXIT, floorPrice, stopPrice, type PendingKind } from '../core/exits';
 import { bkkClock, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { summaryRows, type SavedBacktest } from '../shared/backtestView';
@@ -176,7 +176,7 @@ function holdingModel(r: FullResult): TableModel {
     ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
     : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
   const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
-  if (sold >= 1) rows.push({ label: 'Breakeven', value: fmt(t.entry) });
+  if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
@@ -278,7 +278,7 @@ const ray = (key: string, time: number, price: number, text: string, color: stri
  * Lines and the user's own arrows (v0.3 spec §6), in the chart's unit, only when the unit is known:
  *  Wait     `Buy below` dashed, wait color
  *  Entry    Entry (muted, dashed) and `Stop −50%` (down, solid)
- *  Holding  the same for the held trade, `Breakeven` once a part was sold, and the trade's presses:
+ *  Holding  the same for the held trade, `Floor` once a part was sold (half of the first gain), and the trade's presses:
  *           arrow up at Entered, arrow down at each Sold — drawn from the recorded times, never computed
  *  Closed trades (switch): the same arrows for the pair's closed trades, the result only on the close
  * Signal arrows (Entry signals / Sell signals) come from arrows.ts.
@@ -303,7 +303,7 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings, ctx
     if (anchor) {
       out.push(ray('line:entry', anchor, t.entry * f, 'Entry', TOKENS.muted, 2));
       out.push(ray('line:stop', anchor, stopPrice(t.entry, r.stopFrac) * f, stopText, TOKENS.down, 0));
-      if (t.sold.length) out.push(ray('line:be', anchor, t.entry * f, 'Breakeven', TOKENS.muted, 0));
+      if (t.sold.length) out.push(ray('line:floor', anchor, floorPrice(t.entry, t.sold[0].px) * f, 'Floor', TOKENS.muted, 0));
     }
     out.push(...pressArrows(`u:${t.id}`, t, null, f, at));
   }

@@ -79,7 +79,7 @@ Values follow Settings → Show values as (`MC $1.24M` or the price), using the 
 - Pair card: `Open tab` label, pair, `{chain}  {days} days of 15m candles`; clay `Backtest this pair` (while running: `Running backtest`, not clickable). No Dexscreener pair in the active tab: card shows `Open a pair on Dexscreener` instead.
 - `Result` header with `Ran HH:MM` right. Warning row (ochre dot) when trades < 30: `{n} trades. Needs 30 before it means much.`
 - Rows: `Trades`, `Winning trades`, `Average per trade`, `Median trade`, `Average without best 5`, `Once a day, no condition` (the random baseline). Signed values moss / clay.
-- `How trades ended`: one bar per final exit reason as % of trades: `Back to entry` (sellAll), `Sold 9/9`, `Stop −{stop}%` (stop and gap), `Still open` (eod). Bar track `--line`, fill clay / moss / clay / muted.
+- `How trades ended`: one bar per final exit reason as % of trades: `Back to floor` (sellAll), `Sold 9/9`, `Stop −{stop}%` (stop and gap), `Still open` (eod). Bar track `--line`, fill clay / moss / clay / muted.
 - Note: `Costs {legCostPct}% per buy or sell. Coins that died are not in the data, so results look better than real trading.`
 - Last result per pair stays (existing `lastBacktest`).
 

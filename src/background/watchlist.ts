@@ -14,7 +14,7 @@ import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
-import { exitEvents, exitStatus } from '../core/exits';
+import { exitEvents, exitStatus, floorPrice } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import { entryText, sell1Text, sellAllText, stopText } from '../shared/alertText';
@@ -411,7 +411,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
         const text = ev.kind === 'sell1'
           ? sell1Text(t.symbol, ev.t, ev.rsi ?? 0, t.sold.length)
-          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, t.entry, vo) : stopText(t.symbol, t.entry, stopFrac, vo);
+          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, floorPrice(t.entry, t.sold[0]?.px), vo) : stopText(t.symbol, t.entry, stopFrac, vo);
         await emit({ key: `${t.pair}|${ev.t}|${ev.kind}`, text, ref });
       }
     } catch (e) {

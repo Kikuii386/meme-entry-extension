@@ -60,7 +60,12 @@ export function tradeResult(entry: number, sold: readonly SoldPress[], markPx: n
   return netReturn(entry, legs, cost);
 }
 
-export const toHeld = (t: UserTrade): HeldTrade => ({ entry: t.entry, entryT: t.entryT / 1000, soldT: t.sold.map((s) => s.t / 1000) });
+export const toHeld = (t: UserTrade): HeldTrade => ({
+  entry: t.entry,
+  entryT: t.entryT / 1000,
+  soldT: t.sold.map((s) => s.t / 1000),
+  ...(t.sold.length ? { firstSalePx: t.sold[0].px } : {}),
+});
 
 export const samePair = (t: { chain: string; pair: string }, chain: string, pair: string) =>
   t.chain === chain && t.pair.toLowerCase() === pair.toLowerCase();

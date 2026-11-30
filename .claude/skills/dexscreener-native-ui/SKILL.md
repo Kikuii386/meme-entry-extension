@@ -14,7 +14,7 @@ The trader wants three things, in this order: **the verdict, the prices to act o
 | Surface | When | Contents |
 |---|---|---|
 | **Chart-corner table** (primary) | Chart iframe found and ≥ 300×200 px | Max 6 rows + one button row under Safety, see §3 |
-| **Drawings on the chart** | TradingView API found | Buy below / entry / stop / breakeven lines, the user's trade arrows, switchable signal arrows, see §4 |
+| **Drawings on the chart** | TradingView API found | Buy below / entry / stop / floor lines, the user's trade arrows, switchable signal arrows, see §4 |
 | **Fallback badge** | Chart not found, or table can't be placed | One line: verdict + reason, bottom-right of the viewport |
 
 - There is **no floating panel**. Delete any existing one; do not keep it behind a setting.
@@ -72,7 +72,7 @@ Safety               Passed
 Holding              Sold 3/9
 Entry price          0.000731
 Stop                 0.000366   −50%
-Breakeven            0.000731          ← only after at least one sale
+Floor                0.000950          ← only after at least one sale: entry + half of the first gain
 Next sell            RSI > 80   now 64
 Safety               Passed
                      Sold 10%
@@ -118,7 +118,7 @@ What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `
 |---|---|---|
 | `horizontal_line` | Wait | `Buy below`, `--wait`, dashed |
 | `horizontal_line` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
-| `horizontal_line` | Holding after a sale | `Breakeven`, `--muted` |
+| `horizontal_line` | Holding after a sale | `Floor`, `--muted` |
 | `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
 | `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |
 | `arrow_down` | `Sell signals` switch | `--up` at each closed 15m bar with RSI > 80 (not in the first 100 bars) |

@@ -165,7 +165,7 @@ export interface EndBar {
 
 /**
  * How trades ended: the final exit of each trade (its last leg before the moonbag) as % of trades —
- * Back to entry (sellAll) · Sold 9/9 (the ninth sale) · Stop (stop and gap) · Still open (eod).
+ * Back to floor (sellAll) · Sold 9/9 (the ninth sale) · Stop (stop and gap) · Still open (eod).
  */
 export function exitBreakdown(r: BacktestReport, stopPct: number): EndBar[] {
   const trades = r.results[0].trades;
@@ -180,7 +180,7 @@ export function exitBreakdown(r: BacktestReport, stopPct: number): EndBar[] {
   }
   const p = (k: keyof typeof count) => (trades.length ? Math.round((count[k] / trades.length) * 100) : 0);
   return [
-    { key: 'sellAll', label: 'Back to entry', pct: p('sellAll'), tone: 'clay' },
+    { key: 'sellAll', label: 'Back to floor', pct: p('sellAll'), tone: 'clay' },
     { key: 'sold9', label: `Sold ${EXIT.maxSells}/${EXIT.maxSells}`, pct: p('sold9'), tone: 'moss' },
     { key: 'stop', label: `Stop −${stopPct}%`, pct: p('stop'), tone: 'clay' },
     { key: 'eod', label: 'Still open', pct: p('eod'), tone: 'muted' },
