@@ -1,4 +1,4 @@
 {
-  "extName": { "message": "Dexie Entry — ตัวช่วยเข้าเทรดบน Dexscreener" },
+  "extName": { "message": "Dexie Entry" },
   "extDescription": { "message": "กรองเหรียญมีม จุดเข้า Drop 15m กฎทางออก watchlist แจ้งเตือน และ backtest บนหน้า Dexscreener" }
 }
