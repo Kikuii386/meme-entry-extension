@@ -15,6 +15,7 @@
 
 ### เปลี่ยน
 - ชื่อสั้น: `extName` = `Dexie Entry` (en / th)
+- New icon: Moss tile, three cream rounded bars stepping down, a tilted gold coin (`docs/design/icon/icon.svg` for 48 / 128 px, `icon-small.svg` for 16 / 32 px; `npm run icons` draws them)
 
 ## [0.4.1] — 2026-11-30
 
