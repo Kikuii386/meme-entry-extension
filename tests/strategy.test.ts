@@ -9,7 +9,7 @@ const nowAfter = (cs: { t: number }[]) => ({ nowSec: cs[cs.length - 1].t + 60 })
 
 describe('Drop 15m condition (v0.3 spec §2)', () => {
   it('parameters: 0.87 vs 288 bars back, 0.91 vs 96 bars back', () => {
-    expect(ENTRY).toEqual({ drop3d: 0.87, drop24h: 0.91, bars3d: 288, bars24h: 96 });
+    expect(ENTRY).toEqual({ drop3d: 0.87, drop24h: 0.91, bars3d: 288, bars24h: 96, floor3d: 0.5 });
   });
   it('needs 288 bars before the bar', () => {
     const c = Array(300).fill(1);

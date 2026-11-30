@@ -3,6 +3,7 @@
 import { MIN_TRADES, type BacktestReport } from '../core/backtest';
 import { EXIT, stopPrice } from '../core/exits';
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
+import { TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { chainName, pairLink } from '../shared/alertText';
 import type { HoldState, PopupState } from '../shared/messages';
@@ -99,19 +100,20 @@ const mcShown = (w: WatchItem, unit: DisplayUnit) => unit === 'mcap' && w.supply
 
 /**
  * Watching groups: Ready to buy (Entry) · Waiting by the distance to Buy below, closest first, then the
- * coins with incomplete data or not checked yet (owner, 28 Nov) · No trade with its reason.
+ * coins that fell more than 50% in 3 days (entry floor, "3d drop > 50%") and those with incomplete data
+ * or not checked yet (owner, 28 / 30 Nov) · No trade with its reason.
  */
 export function watchGroups(list: WatchItem[], unit: DisplayUnit): WGroups {
   const row = (w: WatchItem, top: Txt, sub: string): WRow => ({ id: w.id, pair: w.name, chain: chainFull(w.chain), top, sub, url: pairLink(w.chain, w.pair) });
   const live = list.filter((w) => !isNoTrade(w));
   const entry = live.filter((w) => w.sig === 'entry');
-  const wait = live.filter((w) => w.sig === 'wait' && toBuy(w) != null).sort((a, b) => Math.abs(toBuy(a)!) - Math.abs(toBuy(b)!));
+  const wait = live.filter((w) => w.sig === 'wait' && !w.deep && toBuy(w) != null).sort((a, b) => Math.abs(toBuy(a)!) - Math.abs(toBuy(b)!));
   const rest = live.filter((w) => !entry.includes(w) && !wait.includes(w));
   return {
     ready: entry.map((w) => row(w, { text: 'Entry', tone: 'moss' }, w.last ? `${mcShown(w, unit) ? 'MC ' : ''}${fmtValue(w.last, w.supply, unit)}` : '–')),
     waiting: [
       ...wait.map((w) => row(w, { text: fmtSignedPct(toBuy(w)), tone: null }, `Buy below ${fmtValue(w.buyBelow, w.supply, unit)}`)),
-      ...rest.map((w) => row(w, { text: w.checked ? 'Incomplete data' : 'Checking', tone: 'muted' }, '')),
+      ...rest.map((w) => row(w, { text: w.sig === 'wait' && w.deep ? TOO_DEEP_TEXT : w.checked ? 'Incomplete data' : 'Checking', tone: 'muted' }, '')),
     ],
     no: list.filter(isNoTrade).map((w) => row(w, { text: noTradeReason(w), tone: 'clay' }, '')),
   };

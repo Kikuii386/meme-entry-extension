@@ -120,27 +120,30 @@ describe('Watching (spec §5)', () => {
   const w = (id: string, o: Partial<WatchItem> = {}): WatchItem => ({
     id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true,
     last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1,
-    sig: 'wait', buyBelow: null, supply: 1e9, ...o,
+    sig: 'wait', buyBelow: null, deep: false, supply: 1e9, ...o,
   });
   const list = [
     w('FAR', { buyBelow: 0.0008 }),
     w('NEAR', { buyBelow: 0.00096 }),
     w('ENTRY', { sig: 'entry', last: 0.000731 }),
     w('NEW', { sig: null, checked: null }),
+    w('DEEP', { buyBelow: 0.0009, deep: true }),
     w('BAD', { sig: 'incomplete' }),
     w('YOUNG', { safe: 'fail', safeNote: 'Pool < 4d, Liq < $5K' }),
     w('OLD', { safe: 'fail', safeNote: 'อายุ pool' }),
     w('ROBIN', { chain: 'robinhood', sig: 'entry' }),
   ];
-  it('groups: Ready to buy · Waiting closest first, then incomplete / checking · No trade with the first short reason', () => {
+  it('groups: Ready to buy · Waiting closest first, then 3d drop > 50% / incomplete / checking · No trade with the first short reason', () => {
     const g = watchGroups(list, 'mcap');
     expect(g.ready.map((r) => [r.pair, r.chain, r.top.text, r.sub])).toEqual([['ENTRY/SOL', 'Solana', 'Entry', 'MC $731K'], ['ROBIN/SOL', 'Robinhood', 'Entry', 'MC $1M']]);
     expect(g.waiting.map((r) => [r.pair, r.top.text, r.sub])).toEqual([
       ['NEAR/SOL', '−4.0%', 'Buy below $960K'],
       ['FAR/SOL', '−20.0%', 'Buy below $800K'],
       ['NEW/SOL', 'Checking', ''],
+      ['DEEP/SOL', '3d drop > 50%', ''],
       ['BAD/SOL', 'Incomplete data', ''],
     ]);
+    expect(g.waiting.find((r) => r.pair === 'DEEP/SOL')!.top.tone).toBe('muted');
     expect(g.no.map((r) => [r.pair, r.top])).toEqual([['YOUNG/SOL', { text: 'Pool < 4d', tone: 'clay' }], ['OLD/SOL', { text: 'No trade', tone: 'clay' }]]);
     expect(watchGroups(list, 'price').ready[0].sub).toBe('0.000731');
   });
@@ -461,7 +464,7 @@ describe('shell (spec §4)', () => {
 describe('rendered text: no emoji, no ALL-CAPS, long text only in About', () => {
   it('every page', () => {
     installChromeMock();
-    const w = (id: string, o: Partial<WatchItem>): WatchItem => ({ id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true, last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, supply: 1e9, ...o });
+    const w = (id: string, o: Partial<WatchItem>): WatchItem => ({ id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true, last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, deep: false, supply: 1e9, ...o });
     S.state = {
       holdings: [{ trade: { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'FLOAT/SOL', entry: 0.001, entryT: 1, sold: [{ t: 2, px: 0.002 }], undo: null }, state: { pending: 'sellAll', price: 0.0009, at: 1 } }],
       list: [w('A', { sig: 'entry' }), w('B', {}), w('C', { safe: 'fail', safeNote: 'Pool < 4d' })],

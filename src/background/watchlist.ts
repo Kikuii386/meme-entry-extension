@@ -11,7 +11,7 @@ import { fmtPrice } from '../core/format';
 import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
-import { analyzeChart, bkkDay } from '../core/strategy';
+import { analyzeChart, bkkDay, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
 import { exitEvents, exitStatus, floorPrice } from '../core/exits';
@@ -168,6 +168,7 @@ function makeItem(pair: DexPair): WatchItem {
     addedAt: Date.now(),
     sig: null,
     buyBelow: null,
+    deep: false,
     supply: supplyOf(pair),
   };
 }
@@ -358,6 +359,7 @@ export async function scan(): Promise<void> {
         x.checked = Date.now();
         x.sig = res.sig ?? 'incomplete';
         x.buyBelow = res.buyBelow ?? null;
+        x.deep = res.deep ?? false;
         if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
         x.lastSetup = res.setupKey;
         return res.alert ?? null;
@@ -385,6 +387,8 @@ interface ChartCheck {
   alert?: Alert;
   sig?: WatchItem['sig'];
   buyBelow?: number | null;
+  /** fell more than 50% in 3 days (entry floor) */
+  deep?: boolean;
 }
 
 /**
@@ -440,8 +444,8 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
     const icon = cautions.length ? '🟡' : '✅';
     const status = ch.entry
       ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
-      : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
-    const state = { sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'], buyBelow: d.buyBelow };
+      : d.tooDeep ? `รอ — ${TOO_DEEP_TEXT}` : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
+    const state = { sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'], buyBelow: d.buyBelow, deep: !ch.entry && d.tooDeep };
     if (!sig) return { status, hot: !!ch.entry, ...state };
     const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
     const key = `drop@${bkkDay(sig.t)}`;

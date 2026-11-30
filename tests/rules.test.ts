@@ -11,8 +11,8 @@ import { decide } from '../src/core/decide';
 import { EXIT, exitStatus, floorPrice, simulateExits } from '../src/core/exits';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
-import { DEFAULT_SETTINGS, normalizeSettings, STOP_PCT } from '../src/core/settings';
-import { analyzeChart, daySignals, dropAt } from '../src/core/strategy';
+import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
+import { analyzeChart, bkkClock, daySignals, dropAt } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
 import { toHeld } from '../src/shared/trades';
 import { settingsView } from '../src/sidepanel/pages/settings';
@@ -250,6 +250,35 @@ describe('rule: Drop 15m thresholds are exact (12.99 / 13.00 / 13.01%, 8.99 / 9.
     expect(at(ref24 * (1 - 0.0899), ref24)).toBe(false);
     expect(at(ref24 * (1 - 0.09), ref24)).toBe(true);
     expect(at(ref24 * (1 - 0.0901), ref24)).toBe(true);
+  });
+});
+
+describe('rule: entry floor — no entry after a 3-day drop of more than 50% (owner, 30 Nov)', () => {
+  /** 400 closes at 1 (3 days ago = 1, 24h ago = 1), then bar 399 at `x` */
+  const at = (x: number) => {
+    const c = Array(400).fill(1);
+    c[399] = x;
+    return dropAt(c, 399)!;
+  };
+  it('the floor is 0.50 × the close 288 bars ago', () => {
+    expect(ENTRY.floor3d).toBe(0.5);
+  });
+  it('exactly 50% below → allowed; 50.01% below → no signal, tooDeep', () => {
+    expect(at(0.5)).toMatchObject({ hit: true, tooDeep: false });
+    expect(at(1 - 0.5001)).toMatchObject({ hit: false, tooDeep: true });
+    expect(at(0.8)).toMatchObject({ hit: true, tooDeep: false });
+  });
+  it('a day whose 00:00 bar is too deep: the later bar back above the floor (still −13% / −9%) is the day\'s signal', () => {
+    const day = 4 * 96; // 00:00 Bangkok, 288+ bars of 1.00 before it
+    const closes: number[] = Array.from({ length: day + 20 }, (_, i) => (i < day ? 1 : 0.6));
+    closes[day] = 0.49; // −51%: meets 13% / 9% but too deep
+    closes[day + 1] = 0.45; // still too deep
+    closes[day + 2] = 0.6; // −40% vs 3 days and 24h: above the floor → signal
+    const cs = candlesFrom(closes, { step: 900, t0: BKK_T0 });
+    const c = cs.map((x) => x.c);
+    expect(bkkClock(cs[day].t)).toBe('00:00');
+    expect(dropAt(c, day)!.tooDeep).toBe(true);
+    expect(daySignals(cs.map((x) => x.t), c)).toEqual([day + 2]);
   });
 });
 

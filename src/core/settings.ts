@@ -13,8 +13,10 @@ export interface EntryParams {
   drop24h: number;
   bars3d: number;
   bars24h: number;
+  /** no entry when close < close 288 bars ago × floor3d (fell more than 50% in 3 days) */
+  floor3d: number;
 }
-export const ENTRY: EntryParams = { drop3d: 0.87, drop24h: 0.91, bars3d: 288, bars24h: 96 };
+export const ENTRY: EntryParams = { drop3d: 0.87, drop24h: 0.91, bars3d: 288, bars24h: 96, floor3d: 0.5 };
 
 export interface Settings {
   /** trading cost per leg in percent (fee + base slippage) */

@@ -4,7 +4,7 @@ import type { FullResult } from '../background/analyze';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
 import { EXIT, floorPrice, stopPrice, type PendingKind } from '../core/exits';
-import { bkkClock, type DropCheck } from '../core/strategy';
+import { bkkClock, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { summaryRows, type SavedBacktest } from '../shared/backtestView';
 import type { ClosedTrade, UserTrade } from '../shared/trades';
@@ -154,6 +154,8 @@ export function tableModel(r: FullResult): TableModel {
       safety,
     ], 'entered');
   }
+  // fell more than 50% in 3 days: no entry, and no Buy below (the price is already under it)
+  if (d.tooDeep) return make('wait', TOO_DEEP_TEXT, [dropRow(d), safety], watch);
   const price = ch.price ?? 0;
   return make('wait', `24h ${fmtSignedPct(d.ch24h)}`, [
     { label: 'Buy below', value: fmt(d.buyBelow), extra: price > 0 ? fmtSignedPct(d.buyBelow / price - 1) : undefined, extraTone: 'muted' },
@@ -290,7 +292,7 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings, ctx
   const ch = r.chart;
   const at = (ms: number) => barAt(ctx.barTimes, ms / 1000);
   const stopText = `Stop ${fmtSignedPct(-r.stopFrac, 0)}`;
-  if (state === 'wait' && ch?.barTime && ch.drop) {
+  if (state === 'wait' && ch?.barTime && ch.drop && !ch.drop.tooDeep) {
     out.push(ray('line:buy', ch.barTime, ch.drop.buyBelow * f, 'Buy below', TOKENS.wait, 2));
   }
   if (state === 'entry' && ch?.barTime && ch.price) {
