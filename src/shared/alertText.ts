@@ -1,9 +1,12 @@
-// Alert texts (v0.3 spec §7) — plain text, no emoji, no middle dot. Every message about a bar carries
-// the bar time (HH:MM, Asia/Bangkok) so it can be matched with the arrows on the chart.
+// Alert cards for Telegram (v0.4.3, owner picked "quote card + button"): Telegram HTML — a bold title line,
+// the numbers in a <blockquote>, a footer with the bar date / time (Asia/Bangkok) and the coin hashtag.
+// Every value is escaped (& < >). Each builder also gives the plain text: what Chrome notifications show
+// and what is sent if Telegram ever refuses the HTML. No emoji, no middle dot.
+// Values follow Settings → Show values as: market cap when there is a supply, the price otherwise.
 
-import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
-import { stopPrice } from '../core/exits';
-import { bkkClock } from '../core/strategy';
+import { fmtSignedPct, fmtSignedPct0, fmtValue, type DisplayUnit } from '../core/format';
+import { EXIT, stopPrice } from '../core/exits';
+import { BKK_OFFSET_SEC, bkkClock } from '../core/strategy';
 
 const CHAIN_NAME: Record<string, string> = {
   solana: 'Solana', ethereum: 'Ethereum', base: 'Base', bsc: 'BSC', tron: 'Tron', arbitrum: 'Arbitrum', polygon: 'Polygon',
@@ -13,50 +16,143 @@ const CHAIN_NAME: Record<string, string> = {
 export const chainName = (id: string) => CHAIN_NAME[id] ?? id;
 export const pairLink = (chain: string, pair: string) => `https://dexscreener.com/${encodeURIComponent(chain)}/${encodeURIComponent(pair)}`;
 
-const stopPct = (stopFrac: number) => fmtSignedPct(-stopFrac, 0);
+/** one alert: Telegram HTML and the same message as plain text */
+export interface Card {
+  html: string;
+  text: string;
+}
+
+/** Telegram HTML needs only & < > escaped */
+export const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** the plain-text twin of a card: tags dropped, entities back to characters */
+export const htmlToPlain = (html: string) =>
+  html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+const card = (html: string): Card => ({ html, text: htmlToPlain(html) });
 
 /** how values are written: market cap when the unit is 'mcap' and the supply is known, the price otherwise */
 export interface ValueOpts {
   supply?: number | null;
   unit: DisplayUnit;
 }
-const PRICE: ValueOpts = { unit: 'price' };
-const val = (price: number, v: ValueOpts) => fmtValue(price, v.supply, v.unit);
-const asMc = (v: ValueOpts) => v.unit === 'mcap' && v.supply != null && v.supply > 0;
+const val = (price: number, v: ValueOpts) => escHtml(fmtValue(price, v.supply, v.unit));
+const label = (v: ValueOpts) => (v.unit === 'mcap' && v.supply != null && v.supply > 0 ? 'MC' : 'Price');
+const stopPct = (stopFrac: number) => fmtSignedPct(-stopFrac, 0);
 
-/** `Entry  RINGS/SOL  Solana` / `Bar 14:15  MC $1.24M  3d −15.2%  24h −10.4%` / `Stop $620K (−50%)` / link (Price … without a supply) */
-export function entryText(a: { name: string; chain: string; pair: string; barT: number; price: number; ch3d: number; ch24h: number; stopFrac: number } & Partial<ValueOpts>): string {
-  const v: ValueOpts = { supply: a.supply, unit: a.unit ?? 'price' };
-  return [
-    `Entry  ${a.name}  ${chainName(a.chain)}`,
-    `Bar ${bkkClock(a.barT)}  ${asMc(v) ? 'MC' : 'Price'} ${val(a.price, v)}  3d ${fmtSignedPct(a.ch3d)}  24h ${fmtSignedPct(a.ch24h)}`,
-    `Stop ${val(stopPrice(a.price, a.stopFrac), v)} (${stopPct(a.stopFrac)})`,
-    pairLink(a.chain, a.pair),
-  ].join('\n');
+/** "#FIONA" from "FIONA/SOL": the base symbol with only [A-Za-z0-9_]; '' when no letter is left */
+export function hashtag(name: string): string {
+  const tag = (name.split('/')[0] ?? '').replace(/[^A-Za-z0-9_]/g, '');
+  return /[A-Za-z]/.test(tag) ? `#${tag}` : '';
 }
 
-/** `Entered  RINGS/SOL  Entry 0.000731  Stop 0.000366` */
-export const enteredText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
-  `Entered  ${name}  Entry ${val(entry, v)}  Stop ${val(stopPrice(entry, stopFrac), v)}`;
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "30 Nov, bar 18:30" — the bar's open time in Asia/Bangkok */
+export function barWhen(barT: number): string {
+  const d = new Date((barT + BKK_OFFSET_SEC) * 1000);
+  return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}, bar ${bkkClock(barT)}`;
+}
 
-/** `Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` — Sold = presses so far (owner, 28 Nov) */
-export const sell1Text = (name: string, barT: number, rsi: number, sold: number) =>
-  `Sell 10%  ${name}  Bar ${bkkClock(barT)}  RSI ${rsi.toFixed(0)}  Sold ${sold}/9`;
+/** "1st", "2nd", "3rd", "4th" … "9th" */
+export function ordinal(n: number): string {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${s}`;
+}
 
-/** `Sell All  RINGS/SOL  Bar 21:00  floor 0.000950` — the floor = half of the first gain */
-export const sellAllText = (name: string, barT: number, floor: number, v: ValueOpts = PRICE) =>
-  `Sell All  ${name}  Bar ${bkkClock(barT)}  floor ${val(floor, v)}`;
+/** the result vs the Entered price ("+142%"); '' when there is no entry */
+const vsEntry = (price: number, entry: number | null | undefined) =>
+  entry != null && entry > 0 && price > 0 ? `   ${fmtSignedPct0(price / entry - 1)}` : '';
 
-/** `Stop Hit  RINGS/SOL  0.000366 (−50%)` */
-export const stopText = (name: string, entry: number, stopFrac: number, v: ValueOpts = PRICE) =>
-  `Stop Hit  ${name}  ${val(stopPrice(entry, stopFrac), v)} (${stopPct(stopFrac)})`;
+/** footer: "30 Nov, bar 00:00   #FIONA" (either part may be missing) */
+const footer = (name: string, barT: number | null) => [barT != null ? barWhen(barT) : '', hashtag(name)].filter(Boolean).join('   ');
 
-/** `Sold 4/9  RINGS/SOL` */
-export const soldText = (name: string, sold: number) => `Sold ${sold}/9  ${name}`;
+const lines = (...xs: string[]) => xs.filter((x) => x !== '').join('\n');
 
-/** `Closed  RINGS/SOL  +18.2%` (the result when it can be worked out) */
-export const closedText = (name: string, result: number | null) =>
-  `Closed  ${name}${result != null && Number.isFinite(result) ? `  ${fmtSignedPct(result)}` : ''}`;
+/**
+ * <b>Entry  FIONA/SOL</b>  Solana
+ * <blockquote>MC <b>$663K</b>
+ * 3d −52.9%   24h −39.3%
+ * Buy below $700K
+ * Stop $331K (−50%)</blockquote>
+ * 30 Nov, bar 00:00   #FIONA
+ */
+export function entryCard(a: { name: string; chain: string; barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>Entry  ${escHtml(a.name)}</b>  ${escHtml(chainName(a.chain))}`,
+    `<blockquote>${label(a)} <b>${val(a.price, a)}</b>`,
+    `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`,
+    `Buy below ${val(a.buyBelow, a)}`,
+    `Stop ${val(stopPrice(a.price, a.stopFrac), a)} (${stopPct(a.stopFrac)})</blockquote>`,
+    footer(a.name, a.barT),
+  ));
+}
 
-/** `Test  Dexie Entry` */
-export const testText = () => 'Test  Dexie Entry  alerts from this computer';
+/**
+ * <b>Sell 10%  FIONA/SOL</b>
+ * <blockquote>MC <b>$1.60M</b>   +142%
+ * RSI 83</blockquote>
+ * 5th sale of 9 (sold 4 so far)
+ * 30 Nov, bar 18:30   #FIONA
+ * `sold` = Sold 10% presses so far (owner, 28 Nov); the price is the close of the RSI bar.
+ */
+export function sell1Card(a: { name: string; barT: number; price: number; entry: number | null; rsi: number; sold: number } & ValueOpts): Card {
+  const nth = Math.min(EXIT.maxSells, a.sold + 1);
+  return card(lines(
+    `<b>Sell 10%  ${escHtml(a.name)}</b>`,
+    `<blockquote>${label(a)} <b>${val(a.price, a)}</b>${vsEntry(a.price, a.entry)}`,
+    `RSI ${a.rsi.toFixed(0)}</blockquote>`,
+    `${ordinal(nth)} sale of ${EXIT.maxSells} (sold ${a.sold} so far)`,
+    footer(a.name, a.barT),
+  ));
+}
+
+const KEEP_LAST = "Sell what's left, keep the last 10%";
+
+/**
+ * <b>Sell All  FIONA/SOL</b>
+ * <blockquote>Closed below floor $1.30M
+ * MC <b>$1.25M</b>   +89%</blockquote>
+ * Sell what's left, keep the last 10%
+ * 30 Nov, bar 21:00   #FIONA
+ */
+export function sellAllCard(a: { name: string; barT: number; price: number; entry: number | null; floor: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>Sell All  ${escHtml(a.name)}</b>`,
+    `<blockquote>Closed below floor ${val(a.floor, a)}`,
+    `${label(a)} <b>${val(a.price, a)}</b>${vsEntry(a.price, a.entry)}</blockquote>`,
+    KEEP_LAST,
+    footer(a.name, a.barT),
+  ));
+}
+
+/**
+ * <b>Stop Hit  FIONA/SOL</b>
+ * <blockquote>Touched $331K (−50%)
+ * MC <b>$318K</b>   −52%</blockquote>
+ * Sell what's left, keep the last 10%
+ * #FIONA
+ */
+export function stopCard(a: { name: string; price: number; entry: number; stopFrac: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>Stop Hit  ${escHtml(a.name)}</b>`,
+    `<blockquote>Touched ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`,
+    `${label(a)} <b>${val(a.price, a)}</b>${vsEntry(a.price, a.entry)}</blockquote>`,
+    KEEP_LAST,
+    footer(a.name, null),
+  ));
+}
+
+/** <b>Entered  FIONA/SOL</b>   MC $663K   Stop $331K (sent silently) */
+export const enteredCard = (name: string, entry: number, stopFrac: number, v: ValueOpts = { unit: 'price' }): Card =>
+  card(`<b>Entered  ${escHtml(name)}</b>   ${label(v)} ${val(entry, v)}   Stop ${val(stopPrice(entry, stopFrac), v)}`);
+
+/** <b>Sold 5/9  FIONA/SOL</b>   MC $1.60M — the price of that press (sent silently) */
+export const soldCard = (name: string, n: number, px: number | null, v: ValueOpts = { unit: 'price' }): Card =>
+  card(`<b>Sold ${n}/${EXIT.maxSells}  ${escHtml(name)}</b>${px != null && px > 0 ? `   ${label(v)} ${val(px, v)}` : ''}`);
+
+/** <b>Closed  FIONA/SOL</b>   +31.4% — the result when it can be worked out (sent silently) */
+export const closedCard = (name: string, result: number | null): Card =>
+  card(`<b>Closed  ${escHtml(name)}</b>${result != null && Number.isFinite(result) ? `   ${fmtSignedPct(result)}` : ''}`);
+
+/** <b>Test  Dexie Entry</b> / Alerts are sent from this computer */
+export const testCard = (): Card => card('<b>Test  Dexie Entry</b>\nAlerts are sent from this computer');

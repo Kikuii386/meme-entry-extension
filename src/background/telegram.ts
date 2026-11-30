@@ -1,9 +1,13 @@
 // Telegram Bot API (v0.3 spec §7): sendMessage through http.ts, retried 3 times with backoff.
+// v0.4.3 cards: parse_mode HTML (values escaped in alertText.ts), an "Open on Dexscreener" button on
+// signal alerts, press confirmations sent silently; if Telegram refuses the HTML ("can't parse
+// entities"), the same message is sent once more as plain text.
 // The bot token is a secret: it is never written to the error log, the diagnostics or a report —
 // every error message is scrubbed of it before it is stored.
 
 import { KEYS, safeSet } from './storage';
 import { errMsg, postJSON, withRetry } from './http';
+import type { Card } from '../shared/alertText';
 import { logError } from './errlog';
 import { RateQueue } from './queue';
 
@@ -75,13 +79,47 @@ export async function telegramStatus(): Promise<TelegramStatus> {
   return { lastOkAt: r?.lastOkAt ?? null, lastError: r?.lastError ?? null, lastErrorAt: r?.lastErrorAt ?? null };
 }
 
-/** Send one plain-text message. Throws a scrubbed error after the retries; the failure is logged locally. */
-export async function sendTelegram(text: string, cfg?: TelegramConfig): Promise<void> {
+export interface SendOpts {
+  /** signal alerts: one "Open on Dexscreener" button with this link */
+  buttonUrl?: string;
+  /** press confirmations (Entered / Sold / Closed): no sound */
+  silent?: boolean;
+}
+
+/** Pure: the sendMessage body. `html` = send the card's HTML with parse_mode, otherwise its plain text. */
+export function telegramBody(c: TelegramConfig, msg: string | Card, o: SendOpts = {}, html = true): Record<string, unknown> {
+  const isCard = typeof msg !== 'string';
+  const useHtml = isCard && html;
+  return {
+    chat_id: c.chatId,
+    ...(c.threadId ? { message_thread_id: c.threadId } : {}),
+    text: isCard ? (useHtml ? msg.html : msg.text) : msg,
+    ...(useHtml ? { parse_mode: 'HTML' } : {}),
+    disable_web_page_preview: true,
+    ...(o.silent ? { disable_notification: true } : {}),
+    ...(o.buttonUrl ? { reply_markup: { inline_keyboard: [[{ text: 'Open on Dexscreener', url: o.buttonUrl }]] } } : {}),
+  };
+}
+
+const htmlRefused = (e: unknown) => /can't parse entities/i.test(errMsg(e));
+
+/**
+ * Send one message (a card as HTML, or plain text). Throws a scrubbed error after the retries; the failure
+ * is logged locally. HTML that Telegram cannot parse is re-sent once as the card's plain text.
+ */
+export async function sendTelegram(msg: string | Card, cfg?: TelegramConfig, o: SendOpts = {}): Promise<void> {
   const c = cfg ?? (await loadTelegram());
   if (!telegramReady(c)) throw new Error('ยังไม่ได้ตั้ง Bot token / Chat ID');
   const url = `https://api.telegram.org/bot${c.token}/sendMessage`;
+  const post = (html: boolean) => withRetry(() => queue.run(() => postJSON(url, telegramBody(c, msg, o, html)), 'high'));
   try {
-    await withRetry(() => queue.run(() => postJSON(url, { chat_id: c.chatId, ...(c.threadId ? { message_thread_id: c.threadId } : {}), text, disable_web_page_preview: true }), 'high'));
+    try {
+      await post(true);
+    } catch (e) {
+      if (typeof msg === 'string' || !htmlRefused(e)) throw e;
+      void logError('Telegram', scrub(`HTML refused, sent as plain text: ${errMsg(e)}`, c.token));
+      await post(false);
+    }
     await setStatus({ lastOkAt: Date.now() });
   } catch (e) {
     const msg = scrub(errMsg(e), c.token);

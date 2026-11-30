@@ -4,7 +4,7 @@
 //  - Chrome notifications, only when that switch is on (off by default)
 // Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
 
-import { closedText, enteredText, soldText } from '../shared/alertText';
+import { closedCard, enteredCard, pairLink, soldCard, type Card } from '../shared/alertText';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
@@ -17,9 +17,20 @@ export const SENT_KEEP_MS = 7 * 86400_000;
 
 export interface Alert {
   key: string;
+  /** plain text: Chrome notifications, and Telegram when there is no card */
   text: string;
+  /** the Telegram card (HTML); its plain text is `text` */
+  html?: string;
   ref?: PairRef;
+  /** signal alerts: an "Open on Dexscreener" button (needs `ref`) */
+  button?: boolean;
+  /** press confirmations: sent without sound */
+  silent?: boolean;
 }
+
+/** an alert from a card */
+export const cardAlert = (key: string, c: Card, ref: PairRef | undefined, o: { button?: boolean; silent?: boolean } = {}): Alert =>
+  ({ key, text: c.text, html: c.html, ref, ...(o.button ? { button: true } : {}), ...(o.silent ? { silent: true } : {}) });
 
 let chain: Promise<unknown> = Promise.resolve();
 function locked<T>(fn: () => Promise<T>): Promise<T> {
@@ -62,7 +73,11 @@ export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
   if (settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
   if (await sendsFromHere()) {
     const cfg = await loadTelegram();
-    if (telegramReady(cfg)) await sendTelegram(a.text, cfg).catch(() => undefined); // logged (scrubbed) inside
+    if (telegramReady(cfg)) {
+      const msg = a.html ? { html: a.html, text: a.text } : a.text;
+      const opts = { buttonUrl: a.button && a.ref ? pairLink(a.ref.chain, a.ref.pair) : undefined, silent: a.silent };
+      await sendTelegram(msg, cfg, opts).catch(() => undefined); // logged (scrubbed) inside
+    }
   }
   return true;
 }
@@ -80,17 +95,18 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
       const after = normalizeTrade(ch.newValue);
       if (!after) continue;
       const ref = { chain: after.chain, pair: after.pair };
-      if (!before) out.push({ key: `${after.pair}|${after.id}|entered`, text: enteredText(after.symbol, after.entry, stopFrac, { supply: after.supply, unit }), ref });
+      const v = { supply: after.supply, unit };
+      if (!before) out.push(cardAlert(`${after.pair}|${after.id}|entered`, enteredCard(after.symbol, after.entry, stopFrac, v), ref, { silent: true }));
       else if (after.sold.length > before.sold.length) {
         const n = after.sold.length;
-        out.push({ key: `${after.pair}|${after.id}|sold${n}`, text: soldText(after.symbol, n), ref });
+        out.push(cardAlert(`${after.pair}|${after.id}|sold${n}`, soldCard(after.symbol, n, after.sold[n - 1]?.px ?? null, v), ref, { silent: true }));
       }
     }
     if (k === KEYS.history) {
       const old = new Set(list(ch.oldValue).map((c) => c.id));
       for (const c of list(ch.newValue)) {
         if (old.has(c.id)) continue;
-        out.push({ key: `${c.pair}|${c.id}|closed`, text: closedText(c.symbol, c.result), ref: { chain: c.chain, pair: c.pair } });
+        out.push(cardAlert(`${c.pair}|${c.id}|closed`, closedCard(c.symbol, c.result), { chain: c.chain, pair: c.pair }, { silent: true }));
       }
     }
   }

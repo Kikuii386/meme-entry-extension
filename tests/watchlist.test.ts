@@ -78,7 +78,8 @@ describe('watchlist (background)', () => {
     const notes = env.notifications.filter((n) => n.title.startsWith('Entry'));
     expect(notes).toHaveLength(1);
     expect(notes[0].title).toBe('Entry  JOB/SOL  Solana');
-    expect(notes[0].message).toMatch(/^Bar \d{2}:\d{2} {2}MC \$[\d.]+[KMB]? /); // the signal bar time (Asia/Bangkok), market cap by default
+    // the card body: market cap by default, the signal bar date / time (Asia/Bangkok) and the hashtag
+    expect(notes[0].message).toMatch(/^MC \$[\d.]+[KMB]?\n3d −[\d.]+% {3}24h −[\d.]+%\nBuy below \$[\d.]+[KMB]?\nStop \$[\d.]+[KMB]? \(−50%\)\n\d{1,2} [A-Z][a-z]{2}, bar \d{2}:\d{2} {3}#JOB$/);
     const [after] = await wl.getList();
     expect(after.hot).toBe(true);
     expect(after.lastSetup).toMatch(/^drop@\d+$/);

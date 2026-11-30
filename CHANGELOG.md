@@ -3,6 +3,15 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.3] — 2026-11-30
+
+### เปลี่ยน — แจ้งเตือน Telegram เป็นการ์ด (เจ้าของเลือกแบบ quote card + ปุ่ม)
+- `parse_mode: HTML`: หัวตัวหนา, ตัวเลขใน `<blockquote>`, ท้ายเป็นวันที่ + เวลาเปิดแท่ง (`30 Nov, bar 18:30`, เวลาไทย) และ hashtag (`#FIONA`) · escape `& < >` ทุกค่า
+- Entry: MC, 3d / 24h, Buy below, Stop · Sell 10%: MC + % เทียบราคาเข้า, RSI, `5th sale of 9 (sold 4 so far)` · Sell All: `Closed below floor …` · Stop Hit: `Touched … (−50%)` · ทั้งสี่แบบมีปุ่ม `Open on Dexscreener`
+- กด Entered / Sold / Closed: บรรทัดเดียว ส่งแบบเงียบ (`disable_notification`) ไม่มีปุ่ม · Sold แสดงราคาตอนกด
+- Telegram ไม่รับ HTML (`can't parse entities`) → ส่งซ้ำ 1 ครั้งเป็นข้อความล้วน · กันซ้ำ, retry, topic เหมือนเดิม · Chrome notifications ใช้ข้อความล้วนของการ์ดเดียวกัน
+- ข้อความทดสอบ: `Test  Dexie Entry` / `Alerts are sent from this computer`
+
 ## [0.4.2] — 2026-11-30
 
 ### เพิ่ม — Backup ไป Google Sheet ของเจ้าของ (Apps Script web app)

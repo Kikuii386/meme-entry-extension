@@ -136,7 +136,7 @@ export interface ChartAnalysis {
   /** RSI(14, Wilder) of the last closed bar */
   rsi?: number | null;
   /** today's signal bar (Asia/Bangkok day of the last closed bar), if there was one */
-  todaySignal?: { t: number; idx: number; close: number; ch3d: number; ch24h: number } | null;
+  todaySignal?: { t: number; idx: number; close: number; ch3d: number; ch24h: number; buyBelow: number } | null;
 }
 
 export interface AnalyzeOptions {
@@ -160,7 +160,7 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
   const sigs = daySignals(t, c, i);
   const last = sigs[sigs.length - 1];
   const sd = last != null && bkkDay(t[last]) === bkkDay(t[i]) ? dropAt(c, last) : null;
-  const todaySignal = sd && last != null ? { t: t[last], idx: last, close: c[last], ch3d: sd.ch3d, ch24h: sd.ch24h } : null;
+  const todaySignal = sd && last != null ? { t: t[last], idx: last, close: c[last], ch3d: sd.ch3d, ch24h: sd.ch24h, buyBelow: sd.buyBelow } : null;
   return {
     bars: n,
     quality,
