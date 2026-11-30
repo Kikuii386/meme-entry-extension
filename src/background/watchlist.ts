@@ -17,9 +17,9 @@ import { sanitizeCandles } from '../core/candles';
 import { exitEvents, exitStatus, floorPrice } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
-import { entryText, sell1Text, sellAllText, stopText } from '../shared/alertText';
+import { entryCard, sell1Card, sellAllCard, stopCard } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
-import { emit, type Alert } from './alerts';
+import { cardAlert, emit, type Alert } from './alerts';
 import { openTrades } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
@@ -430,10 +430,14 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       holdState[t.id] = { pending: st.pending?.kind ?? null, price: cs[cs.length - 1].c, at: Date.now() };
       const vo = { supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
-        const text = ev.kind === 'sell1'
-          ? sell1Text(t.symbol, ev.t, ev.rsi ?? 0, t.sold.length)
-          : ev.kind === 'sellAll' ? sellAllText(t.symbol, ev.t, floorPrice(t.entry, t.sold[0]?.px), vo) : stopText(t.symbol, t.entry, stopFrac, vo);
-        await emit({ key: `${t.pair}|${ev.t}|${ev.kind}`, text, ref });
+        // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
+        const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
+        const c = ev.kind === 'sell1'
+          ? sell1Card({ name: t.symbol, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, ...vo })
+          : ev.kind === 'sellAll'
+            ? sellAllCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px), ...vo })
+            : stopCard({ name: t.symbol, price, entry: t.entry, stopFrac, ...vo });
+        await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true }));
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
@@ -471,11 +475,12 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
       hot: !!ch.entry,
       ...state,
       setupKey: key,
-      alert: {
-        key: `${w.pair}|${sig.t}|entry`,
-        text: entryText({ name, chain: w.chain, pair: w.pair, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, stopFrac, supply: supplyOf(pair) ?? w.supply, unit }),
-        ref: { chain: w.chain, pair: w.pair },
-      },
+      alert: cardAlert(
+        `${w.pair}|${sig.t}|entry`,
+        entryCard({ name, chain: w.chain, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, supply: supplyOf(pair) ?? w.supply, unit }),
+        { chain: w.chain, pair: w.pair },
+        { button: true },
+      ),
     };
   } catch (e) {
     return { status: e instanceof HttpError && e.status === 429 ? '❔ API กราฟเต็มโควต้า — รอรอบหน้า' : `❔ ดึงกราฟไม่ได้ (${errMsg(e)})`, hot: false, sig: 'incomplete' };

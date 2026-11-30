@@ -128,10 +128,11 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 ### 6. แจ้งเตือน (v0.3): Telegram
 
 - สแกนเบื้องหลังด้วย `chrome.alarms` (ไม่ต้องเปิดแท็บ) · **ไม้ที่ถืออยู่สแกนทุกรอบก่อน watchlist** (ทุกแท่ง 15m) · watchlist วนตามงบ GeckoTerminal
-- ข้อความ (ข้อความล้วน ไม่มี emoji) ทุกข้อความเกี่ยวกับแท่งมีเวลาแท่ง (HH:MM เวลาไทย) ไว้เทียบกับลูกศรบนกราฟ:
-  - `Entry  RINGS/SOL  Solana` / `Bar 14:15  Price 0.000731  3d −15.2%  24h −10.4%` / `Stop 0.000366 (−50%)` / ลิงก์ — เหรียญใน watchlist วันละ 1 ครั้ง
-  - `Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` (ทุกแท่งที่เข้ากฎ) · `Sell All  …  Bar 21:00  floor 0.000950` · `Stop Hit  …  0.000366 (−50%)` — เฉพาะไม้ Holding
-  - กดปุ่ม: `Entered  …  Entry …  Stop …` · `Sold 4/9  …` · `Closed  …  +18.2%`
+- ข้อความเป็น**การ์ด** (v0.4.3): หัวตัวหนา · ตัวเลขใน quote · ท้ายเป็นวันที่ + เวลาเปิดแท่ง (เวลาไทย) และ hashtag เหรียญ · ไม่มี emoji · รายละเอียดทุกแบบอยู่ใน `docs/v0.3-spec.md` §7
+  - **Entry** (เหรียญใน watchlist วันละ 1 ครั้ง): MC, 3d / 24h, Buy below, Stop · ปุ่ม `Open on Dexscreener`
+  - **Sell 10%** (ทุกแท่งที่เข้ากฎ): MC + % เทียบราคาเข้า, RSI, `5th sale of 9 (sold 4 so far)` · **Sell All**: `Closed below floor …` · **Stop Hit**: `Touched … (−50%)` — เฉพาะไม้ Holding มีปุ่ม `Open on Dexscreener`
+  - กดปุ่ม (ส่งแบบเงียบ ไม่มีปุ่ม): `Entered  …  MC …  Stop …` · `Sold 5/9  …  MC …` · `Closed  …  +31.4%`
+  - Telegram ไม่รับ HTML → ส่งซ้ำเป็นข้อความล้วน 1 ครั้ง
 - กันซ้ำด้วย key `pair + เวลาแท่ง + ชนิด` (เก็บ 7 วัน) · **ส่งจากเครื่องที่เปิด `Send alerts from this computer` เท่านั้น** (สวิตช์นี้ไม่ซิงค์ — เปิดไว้เครื่องเดียว) กดปุ่มที่เครื่องไหนก็ได้ เครื่องที่เปิดสวิตช์เป็นคนส่ง
 - ส่งผ่าน `api.telegram.org` (retry 3 ครั้ง) · ส่งไม่ได้ → error log + สถานะในหน้าวินิจฉัย · **token ไม่ขึ้น log / วินิจฉัย / error report**
 

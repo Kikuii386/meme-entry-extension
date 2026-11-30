@@ -21,7 +21,7 @@ import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
-import { testText } from '../shared/alertText';
+import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
 import { loadSettings, pruneArrowCaches, syncSet } from './storage';
 import {
@@ -162,7 +162,7 @@ async function handle(req: Request): Promise<unknown> {
       return telegramView();
     }
     case 'tg:test':
-      await sendTelegram(testText());
+      await sendTelegram(testCard());
       return telegramView();
     case 'backup:get':
       return backupView();
