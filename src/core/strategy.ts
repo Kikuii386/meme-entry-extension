@@ -6,7 +6,13 @@ import type { Candle } from './types';
 // Entry: Drop 15m (v0.3 spec §2). Closed 15m bars only; c[i] = close of bar i.
 //   c[i] ≤ c[i − 288] × 0.87   (more than 13% below 3 days ago)
 //   c[i] ≤ c[i − 96]  × 0.91   (more than 9% below 24 hours ago)
+//   c[i] ≥ c[i − 288] × 0.50   (entry floor: not more than 50% below 3 days ago — owner, 30 Nov;
+//                               backtest: 3-day drop > 50% → 44% hit the stop, median trade −29%)
 //   fill = open of the next bar
+// Example: 3 days ago 1.00, 24h ago 0.95 → Buy below = min(0.87, 0.8645) = 0.8645; a close of 0.80
+// is a signal, 0.50 is still a signal (exactly 50% below), 0.4999 is not (too deep → Wait).
+// A bar that is too deep does not use up the day: a later bar that is back above the floor and still
+// meets 13% / 9% is the day's signal.
 // One signal per coin per calendar day in Asia/Bangkok (UTC+7, no DST): the first bar of the day
 // that meets the condition. The daily limit applies to alerts, signal arrows and the backtest;
 // the card shows Entry whenever the last closed bar meets the condition (owner, 28 Nov).
@@ -55,7 +61,12 @@ export interface DropCheck {
   ch24h: number;
   /** min(c[i − 288] × 0.87, c[i − 96] × 0.91) — approximate, moves every bar */
   buyBelow: number;
+  /** c[i] < c[i − 288] × 0.50: fell more than 50% in 3 days — no entry */
+  tooDeep: boolean;
 }
+
+/** the Wait reason when the price fell through the entry floor: "3d drop > 50%" */
+export const TOO_DEEP_TEXT = `3d drop > ${Math.round((1 - ENTRY.floor3d) * 100)}%`;
 
 /** float noise only: 13.00% below must count as "≤ 13% below" */
 const EPS = 1e-12;
@@ -66,11 +77,13 @@ export function dropAt(c: readonly number[], i: number, p: EntryParams = ENTRY):
   const ref3d = c[i - p.bars3d], ref24 = c[i - p.bars24h], x = c[i];
   if (!(ref3d > 0) || !(ref24 > 0) || !(x > 0)) return null;
   const lim3d = ref3d * p.drop3d, lim24 = ref24 * p.drop24h;
+  const tooDeep = x < ref3d * p.floor3d * (1 - EPS);
   return {
-    hit: x <= lim3d * (1 + EPS) && x <= lim24 * (1 + EPS),
+    hit: x <= lim3d * (1 + EPS) && x <= lim24 * (1 + EPS) && !tooDeep,
     ch3d: x / ref3d - 1,
     ch24h: x / ref24 - 1,
     buyBelow: Math.min(lim3d, lim24),
+    tooDeep,
   };
 }
 

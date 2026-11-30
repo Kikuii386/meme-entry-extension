@@ -8,6 +8,7 @@ import type { CheckItem, Verdict } from './types';
  *  ⏳ no / insufficient / stale chart
  *  ✅ the last closed 15m bar meets the Drop condition and nothing is missing
  *  🟡 the same with ❔ data (missing filter data or thin candles) — the overlay shows Incomplete data
+ *  ⏳ fell more than 50% in 3 days (entry floor) — no entry
  *  ⏳ otherwise (price not low enough yet)
  *  Fail-safe: any missing / malformed data is a ❔ item — never ✅.
  */
@@ -31,6 +32,9 @@ export function decide(safety: CheckItem[], chart: ChartAnalysis | null): Verdic
       title: cautions.length ? '🟡 Drop 15m — ข้อมูลไม่ครบ' : '✅ Drop 15m',
       sub: `3 วัน ${fmtPct(d.ch3d * 100)} · 24 ชม. ${fmtPct(d.ch24h * 100)} — เข้าที่ราคาเปิดแท่งถัดไป${extra}`,
     };
+  }
+  if (d?.tooDeep) {
+    return { cls: 'wait', title: '⏳ ลงลึกเกิน', sub: `3 วัน ${fmtPct(d.ch3d * 100)} — ลงเกิน 50% ใน 3 วัน ไม่เข้า` };
   }
   return {
     cls: 'wait',

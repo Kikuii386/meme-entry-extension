@@ -289,6 +289,19 @@ describe('drawings', () => {
     expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY, CTX)).toEqual([]);
   });
 
+  it('3-day drop of more than 50%: Wait "3d drop > 50%", no Entry, no Buy below row or line', async () => {
+    const r = await result((w) => { w.candles = liveCandles(0.4); });
+    expect(r.chart!.drop).toMatchObject({ tooDeep: true, hit: false });
+    const m = tableModel(r);
+    expect(m.state).toBe('wait');
+    const L = lines(m);
+    expect(L[0]).toBe('Wait | 3d drop > 50%');
+    expect(L.some((x) => x.startsWith('Buy below'))).toBe(false);
+    expect(L[1]).toMatch(/^3d \/ 24h \| −/);
+    const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
+    expect(chartShapes(scaled, 'wait', DEFAULT_OVERLAY, CTX)).toEqual([]);
+  });
+
   it('Wait: a dashed wait-colored Buy below line (no Watch EMA20 / VWAP line any more)', async () => {
     const r = await result((w) => { w.candles = liveCandles(null); });
     const scaled = { ...r, chartScale: { unit: 'price-usd' as const, factor: 1 } };

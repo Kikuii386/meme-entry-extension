@@ -120,7 +120,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
 /** About: the only place for long text (Thai, as before) */
 export function aboutBody(): Child {
   return [
-    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m และบอกจุดขายตามกฎ (ขาย 10% เมื่อ RSI > 80, floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก, stop) — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
+    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m (ไม่เข้าเมื่อลงเกิน 50% ใน 3 วัน) และบอกจุดขายตามกฎ (ขาย 10% เมื่อ RSI > 80, floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก, stop) — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
     h('p', null, 'ข้อมูล: Dexscreener (ราคา/ตลาด), แท่งเทียนจากกราฟบนหน้าเหรียญหรือ GeckoTerminal 15m, ส่งแจ้งเตือนผ่าน Telegram Bot API เมื่อตั้งค่าไว้ — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย'),
     h('p', { class: 'sec' }, 'ข้อจำกัด'),
     h('ul', null, LIMITATIONS.map((t) => h('li', null, t))),
