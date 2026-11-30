@@ -14,9 +14,11 @@
 5. กด **Load unpacked** → เลือกโฟลเดอร์ **`meme-entry-extension`**
 6. เปิดหน้า pair บน dexscreener.com เช่น `https://dexscreener.com/solana/<pairAddress>` → ตารางเล็กจะขึ้นที่มุมขวาบน**ในกราฟ** (คลิกเพื่อดูรายละเอียด)
 
+Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `key` ใน manifest — ไม่ขึ้นกับว่าแตกไฟล์ไว้โฟลเดอร์ไหน) · Every computer gets the same extension ID, so settings, Watching and trades sync through the same Google account.
+
 **อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
 - ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
-- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่)
+- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่ — ยกเว้นตอนอัปเดตเป็น 0.4.0 ที่ ID เปลี่ยนครั้งเดียว ดู CHANGELOG)
 
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 
@@ -41,7 +43,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 |---|---|
 | ตารางมุมกราฟ (หน้า pair) | `Wait` / `Entry` / `Holding` / `No trade` / `Incomplete data` ไม่เกิน 6 แถว · ใต้ Safety: Wait/Entry มี `Watch` · `Entered` · `Backtest` เห็นก่อนกาง · Holding มี `Sold 1/10` / `Closed` · **คลิก** (หรือ Enter) เพื่อขยาย: ประวัติการกดของไม้, ผลกรอง 6 ข้อ, อายุข้อมูล, ปุ่ม `Sold 1/10` · `Closed` · `Edit entry` · `Undo` และสวิตช์ลูกศร · Escape เพื่อย่อ |
 | ป้ายมุมขวาล่าง | ขึ้นแทนตารางเมื่อหากราฟไม่เจอ กราฟเล็กเกิน หรือเลื่อนกราฟออกจอ |
-| บนกราฟ | เส้น `Buy below` (Wait) · Entry / `Stop −50%` (Entry, Holding) · `Breakeven` (Holding หลังขาย ≥ 1) · ลูกศรไม้ของคุณ (Holding เสมอ) · สวิตช์ในส่วนขยายของการ์ด: `Entry signals` / `Sell signals` / `Closed trades` (ค่าเริ่มต้น Off ใช้กับทุกเหรียญ) |
+| บนกราฟ | เส้น `Buy below` (Wait) · Entry / `Stop −50%` (Entry, Holding) · `Floor` (Holding หลังขาย ≥ 1) · ลูกศรไม้ของคุณ (Holding เสมอ) · สวิตช์ในส่วนขยายของการ์ด: `Entry signals` / `Sell signals` / `Closed trades` (ค่าเริ่มต้น Off ใช้กับทุกเหรียญ) |
 | Popup → `Holding` (เปิดมาเจอก่อน) | ไม้ที่ถือ: `RINGS/SOL  Sol  Sold 3/9  +18.2%` (% = ผลถ้าปิดตอนนี้ สุทธิ) · คำสั่งที่รอ (`Sell 1/10` / `Sell all` / `Stop hit`) แทน `Sold n/9` · กดแถว = เปิดหน้า pair · `Last scan 14:15` |
 | Popup → `Watching` | วาง**ลิงก์หน้า pair ของ Dexscreener เท่านั้น** (หลายลิงก์ได้ ตัดซ้ำ — วาง CA จะขึ้น `Paste a Dexscreener pair link`) · เรียง `Entry` → `Wait` ตามระยะถึง Buy below → `No trade (n)` พับไว้ · `Unwatch` โผล่ตอนชี้ · `38 of 50` · กด `Entered` แล้วเหรียญย้ายไป Holding (ไม่นับในโควตา) · `Closed` แล้วกลับมา (ถ้าเต็ม 50 การ์ดถามก่อน: `Close and remove` / `Cancel`) |
 | Popup → `Settings` | `Stop` %, Telegram (Bot token, Chat ID, `Send from this computer`, `Send test`, Chrome notifications), `Card opacity` · ลิงก์ `Backtest` / `Diagnostics` / `About` (หน้าย่อยมี `Back`) |
@@ -90,22 +92,25 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 **ตัวอย่าง:** ราคาปิดเมื่อ 3 วันก่อน 0.000860 และเมื่อ 24 ชม. ก่อน 0.000815 → Buy below = min(0.000860 × 0.87, 0.000815 × 0.91) = min(0.000748, 0.000742) = **0.000742** · แท่ง 14:00–14:15 ปิด 0.000731 (−15.0% / −10.3%) → สัญญาณที่แท่ง 14:00 (ถ้าเป็นแท่งแรกของวันนี้ที่เข้าเงื่อนไข) → เข้าที่ราคาเปิดแท่ง 14:15
 
-### 4. จุดออก (v0.3): ขาย 1/10 ที่ RSI > 80 + breakeven + stop + moonbag
+### 4. จุดออก: ขาย 10% ที่ RSI > 80 + floor + stop + moonbag
 
 ไม้ = 10 ส่วน: **9 ส่วนขายตามกฎ** + **1 ส่วน (moonbag) ไม่ขายด้วยกฎใดเลย** · โค้ด: `src/core/exits.ts`
 
 | กฎ | เงื่อนไข | บนการ์ด |
 |---|---|---|
-| **Sell 1/10** | แท่ง 15m ปิดโดย RSI(14, Wilder) **> 80** · ทุกแท่งที่เข้าเงื่อนไข = 1 ครั้ง · สูงสุด 9 ครั้ง | `Sell 1/10` |
-| **Breakeven** | ขายไปแล้ว ≥ 1 ครั้ง **และ** แท่ง 15m ปิด ≤ ราคาเข้า | `Sell all` (ส่วนที่เหลือของ 9 ส่วน) |
-| **Stop** | ราคาแตะ ≤ ราคาเข้า × 0.50 (ใช้ low ของแท่ง ไม่ต้องรอปิด) | `Stop hit` (ส่วนที่เหลือของ 9 ส่วน) |
+| **Sell 10%** | แท่ง 15m ปิดโดย RSI(14, Wilder) **> 80** · ทุกแท่งที่เข้าเงื่อนไข = 1 ครั้ง · สูงสุด 9 ครั้ง · 10% ของจำนวนตอนซื้อ | `Sell 10%` |
+| **Floor** | ขายไปแล้ว ≥ 1 ครั้ง **และ** แท่ง 15m ปิด ≤ floor | `Sell All` (ส่วนที่เหลือของ 9 ส่วน) |
+| **Stop** | ราคาแตะ ≤ ราคาเข้า × 0.50 (ใช้ low ของแท่ง ไม่ต้องรอปิด) | `Stop Hit` (ส่วนที่เหลือของ 9 ส่วน) |
+
+- **floor = ราคาเข้า + (ราคาขายครั้งแรก − ราคาเข้า) / 2** — ครึ่งหนึ่งของกำไรตอนขายครั้งแรก ไม่ต่ำกว่าราคาเข้า · ตั้งครั้งเดียวตอนขายครั้งแรก ขายครั้งต่อไปไม่ขยับ · ราคาขายครั้งแรก = ราคาตอนกด `Sold 10%` ครั้งแรก (backtest ใช้ราคาปิดของแท่ง RSI > 80 แท่งแรก)
+- เดิมขายที่ราคาเข้า (breakeven) · เปลี่ยน 30 พ.ย. จาก backtest 362 ไม้: ไม้กำไร 43% → 50%, median −1.9% → 0.0%, mean +14.3% → +15.9%
 
 - ไม่มีเป้าราคาตายตัว, ไม่มี R, ไม่มี trailing ATR, ไม่มี time stop, ไม่มี moonbag stop
 - **Stop −50%** ตั้งได้ใน Popup → ตั้งค่า (10–90%) — ค่าอื่นคงที่
-- extension ไม่รู้ว่าซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น: `Sell 1/10` ค้างจนกด `Sold 1/10` (หลายแท่ง RSI > 80 ก่อนกด = ขึ้นครั้งเดียว) · `Sell all` / `Stop hit` ค้างจนกด `Closed` · "ขายแล้ว ≥ 1" นับจากการกด `Sold 1/10`
-- ลำดับเมื่อเข้าหลายกฎพร้อมกัน: Stop → Sell all → Sell 1/10
+- extension ไม่รู้ว่าซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น: `Sell 10%` ค้างจนกด `Sold 10%` (หลายแท่ง RSI > 80 ก่อนกด = ขึ้นครั้งเดียว) · `Sell All` / `Stop Hit` ค้างจนกด `Closed` · "ขายแล้ว ≥ 1" นับจากการกด `Sold 10%`
+- ลำดับเมื่อเข้าหลายกฎพร้อมกัน: Stop → Sell All → Sell 10%
 
-**ตัวอย่าง:** เข้าที่ 0.000731 → Stop = 0.000731 × 0.5 = **0.000366** · แท่ง 18:30 ปิด RSI 82 → `Sell 1/10` (ขาย 1 ส่วนที่ราคาเปิดแท่ง 18:45) · แท่ง 18:45 ปิด RSI 84 → ขายอีก 1 ส่วน (รวม 2/9) · ต่อมาแท่ง 21:00 ปิด 0.000729 ≤ ราคาเข้า → `Sell all` ขาย 7 ส่วนที่เหลือที่ราคาเปิดแท่ง 21:15 · moonbag 1 ส่วนถือต่อ ไม่มีกฎขาย
+**ตัวอย่าง:** เข้าที่ 0.000731 → Stop = 0.000731 × 0.5 = **0.000366** · แท่ง 18:30 ปิด RSI 82 → `Sell 10%` · กด `Sold 10%` ที่ 0.001169 (+60%) → floor = 0.000731 + (0.001169 − 0.000731) / 2 = **0.000950** · แท่ง 18:45 ปิด RSI 84 → ขายอีก 1 ส่วน (รวม 2/9, floor ยัง 0.000950) · แท่ง 20:45 ปิด 0.000951 → ถือต่อ · แท่ง 21:00 ปิด 0.000950 ≤ floor → `Sell All` ขาย 7 ส่วนที่เหลือ (backtest: ที่ราคาเปิดแท่ง 21:15) · moonbag 1 ส่วนถือต่อ ไม่มีกฎขาย
 
 ### 5. Backtest จำลองแบบนี้ (v0.3)
 
@@ -114,7 +119,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - ต้นทุน 1.5% ต่อขา (คงที่ ไม่รวม slippage ตามขนาดไม้)
 - **ผลสรุป:** จำนวนไม้ · เฉลี่ย · ค่ากลาง · % ไม้กำไร · กำไรรวม ÷ ขาดทุนรวม · **เฉลี่ยเมื่อตัด 5 ไม้ดีสุดออก**
 - **เทียบกับ:** เข้าวันละครั้งแบบไม่มีเงื่อนไข (สุ่ม 1 แท่งต่อวัน ในวันเดียวกับที่สัญญาณเกิดได้) + ทางออกเดียวกัน 200 รอบ seed คงที่ → ค่าเฉลี่ย + สัดส่วนรอบที่ทำได้ ≥ กลยุทธ์
-- **ต่ำกว่า 30 ไม้ = สรุปไม่ได้** · วัดผลจากกำไรเฉลี่ยต่อไม้ ไม่ใช่ win rate · หน้า Backtest ใน popup แสดงข้อจำกัด survivorship bias เสมอ
+- **ต่ำกว่า 30 ไม้ = สรุปไม่ได้** · วัดผลจากกำไรเฉลี่ยต่อไม้ ไม่ใช่ win rate · แท็บ Backtest ใน side panel แสดงข้อจำกัด survivorship bias เสมอ
 - ข้อมูล 1000 แท่ง 15m (~10 วัน) ต่อเหรียญ → ได้ไม่เกินราว 7 ไม้ ผลจากเหรียญเดียวจึงมักขึ้น "น้อยเกินกว่าจะสรุป"
 
 ### 6. แจ้งเตือน (v0.3): Telegram
@@ -122,7 +127,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - สแกนเบื้องหลังด้วย `chrome.alarms` (ไม่ต้องเปิดแท็บ) · **ไม้ที่ถืออยู่สแกนทุกรอบก่อน watchlist** (ทุกแท่ง 15m) · watchlist วนตามงบ GeckoTerminal
 - ข้อความ (ข้อความล้วน ไม่มี emoji) ทุกข้อความเกี่ยวกับแท่งมีเวลาแท่ง (HH:MM เวลาไทย) ไว้เทียบกับลูกศรบนกราฟ:
   - `Entry  RINGS/SOL  Solana` / `Bar 14:15  Price 0.000731  3d −15.2%  24h −10.4%` / `Stop 0.000366 (−50%)` / ลิงก์ — เหรียญใน watchlist วันละ 1 ครั้ง
-  - `Sell 1/10  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` (ทุกแท่งที่เข้ากฎ) · `Sell all  …  Bar 21:00  back to entry 0.000731` · `Stop hit  …  0.000366 (−50%)` — เฉพาะไม้ Holding
+  - `Sell 10%  RINGS/SOL  Bar 18:30  RSI 82  Sold 3/9` (ทุกแท่งที่เข้ากฎ) · `Sell All  …  Bar 21:00  floor 0.000950` · `Stop Hit  …  0.000366 (−50%)` — เฉพาะไม้ Holding
   - กดปุ่ม: `Entered  …  Entry …  Stop …` · `Sold 4/9  …` · `Closed  …  +18.2%`
 - กันซ้ำด้วย key `pair + เวลาแท่ง + ชนิด` (เก็บ 7 วัน) · **ส่งจากเครื่องที่เปิด `Send alerts from this computer` เท่านั้น** (สวิตช์นี้ไม่ซิงค์ — เปิดไว้เครื่องเดียว) กดปุ่มที่เครื่องไหนก็ได้ เครื่องที่เปิดสวิตช์เป็นคนส่ง
 - ส่งผ่าน `api.telegram.org` (retry 3 ครั้ง) · ส่งไม่ได้ → error log + สถานะในหน้าวินิจฉัย · **token ไม่ขึ้น log / วินิจฉัย / error report**
@@ -141,7 +146,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - selector ของหน้าเว็บอยู่ไฟล์เดียว (`src/content/anchors.ts`) · Dexscreener เปลี่ยนหน้าเว็บ → UI อาจย้าย/หาย (ขึ้นป้ายแทน) แต่ผลเช็คความปลอดภัยไม่เปลี่ยน · `npm run check:anchors` เช็คก่อนออกทุกเวอร์ชัน
 - ตรวจรูปแบบ response ทุก API · timeout 15 วิ · retry 5xx/network สูงสุด 3 ครั้ง · 429 พักคิวของ API นั้น
 - service worker ถูก kill กลางคันก็ทำต่อได้ (state อยู่ใน storage, handler รันซ้ำได้) · storage มี schema version + migration
-- ถ้ามีอะไรแปลก: popup → Settings → Diagnostics → Copy
+- ถ้ามีอะไรแปลก: side panel → Settings → Diagnostics → Copy
 
 ## ข้อจำกัดที่ควรรู้
 
@@ -149,7 +154,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 - ตัวเลขของกฎมาจากการทดสอบบนเหรียญที่ยังรอดถึงวันทดสอบ (**survivorship bias**) → stop กว้างและการถือนานดูดีเกินจริง
 - Backtest ใช้ได้แค่เหรียญที่เปิดดู และ 1000 แท่ง 15m (~10 วัน) ไม่พอสำหรับข้อสรุปทางสถิติ · ใช้ต้นทุนคงที่ % ต่อขา ยังไม่รวม slippage ตามขนาดไม้
 - extension ไม่รู้ว่าคุณซื้อขายจริงหรือไม่ สถานะไม้มาจากการกดปุ่มเท่านั้น
-- GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูจำนวนนาทีต่อรอบใน popup) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
+- GeckoTerminal แบบไม่มี key ได้ ~10 ครั้ง/นาที → watchlist เช็คกราฟวนทีละเหรียญ (ดูเวลาสแกนล่าสุดท้าย side panel) · แจ้งเตือนทำงานเมื่อ Chrome เปิดอยู่
 
 ## พัฒนา
 
@@ -185,9 +190,9 @@ src/
                errlog, watchlist scan (chrome.alarms), notifications
   content/     ตารางมุมกราฟ / ป้ายสำรอง (Shadow DOM), anchors.ts = selector ของหน้าเว็บทั้งหมด, model.ts = ข้อความในตาราง
   page/        page script (MAIN world ทุก frame): หากราฟ TradingView, exportData, วาด/ลบเส้น
-  popup/       watchlist / backtest / ตั้งค่า / วินิจฉัย
+  sidepanel/   side panel: holding / watching / backtest / ตั้งค่า / วินิจฉัย
   shared/      message types, DOM helper (ใส่ข้อความด้วย textContent เท่านั้น), ตัว render backtest
-static/        manifest.json, popup.html/css, icons, _locales
+static/        manifest.json, sidepanel.html/css, icons, _locales (ฟอนต์คัดลอกจาก @fontsource ตอน build)
 scripts/       build, zip, release, live-check, check-anchors, icons (ไฟล์ .ts รันผ่าน scripts/run-ts.mjs)
 .claude/skills/dexscreener-native-ui/  กฎหน้าตา UI บนหน้า Dexscreener
 .github/       workflow ออก GitHub Release เมื่อ push tag v*

@@ -211,8 +211,18 @@ chrome.storage.onChanged.addListener((changes, area) => {
   void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
   if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());
 });
-chrome.runtime.onInstalled.addListener(() => void ready);
-chrome.runtime.onStartup.addListener(() => void ready);
+/** side panel instead of a popup (side-panel spec §1): the toolbar icon opens it */
+function panelOnClick(): void {
+  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch((e: unknown) => void logError('side panel', e));
+}
+chrome.runtime.onInstalled.addListener(() => {
+  panelOnClick();
+  void ready;
+});
+chrome.runtime.onStartup.addListener(() => {
+  panelOnClick();
+  void ready;
+});
 
 // ---- anything that escapes a handler ends up in the local error log ----
 const scope = globalThis as unknown as Partial<Pick<EventTarget, 'addEventListener'>>;

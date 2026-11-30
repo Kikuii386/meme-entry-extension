@@ -341,16 +341,20 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(L[2]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
     expect(L[3]).toMatch(/^Next sell \| RSI > 80 \| now \d+$/);
     expect(L[4]).toBe('Safety | Passed');
-    expect(L.some((x) => x.startsWith('Breakeven'))).toBe(false);
+    expect(L.some((x) => x.startsWith('Floor'))).toBe(false);
     expect(topActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed' }]);
   });
 
-  it('Breakeven appears once a part was sold', async () => {
+  it('Floor appears once a part was sold: entry + half of the first gain, never below entry', async () => {
     // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell All
-    const r = await holding({ sold: [{ t: Date.now(), px: 1 }] });
+    const entry = held().entry;
+    const below = lines(tableModel(await holding({ sold: [{ t: Date.now(), px: entry * 0.9 }] })));
+    expect(below[0]).toBe('Holding | Sold 1/9');
+    expect(below[3]).toBe(`Floor | ${below[1].split(' | ')[1]}`); // first sale below entry → floor = entry
+    const r = { ...(await holding({ sold: [{ t: Date.now(), px: entry * 1.6 }] })), displayUnit: 'price' as const };
     const L = lines(tableModel(r));
-    expect(L[0]).toBe('Holding | Sold 1/9');
-    expect(L[3]).toBe(`Breakeven | ${L[1].split(' | ')[1]}`);
+    const sameAsEntry = lines(tableModel({ ...r, trade: { ...r.trade!, entry: entry * 1.3, sold: [] } }))[1].split(' | ')[1];
+    expect(L[3]).toBe(`Floor | ${sameAsEntry}`); // first sale at entry × 1.6 → floor at entry × 1.3
   });
 
   it('a rule that applies replaces the first row: Sell 10% (up) → Sold 10%; Sell All / Stop Hit (down) → Closed', async () => {
@@ -541,15 +545,16 @@ describe('the user\'s trades and the arrow switches on the chart (v0.3 spec §6)
   });
   afterEach(() => vi.useRealTimers());
 
-  it('Holding: entry, stop, breakeven once sold, and arrows at the recorded press times snapped to the chart bars', async () => {
+  it('Holding: entry, stop, floor once sold, and arrows at the recorded press times snapped to the chart bars', async () => {
     const cs = liveCandles();
     const barTimes = cs.map((x) => x.t);
     const entryT = (cs.at(-10)!.t + 120) * 1000;
     const trade: UserTrade = { id: 'u1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 0.86, entryT, sold: [{ t: (cs.at(-4)!.t + 30) * 1000, px: 0.9 }], undo: null };
     const r = { ...(await analyze(world(), undefined, trade)).r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
     const shapes = chartShapes(r, 'holding', DEFAULT_OVERLAY, { barTimes, showClosed: false, closedHere: [] });
-    expect(shapes.map((s) => s.key)).toEqual(['line:entry', 'line:stop', 'line:be', 'u:u1:in', 'u:u1:s1']);
-    expect(shapes.find((s) => s.key === 'line:be')).toMatchObject({ text: 'Breakeven', price: 0.86 });
+    expect(shapes.map((s) => s.key)).toEqual(['line:entry', 'line:stop', 'line:floor', 'u:u1:in', 'u:u1:s1']);
+    expect(shapes.find((s) => s.key === 'line:floor')?.price).toBeCloseTo(0.88, 12); // entry 0.86, first sale 0.9 → 0.88
+    expect(shapes.find((s) => s.key === 'line:floor')).toMatchObject({ text: 'Floor' });
     expect(shapes.find((s) => s.key === 'u:u1:in')).toMatchObject({ shape: 'arrow_up', time: cs.at(-10)!.t, price: 0.86 });
     expect(shapes.find((s) => s.key === 'u:u1:s1')).toMatchObject({ shape: 'arrow_down', time: cs.at(-4)!.t, price: 0.9 });
     expect(shapes.every((s) => !s.text || !/^[+−]\d/.test(s.text))).toBe(true); // no result label while still held

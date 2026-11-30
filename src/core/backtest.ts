@@ -206,7 +206,7 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const signals = daySignals(bars.t, bars.c, n - 2);
   const main = tradesFor(bars, rsi, signals, cfg);
   const results: BtResult[] = [
-    { key: 'drop', short: 'Drop 15m ★', name: 'Drop 15m + ขาย 1/10 ที่ RSI > 80 + breakeven + stop + moonbag', stats: stats(main), trades: main },
+    { key: 'drop', short: 'Drop 15m ★', name: 'Drop 15m + ขาย 10% ที่ RSI > 80 + floor + stop + moonbag', stats: stats(main), trades: main },
   ];
 
   // baseline: one random closed bar of every day that could have had a signal, the same exits

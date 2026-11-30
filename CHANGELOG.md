@@ -3,6 +3,35 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.0] — 2026-11-28
+
+### เปลี่ยน — กฎขาย: floor แทน breakeven (owner, 30 พ.ย.)
+- หลังขายครั้งแรก ขายที่เหลือเมื่อแท่ง 15m ปิด ≤ **floor = ราคาเข้า + (ราคาขายครั้งแรก − ราคาเข้า) / 2** (ครึ่งหนึ่งของกำไรตอนขายครั้งแรก ไม่ต่ำกว่าราคาเข้า) แทนการกลับมาที่ราคาเข้า · ตั้งครั้งเดียว ไม่ขยับ · ใช้งานจริง = ราคาตอนกด `Sold 10%` ครั้งแรก, backtest = ราคาปิดของแท่ง RSI > 80 แท่งแรก
+- ตัวอย่าง: เข้า 1.00 ขายครั้งแรก 1.60 → floor 1.30 · ปิด 1.31 ถือต่อ · ปิด 1.30 → `Sell All`
+- backtest 362 ไม้: ไม้กำไร 43% → 50%, median −1.9% → 0.0%, mean +14.3% → +15.9% · Sell 10% ที่ RSI > 80, สูงสุด 9 ครั้ง, moonbag, stop −50% เหมือนเดิม
+- การ์ด / เส้นบนกราฟ: `Floor` แทน `Breakeven` · Telegram: `Sell All  …  Bar 21:00  floor 0.000950` · side panel Backtest: `Back to floor`
+
+หน้าตาใหม่ทั้งหมดอยู่ใน [docs/side-panel-spec.md](docs/side-panel-spec.md) · แบบ: `docs/design/side-panel/`
+
+> [!IMPORTANT]
+> **Extension ID เปลี่ยนครั้งเดียวในเวอร์ชันนี้** (ตรึงเป็น `bacdgddjfhdlbilbhchicfgdbipgappl` ด้วย `key` ใน manifest) — Chrome มองเป็น extension ตัวใหม่ ข้อมูลเดิมไม่ตามมา หลังอัปเดตต้องใส่ใหม่: การตั้งค่า, Telegram (Bot token, Chat ID, Send from this computer), Watching และไม้ที่ถืออยู่ (กด `Entered` ใหม่) · ตั้งแต่นี้ทุกเครื่องได้ ID เดียวกัน ข้อมูลจึงซิงค์ผ่านบัญชี Google เดียวกันได้
+
+### เปลี่ยน — side panel แทน popup
+- กดไอคอนบน toolbar → เปิด side panel ของ Chrome (permission `sidePanel`) · ลบ popup (`src/popup`, `popup.html`, `popup.css`) · panel เปิดค้างได้ระหว่างสลับแท็บ
+- 4 แท็บ: `Holding n` · `Watching n` · `Backtest` · `Settings` · หัว: `Telegram on / off`, ปุ่มสลับธีม · ท้าย: `Last scan HH:MM`, `Stop n%`
+- ข้อมูลอัปเดตเองเมื่อ storage เปลี่ยน โดยไม่สร้างหน้าใหม่: ตำแหน่ง scroll, ข้อความ / focus ในช่องวางลิงก์, กลุ่มที่เปิดใน Watching และหน้าย่อยยังอยู่
+- Holding: การ์ดต่อไม้ (ป้ายคำสั่ง `Sell 10%` / `Sell All` / `Stop Hit`, % ถ้าปิดตอนนี้, Entry, Stop, แถบขายแล้ว 9 ช่อง) · หัวหน้า `n up` / `n down`
+- Watching: ช่องวางลิงก์บรรทัดเดียว (ปุ่ม Clear, Add) · 3 กลุ่มพับได้ `Ready to buy` / `Waiting` / `No trade` (เปิดทีละกลุ่ม จำไว้) · `Unwatch` ขึ้นเมื่อ hover / focus · เหรียญที่ข้อมูลไม่ครบหรือยังไม่เช็คอยู่ท้าย Waiting
+- No trade แสดงเหตุผลสั้น (`Pool < 4d`, `Liq < $5K` …) — `safeNote` เก็บเหตุผลภาษาอังกฤษแทนชื่อข้อภาษาไทย (เหรียญเดิมเปลี่ยนเมื่อสแกนรอบถัดไป)
+- Backtest เป็นแท็บ ตามแท็บที่เปิดอยู่ · แถวผล + baseline วันละครั้ง · `How trades ended` (Back to entry / Sold 9/9 / Stop / Still open) · ผลล่าสุดแสดงเมื่อเป็นคู่เดียวกับแท็บที่เปิด
+- Settings: Trading (Stop loss, Show values as) · Chart (สวิตช์ลูกศร) · Appearance (Theme) · Telegram (ล่างสุด, `Topic n`) · Diagnostics / About · ไม่แสดง Card opacity แล้ว (ค่าเดิมยังเก็บไว้)
+
+### เพิ่ม
+- `key` ใน manifest: extension ID เดียวกันทุกเครื่อง ไม่ขึ้นกับ path ของโฟลเดอร์ (private key ไม่อยู่ใน repo — Load unpacked ไม่ต้องใช้)
+- ธีม Terra สว่าง / มืด · ตั้งค่า `theme` = System / Light / Dark (ค่าเริ่มต้น System ตามเครื่อง) · ไม่กะพริบตอนเปิด
+- ฟอนต์ Fraunces + DM Sans รวมในตัว extension (OFL) ไม่โหลดจาก Google · devDependencies `@fontsource/fraunces`, `@fontsource/dm-sans`
+- Motion ตาม spec §6 (fade หน้า, accordion, สวิตช์, แถบ backtest) · `prefers-reduced-motion` → ไม่มี animation
+
 ## [0.3.0] — 2026-11-28
 
 กฎใหม่ทั้งหมดอยู่ใน [docs/v0.3-spec.md](docs/v0.3-spec.md)

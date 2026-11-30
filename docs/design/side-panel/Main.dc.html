@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Holding</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600&amp;family=Fraunces:opsz,wght@9..144,400;9..144,500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer}
+.num{font-variant-numeric:tabular-nums}
+.app{--ease:cubic-bezier(.2,0,0,1)}
+.app,.app *{transition:background-color 180ms var(--ease),border-color 180ms var(--ease),color 180ms var(--ease)}
+.app .tab:not(.on):hover{background:var(--hover)!important;color:var(--ink)!important}
+.app .row:hover,.app .card:hover,.app .ghost:hover{background:var(--hover)!important}
+.app .fill:hover:not(:disabled){filter:brightness(1.08)}
+.app .fill:active:not(:disabled),.app .ghost:active,.app .icon:active{transform:scale(.97)}
+.app .fill,.app .ghost,.app .icon{transition:background-color 180ms var(--ease),border-color 180ms var(--ease),color 180ms var(--ease),transform 120ms var(--ease),filter 120ms var(--ease),opacity 180ms var(--ease)}
+.app .chev{transition:transform 180ms var(--ease),color 180ms var(--ease)}
+.app :focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+.app main{animation:dc-fade 160ms var(--ease) both}
+@keyframes dc-fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.app,.app *{transition-duration:0ms!important;animation:none!important}}
+
+</style>
+</helmet>
+<div class="app" style="--s100: {{t.s100}}; --s200: {{t.s200}}; --hover: {{t.hover}}; --ink: {{t.ink}}; --clay: {{t.clay}}; width: 380px; height: 760px; box-sizing: border-box; background: {{t.s100}}; color: {{t.ink}}; font-family: 'DM Sans', system-ui, sans-serif; font-size: 15px; line-height: 24px; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; justify-content: space-between; padding: 24px 24px 16px">
+    <div style="font-family: Fraunces, Georgia, serif; font-size: 22px; line-height: 28px; font-weight: 500">Dexie Entry</div>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: {{t.muted}}"><span style="width: 8px; height: 8px; border-radius: 999px; background: {{t.moss}}"></span>Telegram on</span>
+      <button type="button" class="icon" onClick="{{toggleTheme}}" aria-label="Switch theme" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid {{t.line}}; border-radius: 8px; color: {{t.ink}}">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+      </button>
+    </div>
+  </header>
+  <nav style="display: flex; gap: 2px; padding: 0 24px 16px; border-bottom: 1px solid {{t.line}}">
+    <a href="Main.dc.html" class="tab on" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; background: {{t.claySoft}}; color: {{t.ink}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Holding 12</a>
+    <a href="Watching.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Watching 25</a>
+    <a href="Backtest.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Backtest</a>
+    <a href="Settings.dc.html" class="tab" style="flex: 1 1 auto; text-align: center; padding: 10px 8px; border-radius: 999px; color: {{t.muted}}; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; text-decoration: none">Settings</a>
+  </nav>
+  <main style="flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="position: sticky; top: 0; z-index: 1; background: {{t.s100}}; padding: 16px 0 8px; display: flex; align-items: baseline; justify-content: space-between">
+      <h1 style="margin: 0; font-family: Fraunces, Georgia, serif; font-size: 22px; line-height: 28px; font-weight: 400">My trades</h1>
+      <span class="num" style="display: flex; gap: 12px; font-size: 13px; line-height: 20px; font-weight: 600"><span style="color: {{t.moss}}">{{upCount}} up</span><span style="color: {{t.clay}}">{{downCount}} down</span></span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+    <sc-for list="{{trades}}" as="tr" hint-placeholder-count="12">
+      <a href="#" class="card" style="display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 1px solid {{tr.border}}; border-radius: 8px; background: {{t.s200}}; color: {{t.ink}}; text-decoration: none">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{tr.pair}}</span>
+          <sc-if value="{{tr.hasAction}}" hint-placeholder-val="{{ false }}">
+            <span style="flex: none; display: flex; align-items: center; gap: 4px; color: {{tr.actBg}}; font-size: 12px; line-height: 20px; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 999px; background: {{tr.actBg}}"></span>{{tr.action}}</span>
+          </sc-if>
+          <span class="num" style="margin-left: auto; font-weight: 600; color: {{tr.plColor}}">{{tr.pl}}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: {{t.muted}}">
+          <span class="num" style="flex: 1; display: flex; gap: 10px; min-width: 0; white-space: nowrap"><span style="min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis">{{tr.chain}}</span><span style="flex: none">Entry {{tr.entry}}</span><span style="flex: none">Stop {{tr.stop}}</span></span>
+          <span style="display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; width: 45px; flex: none">
+            <sc-for list="{{tr.segs}}" as="sg" hint-placeholder-count="9"><span style="height: 6px; border-radius: 999px; background: {{sg.c}}"></span></sc-for>
+          </span>
+          <span class="num" style="flex: none; width: 22px; text-align: right">{{tr.soldShort}}</span>
+        </div>
+      </a>
+    </sc-for>
+    </div>
+  </main>
+  <footer class="num" style="display: flex; justify-content: space-between; padding: 16px 24px; border-top: 1px solid {{t.line}}; font-size: 13px; line-height: 20px; color: {{t.muted}}">
+    <span>Last scan 14:15</span>
+    <span>Stop 50%</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":380,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const L = { s100: '#f5f0e8', s200: '#ebe3d6', hover: '#f0e9df', line: '#d6cbb9', ink: '#2a241e', muted: '#6b5f52', clay: '#9c4f30', claySoft: '#ead5c6', moss: '#5f6b4a', ochre: '#c8963e' };
+    const D = { s100: '#1c1915', s200: '#26221d', hover: '#221e1a', line: '#3d362e', ink: '#f1ebe1', muted: '#b3a796', clay: '#d4815a', claySoft: '#553a2b', moss: '#9aa67c', ochre: '#d9a957' };
+    const dark = this.state && 'dark' in this.state ? this.state.dark : !!this.props.dark;
+    const t = dark ? D : L;
+    const toggleTheme = () => this.setState({ dark: !dark });
+    const SHORT = { Ethereum: 'ETH', Arbitrum: 'ARB', Avalanche: 'AVAX', Polygon: 'POL', Robinhood: 'Robin' };
+    const mk = (pair, chainName, pl, up, entry, stop, sold, action, note, kind) => ({
+      pair, chain: SHORT[chainName] || chainName, pl, entry, stop,
+      plColor: up ? t.moss : t.clay,
+      soldText: sold + ' of 9', soldShort: sold + '/9',
+      segs: Array.from({ length: 9 }, (_, i) => ({ c: i < sold ? t.moss : t.line })),
+      hasAction: !!action, action, actionNote: note,
+      actBg: kind === 'sell' ? t.moss : t.clay,
+      border: action ? (kind === 'sell' ? t.moss : t.clay) : t.line,
+    });
+    const trades = [
+        mk('FLOAT/SOL', 'Solana', '+42.0%', true, '$1.24M', '$620K', 4, 'Sell 10%', '', 'sell'),
+        mk('PEPE/WETH', 'Ethereum', '−7.1%', false, '$4.80M', '$2.40M', 1, 'Sell All', '', 'stop'),
+        mk('RINGS/SOL', 'Solana', '+18.2%', true, '$860K', '$430K', 3, '', '', ''),
+        mk('TEXEL/ETH', 'Robinhood', '+6.4%', true, '$1.58M', '$790K', 1, '', '', ''),
+        mk('KLM/SOL', 'Solana', '−3.9%', false, '$2.10M', '$1.05M', 0, '', '', ''),
+        mk('XYZ/WETH', 'Base', '+64.3%', true, '$390K', '$195K', 7, '', '', ''),
+        mk('JUGGERNAUT/WETH', 'Robinhood', '−12.6%', false, '$1.44M', '$720K', 0, '', '', ''),
+        mk('BIRB/USDC', 'Solana', '+9.8%', true, '$3.30M', '$1.65M', 2, '', '', ''),
+        mk('PEI/WETH', 'Ethereum', '+121%', true, '$640K', '$320K', 9, '', '', ''),
+        mk('GOAT/SOL', 'Solana', '−21.4%', false, '$12.4M', '$6.20M', 0, '', '', ''),
+        mk('DADDY/SOL', 'Solana', '+3.1%', true, '$8.90M', '$4.45M', 1, '', '', ''),
+        mk('SWARMS/SOL', 'Solana', '+27.5%', true, '$22.1M', '$11.1M', 5, '', '', ''),
+      ];
+    const up = trades.filter((x) => x.plColor === t.moss).length;
+    return { t, toggleTheme, trades, upCount: up, downCount: trades.length - up };
+  }
+}
+</script>
+</body>
+</html>

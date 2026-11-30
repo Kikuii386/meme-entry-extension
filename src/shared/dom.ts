@@ -21,6 +21,8 @@ export interface Props {
   min?: string;
   max?: string;
   data?: Record<string, string>;
+  /** plain attributes (role, aria-*, id, for, tabindex…) — never href / src / style / on* (those have their own paths) */
+  attrs?: Record<string, string | number | boolean | null | undefined>;
   on?: Partial<{ [E in keyof HTMLElementEventMap]: (ev: HTMLElementEventMap[E]) => void }>;
 }
 
@@ -49,10 +51,19 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props | 
     if (props.checked != null) (el as HTMLInputElement).checked = props.checked;
     if (props.disabled != null) (el as HTMLButtonElement).disabled = props.disabled;
     if (props.data) for (const [k, v] of Object.entries(props.data)) el.dataset[k] = v;
+    if (props.attrs) for (const [k, v] of Object.entries(props.attrs)) setAttr(el, k, v);
     if (props.on) for (const [ev, fn] of Object.entries(props.on)) el.addEventListener(ev, fn as EventListener);
   }
   append(el, children);
   return el;
+}
+
+const BLOCKED_ATTR = /^(on|href$|src$|style$|srcdoc$|formaction$)/i;
+/** set or remove one plain attribute; true → "", false / null → removed */
+export function setAttr(el: Element, k: string, v: string | number | boolean | null | undefined): void {
+  if (BLOCKED_ATTR.test(k)) return;
+  if (v == null || v === false) el.removeAttribute(k);
+  else el.setAttribute(k, v === true ? '' : String(v));
 }
 
 function append(el: Node, children: Child[]): void {
