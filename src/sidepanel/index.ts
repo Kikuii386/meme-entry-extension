@@ -127,6 +127,7 @@ async function start(): Promise<void> {
   chrome.tabs.onUpdated.addListener((_id, info, tab) => {
     if (tab.active && (info.url || info.status === 'complete')) void followPair();
   });
+  chrome.windows?.onFocusChanged?.addListener(() => void followPair());
   void followPair();
 }
 

@@ -3,6 +3,14 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.4] — 2026-11-30
+
+### แก้ — หน้า Backtest หา tab Dexscreener ไม่เจอใน Microsoft Edge
+- side panel ของ Edge ไม่มี "current window" → ลองหา tab ตามลำดับ: active + currentWindow → active + lastFocusedWindow → หน้าต่างปกติที่ focus ล่าสุด (`windows.getLastFocused`) แล้ว active tab ของหน้าต่างนั้น · เจอ tab dexscreener.com เมื่อไหร่หยุด · tab ที่ไม่มี url ข้าม
+- อัปเดตคู่เหรียญเมื่อสลับหน้าต่างด้วย (`windows.onFocusChanged`) นอกจาก `tabs.onActivated` / `onUpdated`
+- Diagnostics: บรรทัด `browser: Chrome | Edge | other` จาก UA
+- Settings → Backup: ใน Edge มีหมายเหตุ `Edge syncs with the Microsoft account, not Google`
+
 ## [0.4.3] — 2026-11-30
 
 ### เปลี่ยน — แจ้งเตือน Telegram เป็นการ์ด (เจ้าของเลือกแบบ quote card + ปุ่ม)
