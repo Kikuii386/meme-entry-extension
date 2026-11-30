@@ -4,7 +4,7 @@
 import { TOGGLE_ROWS } from '../../content/overlay';
 import { STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
-import { diagText } from '../../shared/diag';
+import { browserName, diagText } from '../../shared/diag';
 import { h, setAttr, type Child } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import { LIMITATIONS } from '../../core/safety';
@@ -151,7 +151,8 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     section('Backup',
       field('bk-url', 'Backup URL', bkUrl),
       field('bk-key', 'Backup key', bkKey, bkLine),
-      h('div', { class: 'field bk-btns' }, bkNow, bkRestore, bkConfirm, bkMsg, bkErr)),
+      h('div', { class: 'field bk-btns' }, bkNow, bkRestore, bkConfirm, bkMsg, bkErr),
+      browserName(navigator.userAgent) === 'Edge' ? h('p', { class: 'note bk-edge' }, 'Edge syncs with the Microsoft account, not Google') : null),
     section('Telegram',
       field('token', 'Bot token', token),
       field('chat', 'Group chat ID', chat, topic),
@@ -243,6 +244,7 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
     text(msg, S.diagMsg);
     info.replaceChildren(...[
       h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
+      d ? h('p', { class: 'note' }, `browser: ${browserName(d.userAgent)}`) : null,
       d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
       d?.backup ? h('p', { class: 'note' }, `Backup ${d.backup.set ? 'set' : 'not set'}  last ok ${d.backup.lastOkAt ? new Date(d.backup.lastOkAt).toLocaleString('en-GB') : 'never'}${d.backup.lastError ? `  last error ${d.backup.lastError}` : ''}`) : null,
     ].filter((x): x is HTMLParagraphElement => !!x));

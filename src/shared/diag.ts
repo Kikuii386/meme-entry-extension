@@ -29,11 +29,22 @@ export interface DiagInfo {
   errors: ErrorEntry[];
 }
 
+export type Browser = 'Chrome' | 'Edge' | 'other';
+
+/** the browser from the user agent: Edge says "Edg/", Opera "OPR/" (other), Chrome (and Brave) "Chrome/" */
+export function browserName(ua: string): Browser {
+  if (/\bEdg(e|A|iOS)?\//.test(ua)) return 'Edge';
+  if (/\b(OPR|Opera|YaBrowser|Vivaldi|SamsungBrowser)\//.test(ua)) return 'other';
+  if (/\b(Chrome|Chromium)\//.test(ua)) return 'Chrome';
+  return 'other';
+}
+
 /** Plain-text diagnostics the user can paste into a chat/issue. Contains no wallet or personal data. */
 export function diagText(d: DiagInfo, now = Date.now()): string {
   const iso = (t: number) => new Date(t).toISOString();
   const lines = [
     `Dexie Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
+    `browser: ${browserName(d.userAgent)}`,
     `UA: ${d.userAgent}`,
     `settings: ${JSON.stringify(d.settings)}`,
     `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,

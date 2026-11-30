@@ -13,7 +13,7 @@ Rules that still apply: no emoji, sentence case, no position-size or money-per-t
 - The panel stays open while the user switches tabs and while data changes, unlike a popup. So:
   - Subscribe to `chrome.storage.onChanged` and re-render from the new state.
   - Re-render must keep: `main` scroll position, the paste input's text, focus and caret, the open Watching group, the open sub-page. Never rebuild the form on a data update; update list containers only.
-  - Backtest page follows the active tab: refresh the pair on `chrome.tabs.onActivated` and on `chrome.tabs.onUpdated` (url change in the active tab).
+  - Backtest page follows the active tab: refresh the pair on `chrome.tabs.onActivated` and on `chrome.tabs.onUpdated` (url change in the active tab) and on `chrome.windows.onFocusChanged`. The active tab is looked up in order until a dexscreener.com tab is found: `tabs.query({active, currentWindow})` → `tabs.query({active, lastFocusedWindow})` → `windows.getLastFocused({windowTypes: ['normal']})` then `tabs.query({active, windowId})`; tabs without a url are ignored (v0.4.4, Edge has no current window for the side panel).
 - Width is whatever the user drags the panel to. Design is drawn at 380 px; must work from 320 px up. Content is fluid; nothing fixed to 380.
 
 ## 2. Terra tokens

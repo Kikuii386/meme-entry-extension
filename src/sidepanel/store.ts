@@ -97,16 +97,41 @@ export async function saveToggles(t: ArrowToggles): Promise<void> {
   }
 }
 
-/** the Dexscreener pair in the active tab of this window, or null */
-export async function activePair(): Promise<PairRef | null> {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const u = tab?.url ? new URL(tab.url) : null;
-    if (!u || !/(^|\.)dexscreener\.com$/.test(u.hostname)) return null;
-    return parsePairPath(u.pathname);
-  } catch {
-    return null;
+/** the active tab's url when it is on dexscreener.com; tabs without a url are ignored */
+function dexUrl(tabs: chrome.tabs.Tab[] | undefined): URL | null {
+  for (const t of tabs ?? []) {
+    if (!t?.url) continue;
+    try {
+      const u = new URL(t.url);
+      if (/(^|\.)dexscreener\.com$/.test(u.hostname)) return u;
+    } catch {
+      // not a url
+    }
   }
+  return null;
+}
+
+/** each way of finding the tab in front; Edge's side panel has no "current window" for the first one (v0.4.4) */
+const TAB_LOOKUPS: (() => Promise<chrome.tabs.Tab[]>)[] = [
+  () => chrome.tabs.query({ active: true, currentWindow: true }),
+  () => chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+  async () => {
+    const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+    return w?.id != null ? chrome.tabs.query({ active: true, windowId: w.id }) : [];
+  },
+];
+
+/** the Dexscreener pair in the active tab, or null — tries each lookup in order until a dexscreener.com tab is found */
+export async function activePair(): Promise<PairRef | null> {
+  for (const look of TAB_LOOKUPS) {
+    try {
+      const u = dexUrl(await look());
+      if (u) return parsePairPath(u.pathname);
+    } catch {
+      // try the next way
+    }
+  }
+  return null;
 }
 
 export const samePairRef = (a: PairRef | null, b: { chain: string; pair: string } | null) =>
