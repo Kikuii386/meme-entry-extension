@@ -97,6 +97,21 @@ export interface RandomBaseline {
 
 /** trades dropped from the top for "mean without the best" */
 export const DROP_BEST = 5;
+/** "without the best 5" is shown only from this many trades — with 10 it drops half of them (owner, 1 Dec) */
+export const EX5_MIN_TRADES = 20;
+
+/**
+ * Mean of (sale fill / entry − 1) over every Sell 10% sale in the run — the Floor, Stop and end-of-data legs are
+ * not sales. null when there was no sale. A fraction (0.25 = +25%).
+ */
+export function avgSaleVsEntry(trades: readonly { entryPx: number; exits: readonly { reason: string; px: number }[] }[]): number | null {
+  const xs: number[] = [];
+  for (const t of trades) {
+    if (!(t.entryPx > 0)) continue;
+    for (const l of t.exits) if (l.reason === 'sell' && l.px > 0) xs.push(l.px / t.entryPx - 1);
+  }
+  return xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : null;
+}
 
 export interface BacktestReport {
   bars: number;

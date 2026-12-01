@@ -131,8 +131,12 @@ describe('v0.3 summary and baseline (spec §9)', () => {
   });
   it('the popup summary has the spec rows, in order', () => {
     const r = runBacktest(swingSeries(), cfg({ randomRuns: 20 }));
-    expect(summaryRows(r).map((x) => x[0])).toEqual(['Trades', 'Average', 'Median', 'Winners', 'Profit / loss', 'Without best 5', 'Baseline', 'Baseline beats it']);
+    expect(r.results[0].stats.trades).toBeLessThan(20);
+    expect(summaryRows(r).map((x) => x[0])).toEqual(['Trades', 'Average', 'Median', 'Winners', 'Profit / loss', 'Baseline', 'Baseline beats it']); // < 20 trades: no "Without best 5"
     expect(summaryRows(r)[0][2]).toBe('wait'); // fewer than 30 trades
+    const at = (n: number) => summaryRows({ ...r, results: [{ ...r.results[0], stats: { ...r.results[0].stats, trades: n, avgEx5Pct: 1.5 } }] }).map((x) => x[0]);
+    expect(at(19)).not.toContain('Without best 5');
+    expect(at(20)).toContain('Without best 5');
   });
 });
 

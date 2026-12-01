@@ -1,6 +1,6 @@
 // The saved backtest (lastBacktest) and the summary rows the chart card shows (v0.3 spec §9).
 // The side panel draws its own Backtest page (src/sidepanel/pages/backtest.ts).
-import { DROP_BEST, MIN_TRADES, type BacktestReport, type BtStats } from '../core/backtest';
+import { DROP_BEST, EX5_MIN_TRADES, MIN_TRADES, type BacktestReport, type BtStats } from '../core/backtest';
 import type { TfKey } from '../core/types';
 
 export interface SavedBacktest {
@@ -29,7 +29,8 @@ export function summaryRows(r: BacktestReport): [string, string, string?][] {
   rows.push(['Median', sgn(s.medianPct), tone(s.medianPct)]);
   rows.push(['Winners', `${Math.round(s.winRate * 100)}%`]);
   rows.push(['Profit / loss', s.profitFactor == null ? 'No losses' : s.profitFactor.toFixed(2)]);
-  rows.push([`Without best ${DROP_BEST}`, s.avgEx5Pct == null ? '–' : sgn(s.avgEx5Pct), s.avgEx5Pct == null ? undefined : tone(s.avgEx5Pct)]);
+  // only from 20 trades (with 10 it drops half of them — owner, 1 Dec)
+  if (s.trades >= EX5_MIN_TRADES) rows.push([`Without best ${DROP_BEST}`, s.avgEx5Pct == null ? '–' : sgn(s.avgEx5Pct), s.avgEx5Pct == null ? undefined : tone(s.avgEx5Pct)]);
   const b = r.random;
   if (b) {
     rows.push(['Baseline', sgn(b.meanAvgPct), tone(b.meanAvgPct)]);
