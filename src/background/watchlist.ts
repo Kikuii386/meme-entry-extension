@@ -173,8 +173,6 @@ function makeItem(pair: DexPair): WatchItem {
     symbol: pair.baseToken.symbol,
     name: `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}`,
     created: pair.pairCreatedAt ?? null,
-    above: null,
-    below: null,
     setup: true,
     last: Number.isFinite(price) && price > 0 ? price : null,
     ch24: pair.priceChange?.h24 ?? null,
@@ -293,13 +291,11 @@ export async function processBulk(): Promise<void> {
   if (addedAny) void scan();
 }
 
-export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'above' | 'below' | 'setup'>>): Promise<void> {
-  const price = (v: number | null | undefined) => (v == null || !Number.isFinite(v) || v <= 0 ? null : v);
+/** the only thing to change on a watched coin: whether its chart is scanned (no price targets, v0.4.8) */
+export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'setup'>>): Promise<void> {
   return mutate((list) => {
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    if ('above' in patch) w.above = price(patch.above);
-    if ('below' in patch) w.below = price(patch.below);
     if (typeof patch.setup === 'boolean') w.setup = patch.setup;
   });
 }
@@ -337,7 +333,6 @@ export async function scan(): Promise<void> {
         /* already logged by the API layer; prices for this chain stay as they were */
       }
     }
-    const alerts: Alert[] = [];
     await mutate((items) => {
       for (const w of items) {
         const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
@@ -347,18 +342,8 @@ export async function scan(): Promise<void> {
         w.last = price;
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
         w.supply = supplyOf(p) ?? w.supply;
-        const ref = { chain: w.chain, pair: w.pair };
-        if (w.above != null && price >= w.above) {
-          alerts.push({ key: `${w.pair}|above@${w.above}`, text: `${w.symbol} ถึง ${fmtPrice(w.above)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
-          w.above = null; // one-shot, cleared in the same write
-        }
-        if (w.below != null && price <= w.below) {
-          alerts.push({ key: `${w.pair}|below@${w.below}`, text: `${w.symbol} ลงมาถึง ${fmtPrice(w.below)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
-          w.below = null;
-        }
       }
     });
-    for (const a of alerts) await emit(a);
 
     // 2) chart signals: rotate through eligible coins, limited by the GeckoTerminal budget per cycle
     const queue = list.filter((w) => w.setup && w.safe !== 'fail');

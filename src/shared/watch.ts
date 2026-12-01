@@ -14,8 +14,6 @@ export interface WatchItem {
   /** "BASE/QUOTE" as shown in the popup */
   name: string;
   created: number | null;
-  above: number | null;
-  below: number | null;
   /** notify on new setups (and scan the chart at all) */
   setup: boolean;
   last: number | null;
@@ -105,8 +103,6 @@ export function normalizeItem(x: unknown): WatchItem | null {
     symbol: s(r.symbol, '?') || '?',
     name: s(r.name) || s(r.symbol, '?') || '?',
     created: fin(r.created),
-    above: pos(r.above),
-    below: pos(r.below),
     setup: typeof r.setup === 'boolean' ? r.setup : true,
     last: pos(r.last),
     ch24: fin(r.ch24),
@@ -176,13 +172,13 @@ export function normalizeMeta(x: unknown): WlMeta {
 // 8 KB per key). What the scan writes every cycle (price, status…) stays on this computer.
 
 export const WATCH_PREFIX = 'w:';
-export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
+export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'setup' | 'addedAt'>;
 export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'deep' | 'thin' | 'supply'>;
 
 export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
-  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply } = w;
+  const { id, chain, pair, token, symbol, name, created, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply } = w;
   return {
-    def: { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt },
+    def: { id, chain, pair, token, symbol, name, created, setup, addedAt },
     state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply },
   };
 }

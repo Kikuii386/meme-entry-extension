@@ -83,7 +83,7 @@ describe('A. thin pools: > 25% of the last 288 bars without trades → no entry 
   });
   it('Watching: thin pools at the end of Waiting with "Thin trading"', () => {
     const w = (id: string, o: Partial<WatchItem>): WatchItem => ({
-      id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true, last: 0.001,
+      id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, setup: true, last: 0.001,
       ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, deep: false, supply: 1e9, ...o,
     });
     const g = watchGroups([w('THIN', { thin: true }), w('NEAR', {}), w('DEEP', { deep: true })], 'mcap');

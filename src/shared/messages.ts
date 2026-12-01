@@ -57,7 +57,7 @@ export type Request =
   | { type: 'backup:preview' }
   | { type: 'backup:restore'; savedAt: number }
   | { type: 'wl:bulkAdd'; text: string }
-  | { type: 'wl:update'; id: string; patch: { above?: number | null; below?: number | null; setup?: boolean } }
+  | { type: 'wl:update'; id: string; patch: { setup?: boolean } }
   | { type: 'wl:remove'; id: string }
   | { type: 'wl:clear' }
   | { type: 'wl:scanNow' }
