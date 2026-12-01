@@ -1,6 +1,6 @@
 // What the side panel shows (side-panel spec §5), as plain data — pure, tested string by string.
 // The numbers come from the same helpers as the card and the alerts (tradeResult, fmtValue, stopPrice).
-import { MIN_TRADES, type BacktestReport } from '../core/backtest';
+import { avgSaleVsEntry, EX5_MIN_TRADES, MIN_TRADES, type BacktestReport } from '../core/backtest';
 import { EXIT, stopPrice, WARN_WORD } from '../core/exits';
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
@@ -144,17 +144,22 @@ export interface BtRow {
 const pct = (x: number | null | undefined): Txt =>
   x == null || !Number.isFinite(x) ? { text: '–', tone: null } : { text: fmtSignedPct(x / 100), tone: signTone(x) };
 
-/** the summary rows; with no trades only the count means anything */
+/**
+ * The summary rows; with no trades only the count means anything. "Average without best 5" only from 20 trades
+ * (with 10 it drops half of them and always looks bad — owner, 1 Dec).
+ */
 export function backtestRows(r: BacktestReport): BtRow[] {
   const s = r.results[0].stats;
   const n = s.trades;
   const row = (label: string, t: Txt): BtRow => ({ label, value: t.text, tone: t.tone });
+  const sale = avgSaleVsEntry(r.results[0].trades);
   return [
     row('Trades', { text: String(n), tone: null }),
     row('Winning trades', n ? { text: `${Math.round(s.winRate * 100)}%`, tone: null } : { text: '–', tone: null }),
     row('Average per trade', n ? pct(s.avgPct) : pct(null)),
+    row('Average sale vs entry', pct(sale == null ? null : sale * 100)),
     row('Median trade', n ? pct(s.medianPct) : pct(null)),
-    row('Average without best 5', n ? pct(s.avgEx5Pct) : pct(null)),
+    ...(n >= EX5_MIN_TRADES ? [row('Average without best 5', pct(s.avgEx5Pct))] : []),
     row('Once a day, no condition', pct(r.random?.meanAvgPct)),
   ];
 }

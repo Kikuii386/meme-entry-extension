@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Side panel (side-panel spec): theme, tokens, fonts.
 import { readFileSync } from 'node:fs';
+import { avgSaleVsEntry, EX5_MIN_TRADES } from '../src/core/backtest';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/core/settings';
 import type { UserTrade } from '../src/shared/trades';
 import type { WatchItem } from '../src/shared/watch';
@@ -234,11 +235,35 @@ describe('Backtest (spec §5)', () => {
     expect(runStopPct(report(sample), 40)).toBe(50);
     expect(runStopPct(report([]), 40)).toBe(40);
   });
+  it('"Average without best 5" only from 20 trades: 19 → no row, 20 → shown', () => {
+    expect(EX5_MIN_TRADES).toBe(20);
+    const labels = (n: number) => backtestRows(report(Array(n).fill(trade(['sellAll'])))).map((x) => x.label);
+    expect(labels(19)).not.toContain('Average without best 5');
+    expect(labels(20)).toContain('Average without best 5');
+    expect(backtestRows(report(Array(20).fill(trade(['sellAll'])))).find((x) => x.label === 'Average without best 5')!.value).toBe('+1.8%');
+  });
+  it('"Average sale vs entry": the mean of sale fill / entry − 1 over every Sell 10% sale (not Floor, Stop, end of data)', () => {
+    // entry 1.00: sales at 1.60 and 2.00 (+60%, +100%); entry 2.00: a sale at 2.50 (+25%) → mean +61.7%
+    const withSales = (entryPx: number, legs: [string, number][]) => ({ ...trade([]), entryPx, exits: [...legs.map(([reason, px]) => ({ idx: 0, px, frac: 0.1, reason })), { idx: 0, px: 9, frac: 0.1, reason: 'moonbag' }] });
+    const r = report([
+      withSales(1, [['sell', 1.6], ['sell', 2.0], ['sellAll', 1.3]]),
+      withSales(2, [['sell', 2.5], ['eod', 3]]),
+      withSales(1, [['stop', 0.4]]),
+    ]);
+    expect(avgSaleVsEntry(r.results[0].trades)).toBeCloseTo((0.6 + 1.0 + 0.25) / 3, 12);
+    const row = backtestRows(r).find((x) => x.label === 'Average sale vs entry')!;
+    expect([row.value, row.tone]).toEqual(['+61.7%', 'moss']);
+    expect(backtestRows(r).map((x) => x.label).indexOf('Average sale vs entry')).toBe(backtestRows(r).map((x) => x.label).indexOf('Average per trade') + 1);
+    // no sales at all → "–"
+    const none = backtestRows(report([withSales(1, [['stop', 0.4]])])).find((x) => x.label === 'Average sale vs entry')!;
+    expect(none.value).toBe('–');
+    expect(avgSaleVsEntry([])).toBeNull();
+  });
   it('rows, the few-trades warning, days and the cost note', () => {
     const r = report(sample);
     expect(backtestRows(r).map((x) => [x.label, x.value, x.tone])).toEqual([
-      ['Trades', '7', null], ['Winning trades', '36%', null], ['Average per trade', '+6.2%', 'moss'],
-      ['Median trade', '−4.1%', 'clay'], ['Average without best 5', '+1.8%', 'moss'], ['Once a day, no condition', '−2.4%', 'clay'],
+      ['Trades', '7', null], ['Winning trades', '36%', null], ['Average per trade', '+6.2%', 'moss'], ['Average sale vs entry', '0.0%', null],
+      ['Median trade', '−4.1%', 'clay'], ['Once a day, no condition', '−2.4%', 'clay'], // 7 trades: no "without best 5" (v0.4.9)
     ]);
     expect(fewTradesNote(r)).toBe('7 trades. Needs 30 before it means much.');
     expect(fewTradesNote(report(Array(30).fill(trade(['sellAll']))))).toBeNull();
