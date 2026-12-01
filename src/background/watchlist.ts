@@ -14,7 +14,7 @@ import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
-import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar } from '../core/exits';
+import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
@@ -455,8 +455,8 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       for (let j = Math.max(0, cs.length - 4); j <= cs.length - 2; j++) {
         const b = cs[j];
         const ruleHeld = {
-          stop: b.c <= st.stopPx,
-          floor: st.floor != null && b.c <= st.floor,
+          stop: atOrBelow(b.c, st.stopPx),
+          floor: st.floor != null && atOrBelow(b.c, st.floor),
           rsi: isSellBar(b, rsi[j], t.entry),
         };
         for (const k of ['stop', 'floor', 'rsi'] as const) {

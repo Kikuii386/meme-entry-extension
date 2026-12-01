@@ -8,7 +8,8 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitEvents, exitStatus, floorPrice, simulateExits, WARN_WORD } from '../src/core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, simulateExits, WARN_WORD } from '../src/core/exits';
+import { rsiArr } from '../src/core/indicators';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
@@ -173,6 +174,34 @@ describe('rule: stop = a 15m CLOSE at or below entry × (1 − stop), filled at 
     expect(all.legs[1]).toMatchObject({ reason: 'sellAll', idx: 3, px: 1.04 }); // floor 1.125 from the 1.25 fill
     const stop = sim([[1, 0.99, 1], [1, 0.4, 0.45], [0.47, 0.4, 0.42], [0.42, 0.4, 0.42]], [null, null, null, null]);
     expect(stop.legs[0]).toMatchObject({ reason: 'stop', idx: 2, px: 0.47 });
+  });
+});
+
+describe('rule: a close exactly on the floor / stop and RSI exactly 80 count, whatever the float rounding (audit)', () => {
+  const B = 900;
+  const T0 = 1_699_981_200;
+  const live = (closes: number[]) => closes.map((c, i) => ({ t: T0 + i * B, o: c, h: c, l: c, c, v: 1 }));
+  it('README example: entry 0.000731, first sale 0.001169 → floor 0.000950; a close of 0.000950 is Sell All (live and backtest)', () => {
+    expect(floorPrice(0.000731, 0.001169) < 0.00095).toBe(true); // 0.0009499999999999999 in floats
+    const cs = live([0.000731, 0.0012, 0.00095, 0.00096]);
+    const h = { entry: 0.000731, entryT: T0 + 30, soldT: [T0 + B + 60], firstSalePx: 0.001169 };
+    expect(exitStatus(cs, [null, null, null, null], h, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[2].t });
+    const t = simulateExits(mk([[0.000731, 0.0007, 0.000731], [0.000731, 0.0007, 0.0012], [0.001169, 0.0009, 0.00095], [0.00094, 0.0009, 0.00094], [0.00094, 0.0009, 0.00094]]), [null, 85, null, null, null], 0, 0.000731, 0.5, 4);
+    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+  });
+  it('entry 0.7, stop −30% → stop 0.49; a close of 0.49 is Stop Hit (live and backtest)', () => {
+    expect(0.7 * (1 - 0.3) < 0.49).toBe(true);
+    const cs = live([0.7, 0.49, 0.5, 0.5]);
+    expect(exitStatus(cs, [null, null, null, null], { entry: 0.7, entryT: T0 + 30, soldT: [] }, 0.3).pending).toMatchObject({ kind: 'stop', t: cs[1].t });
+    expect(kinds(sim([[0.7, 0.69, 0.7], [0.7, 0.48, 0.49], [0.5, 0.49, 0.5], [0.5, 0.49, 0.5]], [null, null, null, null], 0.3).legs)).toEqual(['stop', 'moonbag']);
+  });
+  it('RSI exactly 80 from real arithmetic (gains 56, losses 14 → 79.99999999999999) is a sale', () => {
+    const c = [100];
+    for (const d of [5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6]) c.push(c[c.length - 1] + d);
+    const r = rsiArr(c, 14)[14]!;
+    expect(r).toBeCloseTo(80, 10);
+    expect(isSellBar({ c: 2, v: 1 }, r, 1)).toBe(true);
+    expect(isSellBar({ c: 2, v: 1 }, 79.999, 1)).toBe(false);
   });
 });
 
