@@ -10,6 +10,7 @@ import type { WatchItem } from '../src/shared/watch';
 import { thinNote, warnLine, watchGroups } from '../src/sidepanel/model';
 import { floorReachedCard, rsiOkCard, rsiReachedCard, stopOkCard, stopReachedCard } from '../src/shared/alertText';
 import { installChromeMock } from './chromeMock';
+import { CLOSE_GRACE_SEC } from '../src/core/candles';
 import { dropSeries, swingSeries } from './helpers';
 
 const PASS = [{ label: 'ok', status: 'pass' as const, detail: '' }];
@@ -59,6 +60,9 @@ describe('A. thin pools: > 25% of the last 288 bars without trades → no entry 
     const closeT = real[real.length - 1].t + 900;
     // read before it closed: still forming, no signal yet
     expect(analyzeChart(real, { nowSec: closeT - 30, dataAt: closeT - 30 }).entry).toBe(false);
+    // CLOSE_GRACE_SEC = 120: read 90 s after the close it is not yet closed (GeckoTerminal may still add trades)
+    expect(CLOSE_GRACE_SEC).toBe(120);
+    expect(analyzeChart(real, { nowSec: closeT + 90, dataAt: closeT + 90 }).entry).toBe(false);
     // read 2 minutes after it closed: it is the last closed bar → Entry, today's signal
     const after = analyzeChart(real, { nowSec: closeT + 120, dataAt: closeT + 120 });
     expect(after.entry).toBe(true);
