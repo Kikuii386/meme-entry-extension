@@ -1,4 +1,4 @@
-import { sanitizeCandles, type CandleQuality } from './candles';
+import { extendToRead, sanitizeCandles, type CandleQuality } from './candles';
 import { atrArr, emaArr, rsiArr, vwapArr, type Series } from './indicators';
 import { ENTRY, STRATEGY_TF_SEC, type EntryParams } from './settings';
 import type { Candle } from './types';
@@ -170,14 +170,18 @@ export interface ChartAnalysis {
 
 export interface AnalyzeOptions {
   nowSec?: number;
+  /** when the candles were read (unix s): a newest bar that had closed by then is a closed bar (extendToRead) */
+  dataAt?: number | null;
 }
 
 /** Live analysis on 15m candles: decide on the last CLOSED bar (n − 2); the last bar is still forming. */
 export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnalysis {
   const tfSec = STRATEGY_TF_SEC;
-  const { candles: cs, quality } = sanitizeCandles(raw, tfSec);
+  const { candles: clean, quality } = sanitizeCandles(raw, tfSec);
+  const lastReal = clean[clean.length - 1];
+  const cs = extendToRead(clean, tfSec, opt.dataAt);
   const n = cs.length;
-  if (n < MIN_BARS) return { insufficient: true, bars: n, quality };
+  if (clean.length < MIN_BARS) return { insufficient: true, bars: clean.length, quality }; // real history, not the added flat bars
   const nowSec = opt.nowSec ?? Date.now() / 1000;
   // no-trade bars are judged by the thin-pool rule below (Wait), not as missing data
   const dataWarnings: string[] = [];
@@ -193,8 +197,9 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
     bars: n,
     quality,
     dataWarnings,
-    staleMin: Math.round((nowSec - cs[n - 1].t) / 60),
-    stale: nowSec - cs[n - 1].t > Math.max(4 * tfSec, 1800),
+    // no trade for a while: judged from the last real bar, not the flat bars added up to the read time
+    staleMin: Math.round((nowSec - lastReal.t) / 60),
+    stale: nowSec - lastReal.t > Math.max(4 * tfSec, 1800),
     barTime: t[i],
     price: c[n - 1],
     barLow: cs[i].l,

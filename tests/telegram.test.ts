@@ -226,9 +226,11 @@ describe('emit: de-dup, who sends, retries', () => {
     expect((env.store.telegramStatus as { lastOkAt: number | null }).lastOkAt).not.toBeNull();
   });
 
-  it('keys are kept 7 days', async () => {
+  it('keys are kept 14 days — longer than the 1000 bars of 15m the held-trade scan looks back over (audit)', async () => {
     const { pruneSent, SENT_KEEP_MS } = await import('../src/background/alerts');
-    expect(SENT_KEEP_MS).toBe(7 * 86400_000);
+    // with 7 days, a Sell 10% bar 7–10.4 days old was still in the scanned window after its key was dropped → sent again
+    expect(SENT_KEEP_MS).toBeGreaterThan(1000 * 15 * 60_000);
+    expect(SENT_KEEP_MS).toBe(14 * 86400_000);
     expect(pruneSent({ a: 1000, b: 1000 + SENT_KEEP_MS }, 1000 + SENT_KEEP_MS + 1)).toEqual({ b: 1000 + SENT_KEEP_MS });
   });
 
@@ -254,7 +256,7 @@ describe('emit: de-dup, who sends, retries', () => {
       ref: { chain: 'solana', pair: 'P1' }, silent: true,
     }]);
     const sold = pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, sold: [{ t: 2, px: 1 }] } } }, 0.5);
-    expect(sold.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|sold1', '<b>Sold 1/9  RINGS/SOL</b>   Price 1.00', true, undefined]]);
+    expect(sold.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|sold1|2', '<b>Sold 1/9  RINGS/SOL</b>   Price 1.00', true, undefined]]);
     const closed = pressAlerts({ tradeHistory: { oldValue: [], newValue: [{ ...t, closedT: 3, closePx: 0.0009, result: 0.182 }] } }, 0.5);
     expect(closed.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|closed', '<b>Closed  RINGS/SOL</b>   +18.2%', true, undefined]]);
     expect(pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, entry: 0.0007 } } }, 0.5)).toEqual([]); // Edit entry: no message

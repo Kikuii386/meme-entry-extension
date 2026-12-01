@@ -8,7 +8,8 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitStatus, floorPrice, simulateExits, WARN_WORD } from '../src/core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, simulateExits, WARN_WORD } from '../src/core/exits';
+import { rsiArr } from '../src/core/indicators';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
@@ -176,6 +177,34 @@ describe('rule: stop = a 15m CLOSE at or below entry × (1 − stop), filled at 
   });
 });
 
+describe('rule: a close exactly on the floor / stop and RSI exactly 80 count, whatever the float rounding (audit)', () => {
+  const B = 900;
+  const T0 = 1_699_981_200;
+  const live = (closes: number[]) => closes.map((c, i) => ({ t: T0 + i * B, o: c, h: c, l: c, c, v: 1 }));
+  it('README example: entry 0.000731, first sale 0.001169 → floor 0.000950; a close of 0.000950 is Sell All (live and backtest)', () => {
+    expect(floorPrice(0.000731, 0.001169) < 0.00095).toBe(true); // 0.0009499999999999999 in floats
+    const cs = live([0.000731, 0.0012, 0.00095, 0.00096]);
+    const h = { entry: 0.000731, entryT: T0 + 30, soldT: [T0 + B + 60], firstSalePx: 0.001169 };
+    expect(exitStatus(cs, [null, null, null, null], h, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[2].t });
+    const t = simulateExits(mk([[0.000731, 0.0007, 0.000731], [0.000731, 0.0007, 0.0012], [0.001169, 0.0009, 0.00095], [0.00094, 0.0009, 0.00094], [0.00094, 0.0009, 0.00094]]), [null, 85, null, null, null], 0, 0.000731, 0.5, 4);
+    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+  });
+  it('entry 0.7, stop −30% → stop 0.49; a close of 0.49 is Stop Hit (live and backtest)', () => {
+    expect(0.7 * (1 - 0.3) < 0.49).toBe(true);
+    const cs = live([0.7, 0.49, 0.5, 0.5]);
+    expect(exitStatus(cs, [null, null, null, null], { entry: 0.7, entryT: T0 + 30, soldT: [] }, 0.3).pending).toMatchObject({ kind: 'stop', t: cs[1].t });
+    expect(kinds(sim([[0.7, 0.69, 0.7], [0.7, 0.48, 0.49], [0.5, 0.49, 0.5], [0.5, 0.49, 0.5]], [null, null, null, null], 0.3).legs)).toEqual(['stop', 'moonbag']);
+  });
+  it('RSI exactly 80 from real arithmetic (gains 56, losses 14 → 79.99999999999999) is a sale', () => {
+    const c = [100];
+    for (const d of [5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6, -3.5, 5.6, 5.6]) c.push(c[c.length - 1] + d);
+    const r = rsiArr(c, 14)[14]!;
+    expect(r).toBeCloseTo(80, 10);
+    expect(isSellBar({ c: 2, v: 1 }, r, 1)).toBe(true);
+    expect(isSellBar({ c: 2, v: 1 }, 79.999, 1)).toBe(false);
+  });
+});
+
 describe('rule: live exit status follows the button presses (owner, 28 Nov)', () => {
   const B = 900;
   const T0 = 1_699_981_200;
@@ -244,6 +273,36 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(f.pending).toMatchObject({ kind: 'sell1' });
     expect(f.warning).toMatchObject({ kind: 'stop', t: forming[2].t, closeT: forming[2].t + B });
     expect(exitStatus(forming, rsiAt(3, []), held(), 0.6).warning).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
+  });
+  it('a sale bar inside the first 100 bars of a cut window (RSI warm-up) never counts — the window moved past an old entry (audit: WIF)', () => {
+    const n = 140;
+    const cs = live(Array.from({ length: n }, (_, i): [number, number] => [1.19, 1.2 + (i % 2) * 0.01]));
+    const old = { entry: 1, entryT: T0 - 5 * 86400, soldT: [] as number[] }; // entered days before the data starts
+    const w = liveWarmup(false); // a cut window (a full GeckoTerminal page)
+    expect(w).toBe(100);
+    expect(exitEvents(cs, rsiAt(n, [10, 99]), old, 0.5, w)).toEqual([]);
+    expect(exitStatus(cs, rsiAt(n, [10, 99]), old, 0.5, { warmup: w }).pending).toBeNull();
+    expect(exitEvents(cs, rsiAt(n, [100]), old, 0.5, w).map((e) => e.t)).toEqual([cs[100].t]);
+    // data from the pool's first bar: RSI is right from the start, no warm-up
+    expect(liveWarmup(true)).toBe(0);
+    expect(exitEvents(cs, rsiAt(n, [10]), old, 0.5, liveWarmup(true)).map((e) => e.t)).toEqual([cs[10].t]);
+  });
+  it('after 9/9 sold only the moonbag is left: no Stop Hit, no Sell All, no stop / floor warning (the backtest stops there too)', () => {
+    const cs = live([[0.99, 1], [1, 1.6], [1.5, 1.5], [0.4, 0.45], [0.3, 0.45]]); // closes under the floor and the stop, forming low too
+    const nine = held(Array.from({ length: 9 }, () => T0 + B + 60), 1.6);
+    const s = exitStatus(cs, rsiAt(5, []), nine, 0.5);
+    expect([s.pending, s.warning, s.sold]).toEqual([null, null, 9]);
+    expect(exitEvents(cs, rsiAt(5, []), nine, 0.5)).toEqual([]);
+    const eight = held(Array.from({ length: 8 }, () => T0 + B + 60), 1.6);
+    expect(exitStatus(cs, rsiAt(5, []), eight, 0.5).pending?.kind).toBe('stop'); // one part of the 9 still held
+  });
+  it('a bar that closes ≤ floor is Sell All only — never also a Sell 10% for the same bar (audit: AI fixture, 16 Nov 03:30)', () => {
+    // sold at 1.6 → floor 1.3; bar 2 closes 1.25 (above entry, ≤ floor) with RSI 85
+    const cs = live([[0.99, 1], [1, 1.6], [1.2, 1.25], [1.2, 1.25]]);
+    const h = held([T0 + B + 60], 1.6);
+    const evs = exitEvents(cs, rsiAt(4, [2]), h, 0.5);
+    expect(evs.map((e) => [e.kind, e.t])).toEqual([['sellAll', cs[2].t]]);
+    expect(exitStatus(cs, rsiAt(4, [2]), h, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[2].t });
   });
   it('warnings from the forming bar: floor after a sale, RSI 80 only when switched on and above entry; none once the stop is due', () => {
     const floorW = live([[0.99, 1], [1, 1.6], [1.29, 1.4]]); // floor 1.3, forming low 1.29
