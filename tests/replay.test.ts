@@ -57,6 +57,21 @@ describe('replay: live exits = backtest exits (presses at the backtest fill pric
   });
 });
 
+describe('replay through the live window (the newest 1000 raw bars) — no sales out of the RSI warm-up', () => {
+  it.each(['fiona', 'job', 'wif'] as const)('%s: the same exits as the backtest, none seen days late', (n) => {
+    const raw = fxs[n].raw;
+    const bt = backtestLog(raw);
+    const cs = bt.bars;
+    const lastClosed = cs[cs.length - 2].t;
+    for (const tr of bt.trades) {
+      const fill = (t: number) => { const i = cs.findIndex((x) => x.t === t); return cs[i + 1]?.o ?? cs[i].c; };
+      const live = liveTrade(raw, tr.entryT, tr.entryPx, fill, 1000);
+      expect(live.exits.filter((e) => e.t < lastClosed)).toEqual(tr.exits);
+      expect(live.late.filter((e) => e.seenAt! - e.t > 86400)).toEqual([]); // WIF 15 Nov: two sales appeared 12 days later
+    }
+  });
+});
+
 describe('chart path (sanitised) = GeckoTerminal path on the same bars', () => {
   it.each(ALL)('%s: card verdict, arrows and backtest agree', (n) => {
     const { raw, pair } = fxs[n];

@@ -5,7 +5,7 @@
 import { BT_MAX_BARS, runBacktest, type BtConfig } from '../src/core/backtest';
 import { candlesFromGt } from '../src/core/candles';
 import { sanitizeCandles } from '../src/core/candles';
-import { exitEvents, exitStatus, floorPrice, type HeldTrade } from '../src/core/exits';
+import { exitEvents, exitStatus, floorPrice, liveWarmup, type HeldTrade } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { analyzeChart, bkkDay } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
@@ -93,7 +93,8 @@ export function liveTrade(
     const { candles: cs } = sanitizeCandles(view, B);
     if (cs.length < 2) continue;
     const rsi = rsiArr(cs.map((x) => x.c), 14);
-    const evs = exitEvents(cs, rsi, held, stopFrac);
+    const warmup = liveWarmup(view.length < 1000); // as scanHoldings: a full page is a cut window
+    const evs = exitEvents(cs, rsi, held, stopFrac, warmup);
     let done = false;
     for (const ev of evs) {
       const k = `${ev.t}|${ev.kind}`;
@@ -108,7 +109,7 @@ export function liveTrade(
       if (ev.kind !== 'sell1') done = true;
     }
     // the status the card shows must agree with the events
-    exitStatus(cs, rsi, held, stopFrac);
+    exitStatus(cs, rsi, held, stopFrac, { warmup });
     if (done || held.soldT.length >= 9) break;
   }
   return { exits: exits.map(({ kind, t }) => ({ kind, t })), late: exits.filter((e) => e.seenAt! - (e.t + B) > B), floor: held.soldT.length ? floorPrice(entryPx, held.firstSalePx) : null };

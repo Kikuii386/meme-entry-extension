@@ -14,7 +14,7 @@ import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
-import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar } from '../core/exits';
+import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
@@ -29,7 +29,7 @@ import {
   chartsPerCycle, joinItems, MAX_WL, normalizeItem, normalizeMeta, splitItem, WATCH_PREFIX,
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
-import { fetchCandles, fetchPairs } from './api';
+import { fetchCandles, fetchPairs, GT_PAGE } from './api';
 import { runSafety } from './analyze';
 import { logError } from './errlog';
 import { errMsg, HttpError } from './http';
@@ -430,17 +430,19 @@ export async function scanHoldings(settings: Settings): Promise<number> {
     try {
       const { value } = await fetchCandles(t.chain, t.pair, '15m', 'high');
       n++;
+      // fewer bars than a full page = the pool's whole history; a full page is a cut window (RSI warm-up)
+      const warmup = liveWarmup(value.length < GT_PAGE);
       const { candles: cs } = sanitizeCandles(value, 900);
       if (cs.length < 2) continue;
       const rsi = rsiArr(cs.map((x) => x.c), 14);
       const ref = { chain: t.chain, pair: t.pair };
       // what the popup's Holding tab shows: the pending rule and the price for "if closed now"
       const held = toHeld(t);
-      const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi });
+      const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi, warmup });
       const w = st.warning;
       holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
       const vo = { supply: t.supply, unit: settings.displayUnit };
-      for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
+      for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
         const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
         const c = ev.kind === 'sell1'

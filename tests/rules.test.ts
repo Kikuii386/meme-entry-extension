@@ -8,7 +8,7 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, simulateExits, WARN_WORD } from '../src/core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, simulateExits, WARN_WORD } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
@@ -273,6 +273,19 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(f.pending).toMatchObject({ kind: 'sell1' });
     expect(f.warning).toMatchObject({ kind: 'stop', t: forming[2].t, closeT: forming[2].t + B });
     expect(exitStatus(forming, rsiAt(3, []), held(), 0.6).warning).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
+  });
+  it('a sale bar inside the first 100 bars of a cut window (RSI warm-up) never counts — the window moved past an old entry (audit: WIF)', () => {
+    const n = 140;
+    const cs = live(Array.from({ length: n }, (_, i): [number, number] => [1.19, 1.2 + (i % 2) * 0.01]));
+    const old = { entry: 1, entryT: T0 - 5 * 86400, soldT: [] as number[] }; // entered days before the data starts
+    const w = liveWarmup(false); // a cut window (a full GeckoTerminal page)
+    expect(w).toBe(100);
+    expect(exitEvents(cs, rsiAt(n, [10, 99]), old, 0.5, w)).toEqual([]);
+    expect(exitStatus(cs, rsiAt(n, [10, 99]), old, 0.5, { warmup: w }).pending).toBeNull();
+    expect(exitEvents(cs, rsiAt(n, [100]), old, 0.5, w).map((e) => e.t)).toEqual([cs[100].t]);
+    // data from the pool's first bar: RSI is right from the start, no warm-up
+    expect(liveWarmup(true)).toBe(0);
+    expect(exitEvents(cs, rsiAt(n, [10]), old, 0.5, liveWarmup(true)).map((e) => e.t)).toEqual([cs[10].t]);
   });
   it('after 9/9 sold only the moonbag is left: no Stop Hit, no Sell All, no stop / floor warning (the backtest stops there too)', () => {
     const cs = live([[0.99, 1], [1, 1.6], [1.5, 1.5], [0.4, 0.45], [0.3, 0.45]]); // closes under the floor and the stop, forming low too
