@@ -101,7 +101,8 @@ export interface ExitStatus {
 
 /**
  * The rules applied to a held trade on 15m candles (oldest first; the last one is still forming).
- * Priority when several apply: Stop Hit, then Sell All, then Sell 10% (stops before sales).
+ * Priority when several apply: Stop Hit, then Sell All, then Sell 10% (stops before sales). After 9 sales nothing
+ * is due any more: Stop Hit and Sell All sell what is left of the 9 parts, and the moonbag is never sold.
  * `earlyRsi` = also warn when the forming bar's RSI reaches 80 (Settings → Early RSI alerts).
  */
 export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number, o: { earlyRsi?: boolean } = {}): ExitStatus {
@@ -111,9 +112,10 @@ export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
   const lastClosed = n - 2;
   const lastPress = Math.max(t.entryT, ...t.soldT);
   let pending: ExitStatus['pending'] = null;
-  const st = firstStop(cs, t, stopPx);
+  // 9/9 sold: only the moonbag is left, and no rule sells it — nothing is ever due (like the backtest)
+  const st = sold < EXIT.maxSells ? firstStop(cs, t, stopPx) : null;
   if (st != null) pending = { kind: 'stop', t: st };
-  if (!pending) {
+  if (!pending && sold < EXIT.maxSells) {
     const fl = firstFloorHit(cs, t);
     if (fl != null) pending = { kind: 'sellAll', t: fl };
   }
@@ -139,7 +141,7 @@ function formingWarning(
   cs: readonly Candle[], rsi: Series, t: HeldTrade, stopPx: number, floor: number | null, pending: ExitStatus['pending'], earlyRsi: boolean,
 ): ExitWarning | null {
   const n = cs.length;
-  if (!n) return null;
+  if (!n || t.soldT.length >= EXIT.maxSells) return null; // only the moonbag is left
   const f = cs[n - 1];
   if (f.t + BAR <= t.entryT) return null;
   const base = { t: f.t, closeT: f.t + BAR, price: f.c };
@@ -261,6 +263,7 @@ export interface ExitEvent {
  */
 export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number): ExitEvent[] {
   const out: ExitEvent[] = [];
+  if (t.soldT.length >= EXIT.maxSells) return out; // 9/9 sold: only the moonbag is left
   const st = firstStop(cs, t, stopPrice(t.entry, stopFrac));
   const fl = firstFloorHit(cs, t);
   if (st != null) out.push({ kind: 'stop', t: st });

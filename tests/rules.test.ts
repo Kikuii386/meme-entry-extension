@@ -274,6 +274,15 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(f.warning).toMatchObject({ kind: 'stop', t: forming[2].t, closeT: forming[2].t + B });
     expect(exitStatus(forming, rsiAt(3, []), held(), 0.6).warning).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
   });
+  it('after 9/9 sold only the moonbag is left: no Stop Hit, no Sell All, no stop / floor warning (the backtest stops there too)', () => {
+    const cs = live([[0.99, 1], [1, 1.6], [1.5, 1.5], [0.4, 0.45], [0.3, 0.45]]); // closes under the floor and the stop, forming low too
+    const nine = held(Array.from({ length: 9 }, () => T0 + B + 60), 1.6);
+    const s = exitStatus(cs, rsiAt(5, []), nine, 0.5);
+    expect([s.pending, s.warning, s.sold]).toEqual([null, null, 9]);
+    expect(exitEvents(cs, rsiAt(5, []), nine, 0.5)).toEqual([]);
+    const eight = held(Array.from({ length: 8 }, () => T0 + B + 60), 1.6);
+    expect(exitStatus(cs, rsiAt(5, []), eight, 0.5).pending?.kind).toBe('stop'); // one part of the 9 still held
+  });
   it('a bar that closes ≤ floor is Sell All only — never also a Sell 10% for the same bar (audit: AI fixture, 16 Nov 03:30)', () => {
     // sold at 1.6 → floor 1.3; bar 2 closes 1.25 (above entry, ≤ floor) with RSI 85
     const cs = live([[0.99, 1], [1, 1.6], [1.2, 1.25], [1.2, 1.25]]);
