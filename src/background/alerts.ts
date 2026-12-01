@@ -1,4 +1,4 @@
-// One way out for every alert (v0.3 spec §7): de-duplicated by key (kept 7 days), then
+// One way out for every alert (v0.3 spec §7): de-duplicated by key (kept 14 days), then
 //  - Telegram, only on the computer with "Send alerts from this computer" on (owner, 28 Nov: presses on
 //    other computers reach it through storage and are sent from there)
 //  - Chrome notifications, only when that switch is on (off by default)
@@ -13,7 +13,8 @@ import { KEYS, loadSettings, safeSet } from './storage';
 import { loadTelegram, sendsFromHere, sendTelegram, telegramReady } from './telegram';
 import { TRADE_PREFIX } from './trades';
 
-export const SENT_KEEP_MS = 7 * 86400_000;
+/** longer than the 1000 bars of 15m (~10.4 days) a held-trade scan looks back over, or old alerts come back (audit) */
+export const SENT_KEEP_MS = 14 * 86400_000;
 
 export interface Alert {
   key: string;
@@ -39,7 +40,7 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Pure: drop keys older than 7 days. */
+/** Pure: drop keys older than 14 days. */
 export function pruneSent(sent: Record<string, number>, now: number): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, t] of Object.entries(sent)) if (typeof t === 'number' && now - t < SENT_KEEP_MS) out[k] = t;
