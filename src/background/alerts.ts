@@ -58,6 +58,12 @@ function claim(key: string, now: number): Promise<boolean> {
   });
 }
 
+/** was this key already claimed (sent) on this computer? — the close of a warned bar looks it up */
+export async function wasSent(key: string): Promise<boolean> {
+  const r = (await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent];
+  return !!r && typeof r === 'object' && key in (r as Record<string, number>);
+}
+
 export type Notifier = (title: string, body: string, ref: PairRef | undefined, key: string) => Promise<void>;
 let notifier: Notifier | null = null;
 /** the Chrome-notification sender (watchlist.ts) — set at start-up to keep the modules independent */

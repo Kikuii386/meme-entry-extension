@@ -20,6 +20,8 @@ export interface TelegramView {
 /** what the scan last saw for an open trade */
 export interface HoldState {
   pending: 'sell1' | 'sellAll' | 'stop' | null;
+  /** the forming bar reached the stop / floor / RSI 80 (v0.4.6); shown until `closeT` (unix s) */
+  warn?: { kind: 'stop' | 'floor' | 'rsi'; closeT: number } | null;
   /** last price (USD) */
   price: number;
   at: number;

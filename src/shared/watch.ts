@@ -34,6 +34,8 @@ export interface WatchItem {
   buyBelow: number | null;
   /** the last check found it fell more than 50% in 3 days (entry floor) */
   deep: boolean;
+  /** the last check found a thin pool: > 25% of the last 288 bars without trades (v0.4.6) */
+  thin?: boolean;
   /** token supply at the last scan (market cap ÷ price), to show values as market cap */
   supply: number | null;
 }
@@ -118,6 +120,7 @@ export function normalizeItem(x: unknown): WatchItem | null {
     sig: SIGS.includes(r.sig as WatchSig) ? (r.sig as WatchSig) : null,
     buyBelow: pos(r.buyBelow),
     deep: r.deep === true,
+    thin: r.thin === true,
     supply: pos(r.supply),
   };
 }
@@ -174,13 +177,13 @@ export function normalizeMeta(x: unknown): WlMeta {
 
 export const WATCH_PREFIX = 'w:';
 export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'above' | 'below' | 'setup' | 'addedAt'>;
-export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'deep' | 'supply'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'deep' | 'thin' | 'supply'>;
 
 export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
-  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, supply } = w;
+  const { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply } = w;
   return {
     def: { id, chain, pair, token, symbol, name, created, above, below, setup, addedAt },
-    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, supply },
+    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply },
   };
 }
 

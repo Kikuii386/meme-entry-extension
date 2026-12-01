@@ -127,20 +127,86 @@ export function sellAllCard(a: { name: string; barT: number; price: number; entr
 
 /**
  * <b>Stop Hit  FIONA/SOL</b>
- * <blockquote>Touched $331K (−50%)
+ * <blockquote>Closed below $331K (−50%)
  * MC <b>$318K</b>   −52%</blockquote>
  * Sell what's left, keep the last 10%
- * #FIONA
+ * 30 Nov, bar 18:15   #FIONA
+ * v0.4.6: the stop is the 15m close at or below it (was: the low touching it).
  */
-export function stopCard(a: { name: string; price: number; entry: number; stopFrac: number } & ValueOpts): Card {
+export function stopCard(a: { name: string; barT?: number | null; price: number; entry: number; stopFrac: number } & ValueOpts): Card {
   return card(lines(
     `<b>Stop Hit  ${escHtml(a.name)}</b>`,
-    `<blockquote>Touched ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`,
+    `<blockquote>Closed below ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`,
     `${label(a)} <b>${val(a.price, a)}</b>${vsEntry(a.price, a.entry)}</blockquote>`,
     KEEP_LAST,
-    footer(a.name, null),
+    footer(a.name, a.barT ?? null),
   ));
 }
+
+// ---------- two-step alerts (v0.4.6): the forming bar reached a rule, then its close decides ----------
+
+/** "Bar closes 18:30. Stop Hit if it closes below.   #FIONA" */
+const closesLine = (name: string, closeT: number, then: string) => [`Bar closes ${bkkClock(closeT)}. ${then}`, hashtag(name)].filter(Boolean).join('   ');
+
+/** price now vs entry, one decimal ("−50.2%") */
+const vsEntry1 = (price: number, entry: number) => (entry > 0 && price > 0 ? `   ${fmtSignedPct(price / entry - 1)}` : '');
+
+/**
+ * <b>Stop reached  FIONA/SOL</b>
+ * <blockquote>MC <b>$330K</b>   −50.2%
+ * Stop $331K</blockquote>
+ * Bar closes 18:30. Stop Hit if it closes below.   #FIONA
+ */
+export function stopReachedCard(a: { name: string; closeT: number; price: number; entry: number; stopFrac: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>Stop reached  ${escHtml(a.name)}</b>`,
+    `<blockquote>${label(a)} <b>${val(a.price, a)}</b>${vsEntry1(a.price, a.entry)}`,
+    `Stop ${val(stopPrice(a.entry, a.stopFrac), a)}</blockquote>`,
+    closesLine(a.name, a.closeT, 'Stop Hit if it closes below.'),
+  ));
+}
+
+/**
+ * <b>Floor reached  FIONA/SOL</b>
+ * <blockquote>MC <b>$1.29M</b>   +78.0%
+ * Floor $1.3M</blockquote>
+ * Bar closes 18:30. Sell All if it closes at or below.   #FIONA
+ */
+export function floorReachedCard(a: { name: string; closeT: number; price: number; entry: number; floor: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>Floor reached  ${escHtml(a.name)}</b>`,
+    `<blockquote>${label(a)} <b>${val(a.price, a)}</b>${vsEntry1(a.price, a.entry)}`,
+    `Floor ${val(a.floor, a)}</blockquote>`,
+    closesLine(a.name, a.closeT, 'Sell All if it closes at or below.'),
+  ));
+}
+
+/**
+ * <b>RSI 80 reached  FIONA/SOL</b>
+ * <blockquote>MC <b>$1.6M</b>   +142.0%
+ * RSI 82</blockquote>
+ * Bar closes 18:30. Sell 10% if it still closes at RSI 80 or more.   #FIONA
+ */
+export function rsiReachedCard(a: { name: string; closeT: number; price: number; entry: number; rsi: number } & ValueOpts): Card {
+  return card(lines(
+    `<b>RSI 80 reached  ${escHtml(a.name)}</b>`,
+    `<blockquote>${label(a)} <b>${val(a.price, a)}</b>${vsEntry1(a.price, a.entry)}`,
+    `RSI ${a.rsi.toFixed(0)}</blockquote>`,
+    closesLine(a.name, a.closeT, `Sell 10% if it still closes at RSI ${EXIT.sellRsi} or more.`),
+  ));
+}
+
+/** <b>Closed above stop  FIONA/SOL</b>   MC $340K, keep holding (sent silently) */
+export const stopOkCard = (name: string, price: number, v: ValueOpts): Card =>
+  card(`<b>Closed above stop  ${escHtml(name)}</b>   ${label(v)} ${val(price, v)}, keep holding`);
+
+/** <b>Closed above floor  FIONA/SOL</b>   MC $1.31M, keep holding (sent silently) */
+export const floorOkCard = (name: string, price: number, v: ValueOpts): Card =>
+  card(`<b>Closed above floor  ${escHtml(name)}</b>   ${label(v)} ${val(price, v)}, keep holding`);
+
+/** <b>RSI closed at 77  FIONA/SOL</b>   no sale (sent silently) */
+export const rsiOkCard = (name: string, rsi: number): Card =>
+  card(`<b>RSI closed at ${Number.isFinite(rsi) ? rsi.toFixed(0) : '–'}  ${escHtml(name)}</b>   no sale`);
 
 /** <b>Entered  FIONA/SOL</b>   MC $663K   Stop $331K (sent silently) */
 export const enteredCard = (name: string, entry: number, stopFrac: number, v: ValueOpts = { unit: 'price' }): Card =>

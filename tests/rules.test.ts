@@ -8,11 +8,11 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitStatus, floorPrice, simulateExits } from '../src/core/exits';
+import { EXIT, exitStatus, floorPrice, simulateExits, WARN_WORD } from '../src/core/exits';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
-import { analyzeChart, bkkClock, daySignals, dropAt } from '../src/core/strategy';
+import { analyzeChart, bkkClock, daySignals, dropAt, THIN_TEXT } from '../src/core/strategy';
 import type { CheckItem, DexPair, PoolContext } from '../src/core/types';
 import { toHeld } from '../src/shared/trades';
 import { settingsView } from '../src/sidepanel/pages/settings';
@@ -23,18 +23,20 @@ const cfg = (over: Partial<BtConfig> = {}): BtConfig => ({
   tfSec: 900, costPerLegFrac: COST, latencyBars: 0, stopFrac: 0.5, randomRuns: 50, seed: 1, ...over,
 });
 
-// ---------- exits (v0.3 spec §3) ----------
+// ---------- exits (v0.3 spec §3; every exit at the 15m close, fills at the next open — v0.4.6) ----------
 
-/** bars from [open, low, close] triples; RSI given per bar (null = not defined) */
-const mk = (rows: [number, number, number][]) => ({ o: rows.map((r) => r[0]), l: rows.map((r) => r[1]), c: rows.map((r) => r[2]) });
+/** bars from [open, low, close] triples (all with trades unless `v` is given); RSI given per bar */
+const mk = (rows: [number, number, number][], v?: number[]) => ({ o: rows.map((r) => r[0]), l: rows.map((r) => r[1]), c: rows.map((r) => r[2]), ...(v ? { v } : {}) });
 const flat = (n: number, px = 1): [number, number, number][] => Array.from({ length: n }, () => [px, px * 0.99, px]);
-const sim = (rows: [number, number, number][], rsi: (number | null)[], stopFrac = 0.5) =>
-  simulateExits(mk(rows), rsi, 0, rows[0][0], stopFrac, rows.length - 1);
+/** closes rising 1% a bar above the entry (1.00) */
+const rising = (n: number): [number, number, number][] => Array.from({ length: n }, (_, i) => [1 + i * 0.01, 0.99, 1 + i * 0.01]);
+const sim = (rows: [number, number, number][], rsi: (number | null)[], stopFrac = 0.5, v?: number[]) =>
+  simulateExits(mk(rows, v), rsi, 0, rows[0][0], stopFrac, rows.length - 1);
 const kinds = (legs: { reason: string }[]) => legs.map((x) => x.reason);
 const total = (legs: { frac: number }[]) => legs.reduce((a, x) => a + x.frac, 0);
 
 describe('rule: exit constants', () => {
-  it('RSI(14) > 80 sells one part of ten, at most 9 parts; the 10th is the moonbag', () => {
+  it('RSI(14) ≥ 80 sells one part of ten, at most 9 parts; the 10th is the moonbag', () => {
     expect(EXIT).toEqual({ sellRsi: 80, maxSells: 9, parts: 10 });
   });
   it('stop is −50% by default, settable 10–90%; nothing else about exits is a setting', () => {
@@ -44,13 +46,13 @@ describe('rule: exit constants', () => {
     expect(normalizeSettings({ stopPct: 95 }).stopPct).toBe(90);
     expect(normalizeSettings({ stopPct: 'x' }).stopPct).toBe(50);
     const keys = Object.keys(normalizeSettings({ strategy: { ladder: [], trailAtrMult: 3 }, tf: '5m' }));
-    expect(keys.sort()).toEqual(['chromeNotify', 'costPerLegPct', 'displayUnit', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct', 'theme']);
+    expect(keys.sort()).toEqual(['chromeNotify', 'costPerLegPct', 'displayUnit', 'earlyRsi', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct', 'theme']);
   });
 });
 
-describe('rule: Sell 1/10 on every closed bar with RSI > 80, at most 9 (backtest)', () => {
-  it('each RSI > 80 bar is one sale, filled at the next open; the 10th RSI bar sells nothing', () => {
-    const rows = flat(14).map((_r, i) => [1 + i * 0.01, 0.99, 1 + i * 0.01] as [number, number, number]);
+describe('rule: Sell 1/10 on a closed bar with RSI ≥ 80 above entry, at most 9 (backtest)', () => {
+  it('each sale bar is one sale, filled at the next open; the 10th RSI bar sells nothing', () => {
+    const rows = rising(14);
     const rsi = [null, ...Array(12).fill(85), 50];
     const t = sim(rows, rsi);
     const sells = t.legs.filter((x) => x.reason === 'sell');
@@ -60,13 +62,24 @@ describe('rule: Sell 1/10 on every closed bar with RSI > 80, at most 9 (backtest
     expect(sells.every((x) => Math.abs(x.frac - 0.1) < 1e-12)).toBe(true);
     expect(t.open).toBe(false);
   });
-  it('RSI exactly 80 is not a sale (strictly above)', () => {
-    const t = sim(flat(6), [null, 80, 80, 80.0001, 50, 50]);
-    expect(kinds(t.legs).filter((k) => k === 'sell')).toHaveLength(1);
+  it('RSI exactly 80 above entry sells; 79.99 does not', () => {
+    const t = sim(rising(6), [null, 79.99, 80, 50, 50, 50]);
+    expect(t.legs.filter((x) => x.reason === 'sell').map((x) => x.idx)).toEqual([3]);
+  });
+  it('RSI 85 at or below entry does not sell', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.9, 0.95], [0.95, 0.94, 1.0], [1.0, 0.99, 0.98], [0.98, 0.97, 0.98]], [null, 85, 85, 90, null]);
+    expect(kinds(t.legs)).toEqual(['eod', 'moonbag']); // closes 0.95, 1.00 (= entry), 0.98: none above entry
+  });
+  it('frozen RSI on filled bars gives no sell (a bar without trades is never the signal)', () => {
+    // bars 2–4 are filled (no trades): flat at the last close, RSI stays where it was
+    const rows: [number, number, number][] = [[1, 0.99, 1], [1, 0.99, 1.2], [1.2, 1.2, 1.2], [1.2, 1.2, 1.2], [1.2, 1.2, 1.2], [1.2, 1.19, 1.2]];
+    const t = sim(rows, [null, 79, 85, 85, 85, 70], 0.5, [5, 5, 0, 0, 0, 5]);
+    expect(kinds(t.legs)).toEqual(['eod', 'moonbag']);
+    expect(sim(rows, [null, 79, 85, 85, 85, 70]).legs.filter((x) => x.reason === 'sell').length).toBeGreaterThan(0); // the same bars with trades would sell
   });
   it('the moonbag is never sold by any rule: always 1/10 at the last close, positions add up to 100%', () => {
     const cases = [
-      sim(flat(14), [null, ...Array(13).fill(90)]), // nine sales
+      sim(rising(14), [null, ...Array(13).fill(90)]), // nine sales
       sim([[1, 0.99, 1], [1, 0.4, 0.45], [0.45, 0.4, 0.42]], [null, null, null]), // stop
       sim([[1, 0.99, 1], [1, 0.99, 1.1], [1.1, 0.98, 0.99], [0.99, 0.98, 0.99], [1, 1, 1]], [null, 85, null, null, null]), // floor
       sim(flat(5), [null, null, null, null, null]), // nothing
@@ -89,12 +102,12 @@ describe('rule: floor = half of the first gain, never below entry (owner, 30 Nov
     expect(floorPrice(1, undefined)).toBe(1);
     expect(floorPrice(1, NaN)).toBe(1);
   });
-  it('backtest: the floor comes from the close of the first RSI > 80 bar; close 1.31 holds, close 1.30 → Sell All at the next open; a later higher sale does not move it', () => {
+  it('backtest: the floor uses the first sale FILL (next open) and never moves; close 1.31 holds, 1.30 → Sell All at the next open', () => {
     const rows: [number, number, number][] = [
       [1, 0.99, 1], // entry at this open
-      [1, 0.99, 1.6], // RSI 85, close 1.6 → floor 1.3
-      [1.6, 1.5, 2.0], // sale 1 at 1.6; RSI 85 again, close 2.0 (floor stays 1.3)
-      [2.0, 1.3, 1.31], // sale 2 at 2.0; close 1.31 > floor → hold
+      [1, 0.99, 1.7], // RSI 85, close 1.7 → sale at the next open
+      [1.6, 1.5, 2.0], // sale 1 filled at 1.6 → floor 1.3 (not 1.35 from the 1.7 close); RSI 85 again
+      [2.0, 1.3, 1.31], // sale 2 at 2.0 (floor stays 1.3); close 1.31 > floor → hold
       [1.31, 1.29, 1.3], // close 1.30 ≤ floor
       [1.29, 1.28, 1.29], // Sell All at this open
       [1.29, 1.28, 1.29],
@@ -104,10 +117,12 @@ describe('rule: floor = half of the first gain, never below entry (owner, 30 Nov
     expect(t.legs.map((x) => [x.idx, x.px])).toEqual([[2, 1.6], [3, 2.0], [5, 1.29], [6, 1.29]]);
     expect(t.legs[2].frac).toBeCloseTo(0.7, 12);
   });
-  it('backtest: a first RSI bar that closes below entry leaves the floor at entry', () => {
-    const t = sim([[1, 0.99, 1], [1, 0.9, 0.95], [0.95, 0.94, 1.0], [1.0, 0.99, 1.01], [1.01, 1, 1.01]], [null, 85, null, null, null]);
-    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']); // close 1.00 ≤ entry at bar 2 → open of bar 3
-    expect(t.legs[1]).toMatchObject({ idx: 3, px: 1.0 });
+  it('backtest: a first sale filled at or below entry leaves the floor at entry', () => {
+    // RSI bar closes 1.05 (> entry), the next open gaps down to 0.98 → floor = entry 1.0; close 0.99 ≤ 1.0 → Sell All
+    const t = sim([[1, 0.99, 1], [1, 0.99, 1.05], [0.98, 0.97, 0.99], [0.99, 0.98, 0.99], [0.99, 0.98, 0.99]], [null, 85, null, null, null]);
+    expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+    expect(t.legs[0]).toMatchObject({ idx: 2, px: 0.98 });
+    expect(t.legs[1]).toMatchObject({ idx: 3, px: 0.99 });
   });
 });
 
@@ -117,7 +132,7 @@ describe('rule: Sell All at the floor only after at least one sale (backtest)', 
     expect(kinds(t.legs)).toEqual(['eod', 'moonbag']);
   });
   it('after one sale, a close ≤ floor sells the rest of the 9 parts at the next open', () => {
-    // first RSI bar closes 1.2 → floor 1.1; bar 2 closes 1.15 (holds), bar 3 closes 1.08 ≤ 1.1
+    // RSI bar closes 1.2 → sale filled at 1.2 → floor 1.1; bar 2 closes 1.15 (holds), bar 3 closes 1.08 ≤ 1.1
     const rows: [number, number, number][] = [[1, 0.99, 1], [1, 0.99, 1.2], [1.2, 1.1, 1.15], [1.15, 1.05, 1.08], [1.07, 1.06, 1.07], [1.07, 1.06, 1.07]];
     const t = sim(rows, [null, 85, null, null, null, null]);
     expect(kinds(t.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
@@ -126,27 +141,38 @@ describe('rule: Sell All at the floor only after at least one sale (backtest)', 
   });
 });
 
-describe('rule: stop at entry × (1 − stop) on the bar low, no waiting for the close (backtest)', () => {
-  it('a low touching −50% sells the rest at the stop price even if the bar closes higher', () => {
-    const t = sim([[1, 0.99, 1], [1, 0.5, 0.9], [0.9, 0.89, 0.9]], [null, null, null]);
+describe('rule: stop = a 15m CLOSE at or below entry × (1 − stop), filled at the next open (backtest)', () => {
+  it('a wick to −60% that closes at −40% is not a stop', () => {
+    expect(kinds(sim([[1, 0.99, 1], [1, 0.4, 0.6], [0.6, 0.59, 0.6], [0.6, 0.59, 0.6]], [null, null, null, null]).legs)).toEqual(['eod', 'moonbag']);
+  });
+  it('a close at −50% is a stop: the rest sells at the next open', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.45, 0.5], [0.52, 0.5, 0.55], [0.55, 0.54, 0.55]], [null, null, null, null]);
     expect(kinds(t.legs)).toEqual(['stop', 'moonbag']);
-    expect(t.legs[0]).toMatchObject({ idx: 1, px: 0.5 });
+    expect(t.legs[0]).toMatchObject({ idx: 2, px: 0.52 });
     expect(t.legs[0].frac).toBeCloseTo(0.9, 12);
   });
-  it('a low just above the stop does not trigger it', () => {
-    expect(kinds(sim([[1, 0.99, 1], [1, 0.5001, 0.9], [0.9, 0.89, 0.9]], [null, null, null]).legs)).toEqual(['eod', 'moonbag']);
+  it('a close just above the stop is not', () => {
+    expect(kinds(sim([[1, 0.99, 1], [1, 0.3, 0.5001], [0.5, 0.49, 0.6], [0.6, 0.59, 0.6]], [null, null, null, null]).legs)).toEqual(['eod', 'moonbag']);
   });
-  it('a gap through the stop fills at the open', () => {
-    const t = sim([[1, 0.99, 1], [0.4, 0.35, 0.38], [0.38, 0.37, 0.38]], [null, null, null]);
-    expect(t.legs[0]).toMatchObject({ reason: 'gap', px: 0.4 });
+  it('a gap at the next open fills there (below the stop)', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.45, 0.48], [0.3, 0.25, 0.28], [0.28, 0.27, 0.28]], [null, null, null, null]);
+    expect(t.legs[0]).toMatchObject({ reason: 'stop', idx: 2, px: 0.3 });
   });
-  it('the stop is checked before the bar\'s RSI sale', () => {
-    const t = sim([[1, 0.99, 1], [1, 0.45, 1.3], [1.3, 1.2, 1.3]], [null, 95, null]);
+  it('the stop is checked before the bar\'s RSI sale (a close below the stop is never above entry anyway)', () => {
+    const t = sim([[1, 0.99, 1], [1, 0.45, 0.49], [0.5, 0.49, 0.5], [0.5, 0.49, 0.5]], [null, 95, null, null]);
     expect(kinds(t.legs)).toEqual(['stop', 'moonbag']);
   });
   it('a different stop setting moves the stop', () => {
-    const t = sim([[1, 0.99, 1], [1, 0.79, 0.9], [0.9, 0.89, 0.9]], [null, null, null], 0.2);
-    expect(t.legs[0]).toMatchObject({ reason: 'stop', px: 0.8 });
+    const t = sim([[1, 0.99, 1], [1, 0.75, 0.8], [0.79, 0.78, 0.79], [0.79, 0.78, 0.79]], [null, null, null, null], 0.2);
+    expect(t.legs[0]).toMatchObject({ reason: 'stop', idx: 2, px: 0.79 });
+  });
+  it('every backtest exit fills at the next bar\'s open: sale, Sell All and stop', () => {
+    const sale = sim([[1, 0.99, 1], [1, 0.99, 1.3], [1.25, 1.2, 1.3], [1.3, 1.29, 1.3]], [null, 85, null, null]);
+    expect(sale.legs[0]).toMatchObject({ reason: 'sell', idx: 2, px: 1.25 });
+    const all = sim([[1, 0.99, 1], [1, 0.99, 1.3], [1.25, 1.0, 1.05], [1.04, 1.0, 1.05], [1.05, 1, 1.05]], [null, 85, null, null, null]);
+    expect(all.legs[1]).toMatchObject({ reason: 'sellAll', idx: 3, px: 1.04 }); // floor 1.125 from the 1.25 fill
+    const stop = sim([[1, 0.99, 1], [1, 0.4, 0.45], [0.47, 0.4, 0.42], [0.42, 0.4, 0.42]], [null, null, null, null]);
+    expect(stop.legs[0]).toMatchObject({ reason: 'stop', idx: 2, px: 0.47 });
   });
 });
 
@@ -156,16 +182,24 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
   /** 15m candles from [low, close] pairs; the last one is forming */
   const live = (rows: [number, number][]) => rows.map(([l, c], i) => ({ t: T0 + i * B, o: c, h: c, l, c, v: 1 }));
   const held = (soldT: number[] = [], firstSalePx?: number) => ({ entry: 1, entryT: T0 + 30, soldT, ...(firstSalePx ? { firstSalePx } : {}) });
-  const rsiAt = (n: number, hot: number[]) => Array.from({ length: n }, (_, i) => (hot.includes(i) ? 85 : 50));
+  const rsiAt = (n: number, hot: number[], hotRsi = 85) => Array.from({ length: n }, (_, i) => (hot.includes(i) ? hotRsi : 50));
 
-  it('Sell 1/10: an RSI > 80 bar that closed after the last press; several before a press still show one Sell 1/10', () => {
+  it('Sell 1/10: a sale bar that closed after the last press; several before a press still show one Sell 1/10', () => {
     const cs = live([[0.99, 1], [1, 1.2], [1.1, 1.3], [1.2, 1.4], [1.3, 1.4]]);
     const s = exitStatus(cs, rsiAt(5, [1, 2, 3]), held(), 0.5);
     expect(s.pending).toMatchObject({ kind: 'sell1', t: cs[1].t, rsi: 85 });
     // pressed Sold during bar 4: bars 1–3 closed before the press → nothing pending
     expect(exitStatus(cs, rsiAt(5, [1, 2, 3]), held([cs[4].t + 60]), 0.5).pending).toBeNull();
-    // pressed during bar 3: bar 3 closes after the press with RSI > 80 → a new Sell 1/10
+    // pressed during bar 3: bar 3 closes after the press with RSI ≥ 80 → a new Sell 1/10
     expect(exitStatus(cs, rsiAt(5, [1, 2, 3]), held([cs[3].t + 60]), 0.5).pending).toMatchObject({ kind: 'sell1', t: cs[3].t });
+  });
+  it('live: RSI exactly 80 above entry is a sale; RSI 85 at or below entry is not; a bar without trades is not', () => {
+    const cs = live([[0.99, 1], [1, 1.2], [1.1, 1.3]]);
+    expect(exitStatus(cs, rsiAt(3, [1], 80), held(), 0.5).pending).toMatchObject({ kind: 'sell1', t: cs[1].t, rsi: 80 });
+    const low = live([[0.99, 1], [0.9, 1.0], [0.9, 0.95], [0.9, 1.1]]);
+    expect(exitStatus(low, rsiAt(4, [1, 2]), held(), 0.5).pending).toBeNull();
+    const filled = live([[0.99, 1], [1, 1.2], [1.1, 1.3]]).map((x, i) => (i === 1 ? { ...x, v: 0 } : x));
+    expect(exitStatus(filled, rsiAt(3, [1]), held(), 0.5).pending).toBeNull();
   });
   it('the forming bar\'s RSI never counts (closed bars only)', () => {
     const cs = live([[0.99, 1], [1, 1.1], [1, 1.2]]);
@@ -200,11 +234,27 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(s2.floor).toBeCloseTo(1.3, 12);
     expect(s2.pending).toMatchObject({ kind: 'sellAll', t: cs[3].t });
   });
-  it('Stop Hit on the low, the forming bar included, and it stays until Closed; it outranks the others', () => {
-    const cs = live([[0.99, 1], [1.1, 1.3], [0.49, 1.2]]);
-    expect(exitStatus(cs, rsiAt(3, [1]), held([T0 + 60]), 0.5).pending).toMatchObject({ kind: 'stop', t: cs[2].t });
-    expect(exitStatus(live([[0.99, 1], [0.5, 0.9], [0.9, 1.2], [1.2, 1.3]]), rsiAt(4, []), held(), 0.5).pending?.kind).toBe('stop');
-    expect(exitStatus(cs, rsiAt(3, []), held(), 0.6).pending).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
+  it('Stop Hit on a CLOSE ≤ stop (closed bars only), it stays until Closed and outranks the others; a wick below is only a warning', () => {
+    const wick = live([[0.99, 1], [0.4, 0.6], [0.6, 0.7]]); // bar 1 wicks to −60%, closes −40%
+    expect(exitStatus(wick, rsiAt(3, []), held(), 0.5).pending).toBeNull();
+    const closed = live([[0.99, 1], [0.45, 0.5], [0.9, 1.2], [1.2, 1.3]]); // bar 1 closes at −50%
+    expect(exitStatus(closed, rsiAt(4, [2]), held([T0 + 60]), 0.5).pending).toMatchObject({ kind: 'stop', t: closed[1].t });
+    const forming = live([[0.99, 1], [1.1, 1.3], [0.49, 0.6]]); // the forming bar is below the stop: not yet a stop
+    const f = exitStatus(forming, rsiAt(3, [1]), held(), 0.5);
+    expect(f.pending).toMatchObject({ kind: 'sell1' });
+    expect(f.warning).toMatchObject({ kind: 'stop', t: forming[2].t, closeT: forming[2].t + B });
+    expect(exitStatus(forming, rsiAt(3, []), held(), 0.6).warning).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
+  });
+  it('warnings from the forming bar: floor after a sale, RSI 80 only when switched on and above entry; none once the stop is due', () => {
+    const floorW = live([[0.99, 1], [1, 1.6], [1.29, 1.4]]); // floor 1.3, forming low 1.29
+    expect(exitStatus(floorW, rsiAt(3, []), held([T0 + B + 60], 1.6), 0.5).warning).toMatchObject({ kind: 'floor' });
+    const hot = live([[0.99, 1], [1, 1.1], [1.1, 1.3]]);
+    expect(exitStatus(hot, rsiAt(3, [2], 82), held(), 0.5).warning).toBeNull(); // off by default
+    expect(exitStatus(hot, rsiAt(3, [2], 82), held(), 0.5, { earlyRsi: true }).warning).toMatchObject({ kind: 'rsi', rsi: 82, price: 1.3 });
+    const under = live([[0.99, 1], [1, 1.1], [0.9, 0.95]]);
+    expect(exitStatus(under, rsiAt(3, [2], 82), held(), 0.5, { earlyRsi: true }).warning).toBeNull(); // price ≤ entry
+    const due = live([[0.99, 1], [0.45, 0.5], [0.4, 0.45]]);
+    expect(exitStatus(due, rsiAt(3, []), held(), 0.5).warning).toBeNull(); // Stop Hit already due
   });
 });
 
@@ -304,7 +354,7 @@ describe('rule: card, button and switch copy — no emoji, no ALL-CAPS, no middl
     const words = [
       ...Object.values(VERDICT).map((v) => v.word), ...Object.values(PENDING).map((v) => v.word), ...Object.values(ACTION_LABEL),
       ...TOGGLE_ROWS.map(([, l]) => l), 'Buy below', 'Entry price', '3d / 24h', 'Stop', 'Floor', 'Next sell', 'Sell 10%', 'Safety', 'Passed',
-      'RSI > 80', 'Drop 15m', 'Watching full', 'Confirm', 'Cancel', 'On', 'Off',
+      'RSI ≥ 80', 'Drop 15m', 'Watching full', 'Confirm', 'Cancel', 'On', 'Off', ...Object.values(WARN_WORD), THIN_TEXT,
     ];
     for (const w of words) {
       expect(w).not.toMatch(/\p{Extended_Pictographic}/u);

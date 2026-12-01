@@ -4,10 +4,10 @@
 // Summary: trades, mean, median, % winners, total profit ÷ total loss, mean without the 5 best trades.
 //
 // Execution model
-//  - entry: the Drop 15m signal of each Asia/Bangkok day (first qualifying closed bar) → fill at the
-//    open of bar i + 1 + latencyBars
-//  - exits: see simulateExits — rule signals on a closed bar fill at the next open; the stop is
-//    checked intrabar first and fills at the stop, or at the open when the bar gaps through it
+//  - entry: the Drop 15m signal of each Asia/Bangkok day (first qualifying closed bar with real trades,
+//    not in a thin stretch) → fill at the open of bar i + 1 + latencyBars
+//  - exits: see simulateExits — every exit (Sell 10%, Floor, Stop) is decided at a close and fills at
+//    the next bar's open (v0.4.6)
 //  - every day's signal is its own trade (trades may overlap): the moonbag is never sold by a rule,
 //    so "one position at a time" would allow one trade per coin
 //  - a fixed cost per leg (fee + base slippage) — no size-dependent slippage, results in % only
@@ -16,7 +16,7 @@ import { sanitizeCandles } from './candles';
 import { simulateExits, type ExitReason, type Leg } from './exits';
 import { mean, rsiArr } from './indicators';
 import { ENTRY } from './settings';
-import { bkkDay, bkkDayStart, daySignals } from './strategy';
+import { bkkDay, bkkDayStart, canSignal, daySignals, isThin, THIN } from './strategy';
 import type { Candle } from './types';
 
 export interface BtConfig {
@@ -108,6 +108,8 @@ export interface BacktestReport {
   random: RandomBaseline | null;
   verdict: string;
   warnings: string[];
+  /** no-trade bars (v0.4.6): their share of the data, and how many bars the thin-pool rule kept from a signal */
+  thin?: { noTradePct: number; thinBars: number };
 }
 
 // ---------- helpers ----------
@@ -163,8 +165,8 @@ export function stats(all: Trade[]): BtStats {
 interface Bars {
   t: number[];
   o: number[];
-  l: number[];
   c: number[];
+  v: number[];
 }
 
 /** a trade for every signal bar; signals whose fill bar is not a closed bar are skipped */
@@ -206,23 +208,26 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const { candles: cs, quality } = sanitizeCandles(raw, cfg.tfSec, BT_MAX_BARS);
   const n = cs.length;
   const c = cfg.costPerLegFrac;
-  const bars: Bars = { t: cs.map((x) => x.t), o: cs.map((x) => x.o), l: cs.map((x) => x.l), c: cs.map((x) => x.c) };
+  const bars: Bars = { t: cs.map((x) => x.t), o: cs.map((x) => x.o), c: cs.map((x) => x.c), v: cs.map((x) => x.v) };
   const rsi = rsiArr(bars.c, 14);
-  const signals = daySignals(bars.t, bars.c, n - 2);
+  const signals = daySignals(bars.t, bars.c, n - 2, ENTRY, bars.v);
   const main = tradesFor(bars, rsi, signals, cfg);
   const results: BtResult[] = [
-    { key: 'drop', short: 'Drop 15m ★', name: 'Drop 15m + ขาย 10% ที่ RSI > 80 + floor + stop + moonbag', stats: stats(main), trades: main },
+    { key: 'drop', short: 'Drop 15m ★', name: 'Drop 15m + ขาย 10% ที่ RSI ≥ 80 + floor + stop + moonbag', stats: stats(main), trades: main },
   ];
 
-  // baseline: one random closed bar of every day that could have had a signal, the same exits
+  // baseline: one random closed bar of every day that could have had a signal, the same exits — only bars
+  // the strategy could also have used (real trades, not thin)
   let random: RandomBaseline | null = null;
-  const days = dayBars(bars.t, n - 2);
+  const days = dayBars(bars.t, n - 2)
+    .map(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k).filter((i) => canSignal(bars.v, i)))
+    .filter((d) => d.length);
   if (days.length) {
     const runs = cfg.randomRuns ?? 200;
     const next = rng(cfg.seed ?? 42);
     const avgs: number[] = [];
     for (let k = 0; k < runs; k++) {
-      const picks = days.map(([a, b]) => a + Math.floor(next() * (b - a + 1)));
+      const picks = days.map((d) => d[Math.floor(next() * d.length)]);
       const tr = tradesFor(bars, rsi, picks, cfg);
       if (tr.length) avgs.push(stats(tr).avgPct);
     }
@@ -245,6 +250,12 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   ];
   if (quality.filled) warnings.push(`เติมแท่งที่ขาด (ไม่มีการเทรด) ${quality.filled} แท่ง เป็นแท่งราคาเดิม volume 0`);
   if (quality.dropped) warnings.push(`ตัดแท่งที่ข้อมูลผิด ${quality.dropped} แท่ง`);
+  let noTrade = 0, thinBars = 0;
+  for (let i = 0; i <= n - 2; i++) {
+    if (!(bars.v[i] > 0)) noTrade++;
+    if (i >= THIN.bars - 1 && isThin(bars.v, i)) thinBars++;
+  }
+  const thin = { noTradePct: n > 1 ? (noTrade / (n - 1)) * 100 : 0, thinBars };
   const L = results[0].stats;
   let verdict: string;
   if (L.trades === 0) verdict = 'ไม่มีสัญญาณในช่วงข้อมูลนี้ — สรุปอะไรไม่ได้';
@@ -253,5 +264,5 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   else if (random && random.beatShare != null && random.beatShare > 0.1) verdict = 'กำไรเฉลี่ยเป็นบวก แต่เข้าวันละครั้งแบบไม่มีเงื่อนไขทำได้ใกล้เคียง — ยังไม่เห็น edge จากจุดเข้า';
   else verdict = 'กำไรเฉลี่ยเป็นบวกและชนะการเข้าวันละครั้งแบบไม่มีเงื่อนไข — ยังต้องยืนยันบนหลายเหรียญรวมเหรียญที่ตายแล้ว';
 
-  return { bars: n, from: cs[0]?.t ?? 0, to: cs[n - 1]?.t ?? 0, tfSec: cfg.tfSec, legCostPct: c * 100, results, random, verdict, warnings };
+  return { bars: n, from: cs[0]?.t ?? 0, to: cs[n - 1]?.t ?? 0, tfSec: cfg.tfSec, legCostPct: c * 100, results, random, verdict, warnings, thin };
 }

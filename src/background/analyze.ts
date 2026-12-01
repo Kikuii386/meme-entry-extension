@@ -123,7 +123,7 @@ export async function runFull(
   let exit: ExitStatus | null = null;
   if (held && candles.length) {
     const { candles: clean } = sanitizeCandles(candles, 900);
-    exit = exitStatus(clean, rsiArr(clean.map((x) => x.c), 14), toHeld(held), stopFrac);
+    exit = exitStatus(clean, rsiArr(clean.map((x) => x.c), 14), toHeld(held), stopFrac, { earlyRsi: settings.earlyRsi });
   }
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,

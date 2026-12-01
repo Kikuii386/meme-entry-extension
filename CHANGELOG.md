@@ -3,6 +3,19 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.6] — 2026-12-01
+
+### เปลี่ยน — กฎออกตามที่เจ้าของหมายถึง + แจ้งเตือน 2 จังหวะ + pool ซื้อขายบาง
+Backtest 1 ธ.ค. (94 pool, เติมแท่งไม่มีการเทรดแบบเดียวกับ extension): ไม้กำไร 46.6% → 54.8%, median −1.2% → +1.7%
+- **pool ซื้อขายบาง:** แท่งไม่มีการเทรดเกิน 25% ของ 288 แท่ง 15m ล่าสุด → ไม่มี Entry ทุกที่ (การ์ด `Wait` `Thin trading`, ลูกศร, แจ้งเตือน, Watching ท้าย Waiting `Thin trading`, backtest + หมายเหตุ `Thin trading: N% of bars had no trades`) · แทนกฎเดิม "ขาดช่วง > 25% → Incomplete data"
+- **แท่งสัญญาณต้องมีการเทรดจริง** (volume > 0, ไม่ใช่แท่งเติม) ทั้ง Drop entry และ RSI sale · RSI ยังคำนวณบนซีรีส์ที่เติมแล้ว
+- **ทุกทางออกตัดสินตอนแท่ง 15m ปิด:** Sell 10% = RSI **≥ 80** (เดิม > 80) **และ** ราคาปิด > ราคาเข้า · Floor เหมือนเดิม · **Stop = ราคาปิด ≤ stop** (เดิม low แตะ)
+- **Backtest:** ทุกทางออกเข้าที่ราคาเปิดแท่งถัดไป (เดิม stop เข้าที่ราคา stop ระหว่างแท่ง) · floor จากราคาขายครั้งแรกที่ได้จริง · ตัวเทียบสุ่มใช้เฉพาะแท่งที่กลยุทธ์ใช้ได้
+- **แจ้งเตือน 2 จังหวะ** สำหรับไม้ Holding (สแกนทุกรอบ priority high จากแท่งที่ยังไม่ปิด): `Stop reached` / `Floor reached` (เปิดเสมอ) · `RSI 80 reached` (Settings → Telegram `Early RSI alerts`, ปิดไว้ก่อน, sync) → แท่งปิดเข้ากฎ = `Stop Hit` / `Sell All` / `Sell 10%` · ไม่เข้า = `Closed above stop … keep holding` / `Closed above floor …` / `RSI closed at 77  no sale` แบบเงียบ · กันซ้ำต่อแท่งต่อชนิด
+- Stop Hit: `Closed below $331K (−50%)` (เดิม `Touched`) พร้อมเวลาแท่ง
+- side panel Holding และการ์ดบน Dexscreener: บรรทัด ochre `Stop reached, closes 18:30` ระหว่างที่แท่งยังไม่ปิด
+- อัปเดตคำอธิบายใน `src/core/exits.ts`, spec §2/§3/§7, README, หน้า About
+
 ## [0.4.5] — 2026-12-01
 
 ### เปลี่ยน — Backtest อ่านแท่ง 15m ~30 วันจากกราฟ Dexscreener (เร็ว ไม่ใช้โควตา GeckoTerminal)

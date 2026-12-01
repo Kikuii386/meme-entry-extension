@@ -6,6 +6,7 @@ import type { CheckItem, Verdict } from './types';
  * Verdict priority (v0.3 spec §1–2):
  *  ❌ any filter fail → overrides everything
  *  ⏳ no / insufficient / stale chart
+ *  ⏳ thin pool: > 25% of the last 288 bars had no trades (v0.4.6)
  *  ✅ the last closed 15m bar meets the Drop condition and nothing is missing
  *  🟡 the same with ❔ data (missing filter data or thin candles) — the overlay shows Incomplete data
  *  ⏳ fell more than 50% in 3 days (entry floor) — no entry
@@ -22,6 +23,9 @@ export function decide(safety: CheckItem[], chart: ChartAnalysis | null): Verdic
   }
   if (chart.stale) {
     return { cls: 'wait', title: '⏳ ไม่มีการเทรดช่วงหลัง', sub: `แท่งเทียนล่าสุดเมื่อ ~${chart.staleMin} นาทีที่แล้ว` };
+  }
+  if (chart.thin) {
+    return { cls: 'wait', title: '⏳ ซื้อขายบาง', sub: `ไม่มีการเทรด ${Math.round((chart.noTradeShare ?? 0) * 100)}% ของแท่ง 15m ใน 3 วันล่าสุด (เกิน 25%) — ไม่เข้า` };
   }
   const d = chart.drop;
   if (chart.entry && d) {
