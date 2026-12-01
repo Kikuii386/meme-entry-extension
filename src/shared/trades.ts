@@ -70,6 +70,39 @@ export const toHeld = (t: UserTrade): HeldTrade => ({
 export const samePair = (t: { chain: string; pair: string }, chain: string, pair: string) =>
   t.chain === chain && t.pair.toLowerCase() === pair.toLowerCase();
 
+/** the silent "Sold n/9" confirmation key: with the press time, so Undo then Sold again is confirmed again (owner, 1 Dec) */
+export const soldAlertKey = (t: { pair: string; id: string }, n: number, at: number) => `${t.pair}|${t.id}|sold${n}|${at}`;
+
+/**
+ * One open trade per pair (owner, 1 Dec). Two computers pressing Entered within seconds both write a trade before
+ * sync shows them the other one: the earlier press is kept (entry, time, id) and the later trade's Sold presses
+ * are added to it (by press time, at most 9). Pure: `merges` says what to write and what to remove.
+ */
+export function mergeOpenTrades(list: readonly UserTrade[]): { trades: UserTrade[]; merges: { keep: UserTrade; drop: UserTrade[] }[] } {
+  const groups = new Map<string, UserTrade[]>();
+  for (const t of list) {
+    const k = `${t.chain}|${t.pair.toLowerCase()}`;
+    groups.set(k, [...(groups.get(k) ?? []), t]);
+  }
+  const trades: UserTrade[] = [];
+  const merges: { keep: UserTrade; drop: UserTrade[] }[] = [];
+  for (const g of groups.values()) {
+    const sorted = g.slice().sort((a, b) => a.entryT - b.entryT || (a.id < b.id ? -1 : 1));
+    const [first, ...rest] = sorted;
+    if (!rest.length) {
+      trades.push(first);
+      continue;
+    }
+    const byT = new Map<number, SoldPress>();
+    for (const t of sorted) for (const s of t.sold) if (!byT.has(s.t)) byT.set(s.t, s);
+    const sold = [...byT.values()].sort((a, b) => a.t - b.t).slice(0, EXIT.maxSells);
+    const keep = { ...first, sold, undo: sold.length === first.sold.length ? first.undo : null };
+    trades.push(keep);
+    merges.push({ keep, drop: rest });
+  }
+  return { trades: trades.sort((a, b) => a.entryT - b.entryT), merges };
+}
+
 const pos = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 

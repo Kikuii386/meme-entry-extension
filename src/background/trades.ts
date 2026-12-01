@@ -3,8 +3,9 @@
 // Every press goes through here (one writer per computer, serialised), so two quick presses can't lose one.
 // Two computers pressing at once: the last write wins (chrome.storage.sync).
 
+import { logError } from './errlog';
 import {
-  fromCompact, mergeHistory, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEntered, pressSold, pressUndo, RECENT_MAX,
+  fromCompact, mergeHistory, mergeOpenTrades, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEntered, pressSold, pressUndo, RECENT_MAX,
   RECENT_PREFIX, samePair, toCompact, type ClosedTrade, type PressResult, type UserTrade,
 } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
@@ -20,7 +21,7 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-export async function openTrades(): Promise<UserTrade[]> {
+async function storedTrades(): Promise<UserTrade[]> {
   const all = (await area().get(null)) as Record<string, unknown>;
   const out: UserTrade[] = [];
   for (const [k, v] of Object.entries(all)) {
@@ -29,6 +30,28 @@ export async function openTrades(): Promise<UserTrade[]> {
     if (t && `${TRADE_PREFIX}${t.id}` === k) out.push(t);
   }
   return out.sort((a, b) => a.entryT - b.entryT);
+}
+
+/** the open trades, one per pair (two trades on one pair from two computers are shown merged — see mergeOpenTrades) */
+export async function openTrades(): Promise<UserTrade[]> {
+  return mergeOpenTrades(await storedTrades()).trades;
+}
+
+/**
+ * Two computers pressed Entered on the same pair within seconds (owner, 1 Dec): keep the first press, add the other
+ * trade's Sold presses to it, remove the other trade, and note it in Diagnostics. Run when trades change in sync;
+ * every computer computes the same result, so doing it twice is harmless.
+ */
+export function persistTradeMerges(): Promise<number> {
+  return locked(async () => {
+    const { merges } = mergeOpenTrades(await storedTrades());
+    for (const m of merges) {
+      await syncSet({ [`${TRADE_PREFIX}${m.keep.id}`]: m.keep });
+      await area().remove(m.drop.map((t) => `${TRADE_PREFIX}${t.id}`));
+      void logError('trades', `Two open trades on ${m.keep.symbol} (Entered on two computers): kept the first press`, `${m.drop.length} merged`);
+    }
+    return merges.length;
+  });
 }
 
 export async function tradeFor(ref: PairRef): Promise<UserTrade | null> {

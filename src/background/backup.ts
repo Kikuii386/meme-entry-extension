@@ -13,7 +13,7 @@ import {
   backupHash, backupReady, backupSummary, buildBackup, maskKey, maskUrl, normalizeBackupConfig, normalizeBackupStatus,
   parseBackup, parseBackupUrl, planRestore, requestBody, scrubBackup, type Backup, type BackupConfig, type BackupStatus,
 } from '../shared/backup';
-import { RECENT_PREFIX, toCompact } from '../shared/trades';
+import { RECENT_PREFIX, soldAlertKey, toCompact } from '../shared/trades';
 import { splitItem } from '../shared/watch';
 import { logError } from './errlog';
 import { errMsg, getJSON, postText, withRetry } from './http';
@@ -21,6 +21,7 @@ import { queues } from './api';
 import { KEYS, safeSet, syncSet } from './storage';
 import { loadTelegram, normalizeTelegram, sendsFromHere } from './telegram';
 import { addToHistory, closedTrades, openTrades, recentClosed, TRADE_PREFIX, trimRecent } from './trades';
+import { quietOldAlerts } from './alerts';
 import { WATCH_PREFIX } from '../shared/watch';
 import { getList, restoreWatch } from './watchlist';
 
@@ -214,10 +215,12 @@ export async function applyRestore(savedAt: number, now = Date.now()): Promise<R
   const sent = { ...(r && typeof r === 'object' ? (r as Record<string, number>) : {}) };
   for (const t of plan.trades) {
     sent[`${t.pair}|${t.id}|entered`] = now;
-    t.sold.forEach((_, i) => { sent[`${t.pair}|${t.id}|sold${i + 1}`] = now; });
+    t.sold.forEach((s, i) => { sent[soldAlertKey(t, i + 1, s.t)] = now; });
   }
   for (const c of plan.closed) sent[`${c.pair}|${c.id}|closed`] = now;
   await safeSet({ [KEYS.alertSent]: sent });
+  // the restored trades' rule alerts from days ago: marked as sent, not sent (owner, 1 Dec)
+  await quietOldAlerts(now);
 
   if (plan.trades.length) await syncSet(Object.fromEntries(plan.trades.map((t) => [`${TRADE_PREFIX}${t.id}`, t])));
   if (plan.closed.length) {

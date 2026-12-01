@@ -6,7 +6,7 @@
 
 import { closedCard, enteredCard, pairLink, soldCard, type Card } from '../shared/alertText';
 import type { DisplayUnit } from '../core/format';
-import { normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from '../shared/trades';
+import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
 import { logError } from './errlog';
 import { KEYS, loadSettings, safeSet } from './storage';
@@ -27,11 +27,29 @@ export interface Alert {
   button?: boolean;
   /** press confirmations: sent without sound */
   silent?: boolean;
+  /** rule alerts: when their bar closes (unix s) — too old after a restore / new install / Send switched on → not sent */
+  barCloseT?: number;
 }
 
 /** an alert from a card */
-export const cardAlert = (key: string, c: Card, ref: PairRef | undefined, o: { button?: boolean; silent?: boolean } = {}): Alert =>
-  ({ key, text: c.text, html: c.html, ref, ...(o.button ? { button: true } : {}), ...(o.silent ? { silent: true } : {}) });
+export const cardAlert = (key: string, c: Card, ref: PairRef | undefined, o: { button?: boolean; silent?: boolean; barCloseT?: number } = {}): Alert =>
+  ({
+    key, text: c.text, html: c.html, ref, ...(o.button ? { button: true } : {}), ...(o.silent ? { silent: true } : {}),
+    ...(o.barCloseT != null ? { barCloseT: o.barCloseT } : {}),
+  });
+
+/**
+ * After a restore, a new install or turning "Send from this computer" on (owner, 1 Dec): rule alerts whose bar
+ * closed more than 1 hour before that moment are marked as sent without sending — no burst of days-old alerts.
+ */
+export const QUIET_OLDER_THAN_MS = 3600_000;
+export function quietOldAlerts(now = Date.now()): Promise<void> {
+  return safeSet({ [KEYS.alertQuietFrom]: now });
+}
+async function quietBefore(): Promise<number | null> {
+  const v = (await chrome.storage.local.get(KEYS.alertQuietFrom))[KEYS.alertQuietFrom];
+  return typeof v === 'number' && Number.isFinite(v) ? v - QUIET_OLDER_THAN_MS : null;
+}
 
 let chain: Promise<unknown> = Promise.resolve();
 function locked<T>(fn: () => Promise<T>): Promise<T> {
@@ -75,6 +93,10 @@ export const setNotifier = (n: Notifier) => {
 /** true when the alert went out somewhere (or was already sent before) */
 export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
   if (!(await claim(a.key, now))) return false;
+  if (a.barCloseT != null) {
+    const before = await quietBefore();
+    if (before != null && a.barCloseT * 1000 < before) return true; // old news: marked as sent, not sent
+  }
   const [title, ...rest] = a.text.split('\n');
   const settings = await loadSettings();
   if (settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
@@ -106,7 +128,7 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
       if (!before) out.push(cardAlert(`${after.pair}|${after.id}|entered`, enteredCard(after.symbol, after.entry, stopFrac, v), ref, { silent: true }));
       else if (after.sold.length > before.sold.length) {
         const n = after.sold.length;
-        out.push(cardAlert(`${after.pair}|${after.id}|sold${n}`, soldCard(after.symbol, n, after.sold[n - 1]?.px ?? null, v), ref, { silent: true }));
+        out.push(cardAlert(soldAlertKey(after, n, after.sold[n - 1]?.t ?? 0), soldCard(after.symbol, n, after.sold[n - 1]?.px ?? null, v), ref, { silent: true }));
       }
     }
     if (k === KEYS.history) {

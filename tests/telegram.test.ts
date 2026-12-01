@@ -256,7 +256,7 @@ describe('emit: de-dup, who sends, retries', () => {
       ref: { chain: 'solana', pair: 'P1' }, silent: true,
     }]);
     const sold = pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, sold: [{ t: 2, px: 1 }] } } }, 0.5);
-    expect(sold.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|sold1', '<b>Sold 1/9  RINGS/SOL</b>   Price 1.00', true, undefined]]);
+    expect(sold.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|sold1|2', '<b>Sold 1/9  RINGS/SOL</b>   Price 1.00', true, undefined]]);
     const closed = pressAlerts({ tradeHistory: { oldValue: [], newValue: [{ ...t, closedT: 3, closePx: 0.0009, result: 0.182 }] } }, 0.5);
     expect(closed.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|closed', '<b>Closed  RINGS/SOL</b>   +18.2%', true, undefined]]);
     expect(pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, entry: 0.0007 } } }, 0.5)).toEqual([]); // Edit entry: no message

@@ -16,10 +16,10 @@ import { KEYS, runMigrations } from './storage';
 import {
   addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
-import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, TRADE_PREFIX, tradeFor } from './trades';
+import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
-import { onStorageChange, setNotifier } from './alerts';
+import { onStorageChange, quietOldAlerts, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
@@ -48,6 +48,7 @@ const ready: Promise<void> = (async () => {
   await pruneArrowCaches().catch((e) => void logError('startup', e));
   // trades closed on other computers while this one was off
   await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
+  await persistTradeMerges().catch((e) => void logError('startup', e));
   await ensureDailyBackup().catch((e) => void logError('startup', e));
 })();
 
@@ -158,7 +159,11 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       }
       const next = normalizeTelegram({ token: req.token ?? cur.token, ...target });
       await syncSet({ [KEYS.telegram]: next });
-      if (typeof req.sendFromHere === 'boolean') await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
+      if (typeof req.sendFromHere === 'boolean') {
+        // switched on here: rule alerts from more than an hour ago are old news (owner, 1 Dec)
+        if (req.sendFromHere && !(await sendsFromHere())) await quietOldAlerts();
+        await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
+      }
       return telegramView();
     }
     case 'tg:test':
@@ -233,7 +238,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith(RECENT_PREFIX))) void ready.then(() => mergeRecentIntoHistory()).catch((e) => void logError('sync', e));
   // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
   void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
-  if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) void ready.then(() => syncAlarm());
+  if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) {
+    void ready.then(() => syncAlarm());
+    // a new trade arrived: two on one pair (Entered on two computers) are merged into the first press
+    if (area === 'sync' && Object.entries(changes).some(([k, c]) => k.startsWith(TRADE_PREFIX) && c.newValue && !c.oldValue)) {
+      void ready.then(() => persistTradeMerges()).catch((e) => void logError('trades', e));
+    }
+  }
   // backup 30 s after the last change to what it carries (the alarm handler decides whether this computer writes)
   if (touchesBackup(changes, area)) void scheduleBackup().catch((e) => void logError('backup', e));
 });
@@ -241,8 +252,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 function panelOnClick(): void {
   chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch((e: unknown) => void logError('side panel', e));
 }
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((d) => {
   panelOnClick();
+  // a new install (a new computer): the synced trades' old rule alerts are not sent (owner, 1 Dec)
+  if (d?.reason === 'install') void quietOldAlerts().catch((e) => void logError('alerts', e));
   void ready;
 });
 chrome.runtime.onStartup.addListener(() => {

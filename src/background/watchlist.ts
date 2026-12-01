@@ -450,7 +450,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
           : ev.kind === 'sellAll'
             ? sellAllCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px), ...vo })
             : stopCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, stopFrac, ...vo });
-        await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true }));
+        await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }
       // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,
       // in case a scan was missed)
@@ -464,7 +464,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
         for (const k of ['stop', 'floor', 'rsi'] as const) {
           if (ruleHeld[k] || !(await wasSent(`${t.pair}|${b.t}|${k}Warn`))) continue;
           const ok = k === 'stop' ? stopOkCard(t.symbol, b.c, vo) : k === 'floor' ? floorOkCard(t.symbol, b.c, vo) : rsiOkCard(t.symbol, rsi[j] ?? NaN);
-          await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true }));
+          await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true, barCloseT: b.t + 900 }));
         }
       }
       // the forming bar reached a rule: warn once per bar
@@ -474,7 +474,7 @@ export async function scanHoldings(settings: Settings): Promise<number> {
           : w.kind === 'floor'
             ? floorReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry, ...vo })
             : rsiReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi, ...vo });
-        await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true }));
+        await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true, barCloseT: w.closeT }));
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
@@ -521,7 +521,7 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
         `${w.pair}|${sig.t}|entry`,
         entryCard({ name, chain: w.chain, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, supply: supplyOf(pair) ?? w.supply, unit }),
         { chain: w.chain, pair: w.pair },
-        { button: true },
+        { button: true, barCloseT: sig.t + 900 },
       ),
     };
   } catch (e) {

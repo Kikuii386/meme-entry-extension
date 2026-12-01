@@ -262,7 +262,8 @@ describe('restore', () => {
     expect(env.sync.telegram).toEqual({ token: TOKEN, chatId: '-1009', threadId: 7 }); // token kept
     // no Entered / Sold / Closed alerts for restored trades
     const sent = env.store.alertSent as Record<string, number>;
-    expect(Object.keys(sent).sort()).toEqual(['0xc1|c1|closed', 'PB|b|entered', 'PB|b|sold1', 'PB|b|sold2']);
+    expect(Object.keys(sent).sort()).toEqual(['0xc1|c1|closed', 'PB|b|entered', 'PB|b|sold1|1796026800000', 'PB|b|sold2|1796030400000']);
+    expect(env.store.alertQuietFrom).toBe(T0 + 1000); // the restored trades' rule alerts older than 1 h before now: not sent
 
     const again = await applyRestore(T0, T0 + 2000);
     expect(again).toMatchObject({ trades: 0, closed: 0, watching: 0 });

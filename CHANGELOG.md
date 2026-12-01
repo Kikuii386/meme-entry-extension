@@ -3,7 +3,13 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
-## [Unreleased]
+## [0.4.7] — 2026-12-01
+
+### เปลี่ยน — ตามคำตอบเจ้าของหลัง audit
+- หลัง Restore, ติดตั้งเครื่องใหม่ หรือเปิด `Send from this computer`: ส่งเฉพาะ alert ที่แท่งปิดไม่เกิน 1 ชม. ก่อนหน้านั้น ที่เก่ากว่าบันทึกว่าส่งแล้วโดยไม่ส่ง
+- 1 ไม้ที่ถือต่อ pair: กด `Entered` pair เดียวกันจากสองเครื่องพร้อมกัน → รวมเข้าไม้ที่กดก่อน (เพิ่มการกด Sold ของอีกไม้) แล้วบันทึกใน Diagnostics
+- กด Undo แล้วกด Sold ใหม่ → ได้ข้อความยืนยันแบบเงียบอีกครั้ง (key มีเวลากด)
+- README: "Press Sold on one computer per trade."
 
 ### แก้ — จาก audit หลัง v0.4.6 (replay ข้อมูลจริง 30 วัน 6 pool เทียบ live กับ backtest)
 - แท่งที่เป็น Sell All ไม่ส่ง Sell 10% ซ้ำในแท่งเดียวกัน (live ส่งทั้งสอง; backtest และการ์ดให้ Sell All อย่างเดียว)

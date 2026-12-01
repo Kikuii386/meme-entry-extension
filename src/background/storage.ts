@@ -11,7 +11,7 @@
 import { normalizeSettings, type Settings } from '../core/settings';
 import { ERROR_LOG_MAX } from '../shared/diag';
 import { normalizeList, normalizeMeta, splitItem, WATCH_PREFIX } from '../shared/watch';
-import { normalizeTrade } from '../shared/trades';
+import { normalizeTrade, soldAlertKey } from '../shared/trades';
 import { logError } from './errlog';
 
 export const SCHEMA_VERSION = 3;
@@ -34,6 +34,8 @@ export const KEYS = {
   sendFromHere: 'sendFromHere',
   /** alerts already sent: key → ms (kept 14 days) */
   alertSent: 'alertSent',
+  /** rule alerts whose bar closed > 1 h before this (ms) are not sent: set on restore / install / Send switched on */
+  alertQuietFrom: 'alertQuietFrom',
   /** last Telegram send result, for diagnostics (no token) */
   tgStatus: 'telegramStatus',
   /** per open trade: the pending rule and the last price, from the scan (popup Holding tab) */
@@ -254,7 +256,7 @@ export async function runMigrations(): Promise<MigrationPlan | null> {
     const t = normalizeTrade(v);
     if (!t) continue;
     sent[`${t.pair}|${t.id}|entered`] = now;
-    t.sold.forEach((_, i) => { sent[`${t.pair}|${t.id}|sold${i + 1}`] = now; });
+    t.sold.forEach((s, i) => { sent[soldAlertKey(t, i + 1, s.t)] = now; });
   }
   plan.set[KEYS.alertSent] = sent;
   // sync first: a value another computer already put there wins (it is newer than this local copy)

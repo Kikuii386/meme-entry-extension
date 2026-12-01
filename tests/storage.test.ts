@@ -169,7 +169,7 @@ describe('chrome.storage.sync (v0.3 spec §8)', () => {
     expect(env.sync.settings).toEqual({ stopPct: 40 });
     expect(env.store.settings).toBeUndefined();
     expect(env.store.sendFromHere).toBe(true); // never synced
-    expect(Object.keys(env.store.alertSent as object).sort()).toEqual(['P1|u1|entered', 'P1|u1|sold1']);
+    expect(Object.keys(env.store.alertSent as object).sort()).toEqual(['P1|u1|entered', 'P1|u1|sold1|6']);
   });
 
   it('syncSet writes only keys whose value changed', async () => {
