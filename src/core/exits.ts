@@ -244,8 +244,8 @@ export interface ExitEvent {
 
 /**
  * Every rule hit since the trade was entered, one per closed bar: each sale bar (RSI ≥ 80, close > entry,
- * real trades; while fewer than 9 presses), the first close ≤ floor after a sale, the first close ≤ stop. Sell 10% bars after a
- * stop or a sell-all are left out (the rest is sold by then). Alerts de-duplicate these by bar time.
+ * real trades; while fewer than 9 presses), the first close ≤ floor after a sale, the first close ≤ stop. Sell 10% bars from
+ * the stop or Sell All bar on are left out (the rest is sold by then). Alerts de-duplicate these by bar time.
  */
 export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number): ExitEvent[] {
   const out: ExitEvent[] = [];
@@ -257,7 +257,8 @@ export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
   if (t.soldT.length < EXIT.maxSells) {
     for (let j = 0; j <= cs.length - 2; j++) {
       const r = rsi[j];
-      if (cs[j].t + BAR > t.entryT && cs[j].t <= end && isSellBar(cs[j], r, t.entry)) out.push({ kind: 'sell1', t: cs[j].t, rsi: r! });
+      // the stop / Sell All bar itself is not also a sale (same priority as exitStatus and the backtest)
+      if (cs[j].t + BAR > t.entryT && cs[j].t < end && isSellBar(cs[j], r, t.entry)) out.push({ kind: 'sell1', t: cs[j].t, rsi: r! });
     }
   }
   return out.sort((a, b) => a.t - b.t);

@@ -41,7 +41,7 @@ describe('replay: live entry alerts = backtest signal bars', () => {
 });
 
 describe('replay: live exits = backtest exits (presses at the backtest fill prices)', () => {
-  it.each(['fiona', 'job', 'wif'] as const)('%s: same sale / Floor / Stop bars and the same floor', (n) => {
+  it.each(['fiona', 'job', 'wif', 'ai'] as const)('%s: same sale / Floor / Stop bars and the same floor', (n) => {
     const raw = fxs[n].raw;
     const bt = backtestLog(raw);
     const cs = bt.bars;

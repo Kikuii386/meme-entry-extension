@@ -8,7 +8,7 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitStatus, floorPrice, simulateExits, WARN_WORD } from '../src/core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, simulateExits, WARN_WORD } from '../src/core/exits';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
@@ -244,6 +244,14 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(f.pending).toMatchObject({ kind: 'sell1' });
     expect(f.warning).toMatchObject({ kind: 'stop', t: forming[2].t, closeT: forming[2].t + B });
     expect(exitStatus(forming, rsiAt(3, []), held(), 0.6).warning).toBeNull(); // stop −60% = 0.4: a low of 0.49 does not reach it
+  });
+  it('a bar that closes ≤ floor is Sell All only — never also a Sell 10% for the same bar (audit: AI fixture, 16 Nov 03:30)', () => {
+    // sold at 1.6 → floor 1.3; bar 2 closes 1.25 (above entry, ≤ floor) with RSI 85
+    const cs = live([[0.99, 1], [1, 1.6], [1.2, 1.25], [1.2, 1.25]]);
+    const h = held([T0 + B + 60], 1.6);
+    const evs = exitEvents(cs, rsiAt(4, [2]), h, 0.5);
+    expect(evs.map((e) => [e.kind, e.t])).toEqual([['sellAll', cs[2].t]]);
+    expect(exitStatus(cs, rsiAt(4, [2]), h, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[2].t });
   });
   it('warnings from the forming bar: floor after a sale, RSI 80 only when switched on and above entry; none once the stop is due', () => {
     const floorW = live([[0.99, 1], [1, 1.6], [1.29, 1.4]]); // floor 1.3, forming low 1.29
