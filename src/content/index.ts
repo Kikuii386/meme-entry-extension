@@ -3,7 +3,7 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
-import type { DrawResult, ShapeSpec } from '../shared/pageProtocol';
+import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult, type ShapeSpec } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
@@ -206,6 +206,22 @@ async function backtest(): Promise<void> {
   }
 }
 
+/**
+ * The background's backtest asks for the chart's history (v0.4.5). Answered only for the pair this tab
+ * shows; the page script zooms out, reads and puts the view back. Any failure → the backtest uses GeckoTerminal.
+ */
+function onHistory(req: HistoryRequest, reply: (r: HistoryResult) => void): void {
+  const ref = current;
+  if (!ref || !sameRef(ref, { chain: req.chain, pair: req.pair }) || !findChartFrame(document)) {
+    reply({ ok: false, reason: 'no-chart' });
+    return;
+  }
+  bridge.call<HistoryResult>({ op: 'history' }, HISTORY_BRIDGE_MS).then(
+    (r) => reply(r && typeof r === 'object' && 'ok' in r ? r : { ok: false, reason: 'empty' }),
+    () => reply({ ok: false, reason: 'no-chart' }),
+  );
+}
+
 const ACTION_FAILED: Record<Action, string> = {
   watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed', closeDrop: 'Closed failed',
   edit: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
@@ -300,6 +316,12 @@ async function init(): Promise<void> {
     if (!current) return;
     if (loading) reloadAfter = true;
     else setTimeout(() => current && void load(current, { chartWaitMs: 3000 }), 800);
+  });
+  chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
+    const m = msg as Partial<HistoryRequest> | null;
+    if (stopped || sender.id !== chrome.runtime.id || m?.type !== 'chart:history' || typeof m.chain !== 'string' || typeof m.pair !== 'string') return;
+    onHistory(m as HistoryRequest, sendResponse);
+    return true; // async answer
   });
   checkUrl();
   timers.push(setInterval(checkUrl, 800));

@@ -11,7 +11,8 @@ import {
   CHART_METHODS, EXPORT_OPTIONS, PAGE_ORIGIN, exportToBars, findChartApi, findChartFrame, type TvChart,
 } from '../content/anchors';
 import {
-  CHANNEL, isPageMessage, type DrawResult, type PageEvent, type PageOp, type PageRequest, type PageResponse, type ProbeResult, type ShapeSpec,
+  CHANNEL, HISTORY, isPageMessage, type DrawResult, type HistoryResult, type PageEvent, type PageOp, type PageRequest, type PageResponse,
+  type ProbeResult, type ShapeSpec,
 } from '../shared/pageProtocol';
 
 export const SHAPE_TIMEOUT_MS = 3000;
@@ -136,9 +137,9 @@ export function createAgent(win: Win): Agent {
     }
   };
 
-  async function exportBars(chart: TvChart) {
+  async function exportBars(chart: TvChart, timeoutMs = 5000) {
     if (typeof chart.exportData !== 'function') throw new Error('exportData unavailable');
-    const d = await withTimeout(chart.exportData({ ...EXPORT_OPTIONS }), 5000);
+    const d = await withTimeout(chart.exportData({ ...EXPORT_OPTIONS }), timeoutMs);
     const bars = exportToBars(d);
     if (!bars) throw new Error('exportData columns not found');
     let description: string | undefined;
@@ -148,6 +149,69 @@ export function createAgent(win: Win): Agent {
       /* optional */
     }
     return { resolution: String(chart.resolution?.() ?? ''), bars, at: Date.now(), description };
+  }
+
+  const sleep = (ms: number) => new Promise<void>((r) => win.setTimeout(r, ms));
+
+  /**
+   * The backtest's history read (v0.4.5): only on a 15m chart. Zoom the visible range out to the last
+   * 31 days so the chart loads those bars, poll exportData until the first bar reaches that far back
+   * (or, once bars came back, the count stops growing for 1.5 s, or 8 s pass), then put the user's range back — always, also
+   * on error. The interval, symbol, drawings and studies are never touched.
+   */
+  async function history(chart: TvChart): Promise<HistoryResult> {
+    if (read(chart, 'resolution') !== '15') return { ok: false, reason: 'interval' };
+    if (typeof chart.getVisibleRange !== 'function' || typeof chart.setVisibleRange !== 'function' || typeof chart.exportData !== 'function') {
+      return { ok: false, reason: 'unsupported' };
+    }
+    let saved: { from: number; to: number };
+    try {
+      saved = chart.getVisibleRange();
+    } catch {
+      return { ok: false, reason: 'unsupported' };
+    }
+    if (!saved || !Number.isFinite(saved.from) || !Number.isFinite(saved.to)) return { ok: false, reason: 'unsupported' };
+    const start = Date.now();
+    const to = Math.floor(start / 1000);
+    const from = to - HISTORY.days * 86400;
+    let got: Awaited<ReturnType<typeof exportBars>> | null = null;
+    try {
+      try {
+        await withTimeout(Promise.resolve(chart.setVisibleRange({ from, to })), HISTORY.maxMs);
+      } catch {
+        /* the chart may still load what it can — keep reading */
+      }
+      let count = -1;
+      let grewAt = Date.now();
+      for (;;) {
+        try {
+          const r = await exportBars(chart, HISTORY.exportMs);
+          if (r.bars.length > count) {
+            count = r.bars.length;
+            grewAt = Date.now();
+          }
+          got = r;
+          if (r.bars.length && r.bars[0][0] <= from) break;
+        } catch {
+          /* keep the last good read */
+        }
+        const t = Date.now();
+        // the stall rule counts only once bars came back; before that keep trying until 8 s
+        if ((got && t - grewAt >= HISTORY.stallMs) || t - start >= HISTORY.maxMs) break;
+        await sleep(HISTORY.pollMs);
+      }
+    } finally {
+      try {
+        await withTimeout(Promise.resolve(chart.setVisibleRange({ from: saved.from, to: saved.to })), 2000);
+      } catch {
+        /* nothing more we can do */
+      }
+    }
+    if (!got || !got.bars.length) return { ok: false, reason: 'empty' };
+    return {
+      ok: true, resolution: got.resolution, bars: got.bars, firstT: got.bars[0][0], lastT: got.bars[got.bars.length - 1][0], at: got.at,
+      description: got.description,
+    };
   }
 
   /** ids of every drawing on the chart right now; null when the chart can't tell */
@@ -221,6 +285,7 @@ export function createAgent(win: Win): Agent {
     lastSymbol ??= read(found.chart, 'symbol');
     lastRes ??= read(found.chart, 'resolution');
     if (req.op === 'export') return exportBars(found.chart);
+    if (req.op === 'history') return history(found.chart); // `found` is looked up fresh for every request
     if (req.op === 'sync') return sync(found.chart, Array.isArray(req.shapes) ? req.shapes.filter((x) => x && typeof x.key === 'string') : []);
     throw new Error('unknown op');
   }

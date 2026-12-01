@@ -44,6 +44,8 @@ export const CHART_METHODS = {
   symbolInfo: 'symbolExt',
   onSymbol: 'onSymbolChanged',
   onInterval: 'onIntervalChanged',
+  getRange: 'getVisibleRange',
+  setRange: 'setVisibleRange',
 } as const;
 
 /** exportData options: bar time + the main series' OHLC (+ the Volume study the chart shows). */
@@ -81,6 +83,9 @@ export interface TvChart {
   symbol?(): string;
   resolution?(): string;
   symbolExt?(): { description?: string } | null;
+  /** the visible time range, unix seconds (the backtest's history read saves and restores it) */
+  getVisibleRange?(): { from: number; to: number };
+  setVisibleRange?(range: { from: number; to: number }, opts?: Record<string, unknown>): Promise<void> | void;
   onSymbolChanged?(): { subscribe(ctx: unknown, cb: () => void): void; unsubscribe?(ctx: unknown, cb: () => void): void };
   onIntervalChanged?(): { subscribe(ctx: unknown, cb: () => void): void; unsubscribe?(ctx: unknown, cb: () => void): void };
 }

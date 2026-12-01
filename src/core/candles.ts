@@ -33,9 +33,9 @@ const MAX_BARS = 2000;
  *  - sort by time and keep the last bar of duplicate timestamps
  *  - fill missing intervals with flat bars at the previous close and zero volume
  *    (GeckoTerminal omits bars with no trades — skipping them would warp EMA/ATR and the time stop)
- *  - keep at most the last 2000 bars
+ *  - keep at most the last `maxBars` bars (2000; the backtest keeps 31 days of 15m)
  */
-export function sanitizeCandles(cs: readonly Candle[], tfSec: number): { candles: Candle[]; quality: CandleQuality } {
+export function sanitizeCandles(cs: readonly Candle[], tfSec: number, maxBars = MAX_BARS): { candles: Candle[]; quality: CandleQuality } {
   let dropped = 0;
   const ok: Candle[] = [];
   for (const x of cs) {
@@ -62,7 +62,7 @@ export function sanitizeCandles(cs: readonly Candle[], tfSec: number): { candles
   for (const x of uniq) {
     const prev = out[out.length - 1];
     if (prev && step) {
-      const missing = Math.min(MAX_BARS, Math.round((x.t - prev.t) / step) - 1);
+      const missing = Math.min(maxBars, Math.round((x.t - prev.t) / step) - 1);
       for (let k = 1; k <= missing; k++) {
         out.push({ t: prev.t + k * step, o: prev.c, h: prev.c, l: prev.c, c: prev.c, v: 0 });
         isFill.push(true);
@@ -71,7 +71,7 @@ export function sanitizeCandles(cs: readonly Candle[], tfSec: number): { candles
     out.push(x);
     isFill.push(false);
   }
-  const from = Math.max(0, out.length - MAX_BARS);
+  const from = Math.max(0, out.length - maxBars);
   const candles = out.slice(from);
   const filled = isFill.slice(from).filter(Boolean).length;
   return { candles, quality: { dropped, filled, gapRatio: candles.length ? filled / candles.length : 0 } };

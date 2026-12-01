@@ -19,6 +19,8 @@ export interface ShapeSpec {
 export type PageOp =
   | { op: 'probe' }
   | { op: 'export' }
+  /** ~31 days of the chart's 15m bars for the backtest (v0.4.5): zoom out, read, put the view back */
+  | { op: 'history' }
   | { op: 'sync'; shapes: ShapeSpec[] }
   | { op: 'clear' };
 
@@ -27,6 +29,25 @@ export interface ProbeResult {
   via?: string;
   resolution?: string;
 }
+
+/** answer to 'history': the chart's bars, or why there are none (the backtest then uses GeckoTerminal) */
+export type HistoryResult =
+  | { ok: true; resolution: string; bars: number[][]; firstT: number; lastT: number; at: number; description?: string }
+  | { ok: false; reason: HistoryMiss };
+/** interval: chart not on 15m · unsupported: no range API · empty: no bars · no-chart: no chart / page script on this tab for that pair */
+export type HistoryMiss = 'interval' | 'unsupported' | 'empty' | 'no-chart';
+
+/** background → content script of a Dexscreener tab: read the chart's history for this pair */
+export interface HistoryRequest {
+  type: 'chart:history';
+  chain: string;
+  pair: string;
+}
+/** the page script's history read can take up to 8 s plus restoring the range */
+export const HISTORY_BRIDGE_MS = 9500;
+
+/** how far back the history op zooms, and its polling limits */
+export const HISTORY = { days: 31, pollMs: 300, stallMs: 1500, maxMs: 8000, exportMs: 2000 } as const;
 
 export interface DrawResult {
   /** shapes created in this sync (new, changed, or put back after the user removed them) */

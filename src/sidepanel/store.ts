@@ -6,7 +6,7 @@ import { parsePairPath } from '../core/parse';
 import { normalizeSettings, type Settings } from '../core/settings';
 import type { SavedBacktest } from '../shared/backtestView';
 import type { DiagInfo } from '../shared/diag';
-import { reportError, send, type PairRef, type PopupState, type TelegramView } from '../shared/messages';
+import { reportError, send, type BtProgress, type PairRef, type PopupState, type TelegramView } from '../shared/messages';
 import type { BackupView } from '../background/backup';
 
 export type Tab = 'holding' | 'watching' | 'backtest' | 'settings';
@@ -34,6 +34,8 @@ export const S = {
   pair: null as PairRef | null,
   pairName: null as string | null,
   btRunning: false,
+  /** where the running backtest is (v0.4.5): reading the chart, GeckoTerminal page k of n, running */
+  btProgress: null as BtProgress | null,
   btError: '',
   /** message under the Watching form */
   addMsg: '',
