@@ -53,6 +53,22 @@ describe('A. thin pools: > 25% of the last 288 bars without trades → no entry 
     expect(a.thin).toBe(false);
     expect(a.entry).toBe(true);
   });
+  it('the newest bar counts as closed once its 15 minutes are over, even when no one traded since (audit: AI fixture)', () => {
+    const cs = dropSeries(); // bar n − 2 is the signal, bar n − 1 forming
+    const real = cs.slice(0, -1); // nothing traded after the signal bar: GeckoTerminal's newest bar is the signal bar
+    const closeT = real[real.length - 1].t + 900;
+    // read before it closed: still forming, no signal yet
+    expect(analyzeChart(real, { nowSec: closeT - 30, dataAt: closeT - 30 }).entry).toBe(false);
+    // read 2 minutes after it closed: it is the last closed bar → Entry, today's signal
+    const after = analyzeChart(real, { nowSec: closeT + 120, dataAt: closeT + 120 });
+    expect(after.entry).toBe(true);
+    expect(after.todaySignal?.t).toBe(real[real.length - 1].t);
+    expect(after.stale).toBe(false);
+    // data read before the close (an old cache) never makes it closed, whatever the clock says
+    expect(analyzeChart(real, { nowSec: closeT + 120, dataAt: closeT - 30 }).entry).toBe(false);
+    // two hours without a trade: stale (Wait), judged from the last real bar
+    expect(analyzeChart(real, { nowSec: closeT + 7200, dataAt: closeT + 7200 }).stale).toBe(true);
+  });
   it('B. a signal bar without trades is not the entry (the price condition alone is not enough)', () => {
     const cs = dropSeries().map((x) => ({ ...x }));
     cs[cs.length - 2].v = 0;

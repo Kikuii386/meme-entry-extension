@@ -4,7 +4,7 @@
 // Closed on Sell All / Stop Hit.
 import { BT_MAX_BARS, runBacktest, type BtConfig } from '../src/core/backtest';
 import { candlesFromGt } from '../src/core/candles';
-import { sanitizeCandles } from '../src/core/candles';
+import { liveSeries, sanitizeCandles } from '../src/core/candles';
 import { exitEvents, exitStatus, floorPrice, liveWarmup, type HeldTrade } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { analyzeChart, bkkDay } from '../src/core/strategy';
@@ -66,7 +66,7 @@ export function liveEntries(raw: Candle[], from: number, to: number, window = 10
   for (let now = from; now <= to; now += B) {
     const view = liveView(raw, now + 60, window);
     if (view.length < 300) continue;
-    const a = analyzeChart(view, { nowSec: now + 60 });
+    const a = analyzeChart(view, { nowSec: now + 60, dataAt: now + 60 }); // as checkChart: read just now
     const s = a.todaySignal;
     if (!s || days.has(bkkDay(s.t))) continue;
     if (a.stale) continue; // the scan skips stale charts (no alert)
@@ -90,7 +90,7 @@ export function liveTrade(
   const last = raw[raw.length - 1].t;
   for (let now = entryBarT + B; now <= last; now += B) {
     const view = liveView(raw, now + 60, window);
-    const { candles: cs } = sanitizeCandles(view, B);
+    const cs = liveSeries(view, B, now + 60); // as scanHoldings
     if (cs.length < 2) continue;
     const rsi = rsiArr(cs.map((x) => x.c), 14);
     const warmup = liveWarmup(view.length < 1000); // as scanHoldings: a full page is a cut window

@@ -72,6 +72,21 @@ describe('replay through the live window (the newest 1000 raw bars) — no sales
   });
 });
 
+describe('replay: nothing is seen late when no one trades after a bar closes (gappy pools)', () => {
+  it.each(ALL)('%s: entry alerts and exits come in the scan right after the bar closes', (n) => {
+    const raw = fxs[n].raw;
+    const bt = backtestLog(raw);
+    const from = bt.bars[0].t + 300 * B;
+    // AI before the fix: 3 entry alerts 31–91 min late, a sale 31 min late
+    expect(liveEntries(raw, from, raw[raw.length - 1].t).filter((x) => x.seenAt - x.t > 2 * B)).toEqual([]);
+    const cs = bt.bars;
+    for (const tr of bt.trades) {
+      const fill = (t: number) => { const i = cs.findIndex((x) => x.t === t); return cs[i + 1]?.o ?? cs[i].c; };
+      expect(liveTrade(raw, tr.entryT, tr.entryPx, fill, 1000).late).toEqual([]);
+    }
+  });
+});
+
 describe('chart path (sanitised) = GeckoTerminal path on the same bars', () => {
   it.each(ALL)('%s: card verdict, arrows and backtest agree', (n) => {
     const { raw, pair } = fxs[n];

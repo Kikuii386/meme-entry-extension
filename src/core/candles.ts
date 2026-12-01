@@ -14,6 +14,30 @@ export function parseGtOhlcv(json: unknown): Candle[] {
   return candlesFromGt(parse('GeckoTerminal', gtOhlcvResponse, json));
 }
 
+/** GeckoTerminal adds a bar's last trades a little after it closes: wait this long before calling it closed */
+export const CLOSE_GRACE_SEC = 60;
+
+/**
+ * The newest bar is only "forming" while its 15 minutes run (audit, 1 Dec). When nothing traded after it, the data
+ * has no newer bar and live code kept treating a long-closed bar as forming — entries and exits came 30–90 min late
+ * on gappy pools. When the data was read (`atSec`) after the newest bar closed, add flat no-trade bars (like
+ * sanitizeCandles' fills) up to the bar that was forming then. `atSec` is when the data was READ, not the clock:
+ * an older cached copy never turns a half-finished bar into a closed one.
+ */
+export function extendToRead(cs: readonly Candle[], tfSec: number, atSec: number | null | undefined, max = 2000): Candle[] {
+  const out = cs.slice();
+  const last = out[out.length - 1];
+  if (!last || atSec == null || !Number.isFinite(atSec) || !(tfSec > 0)) return out;
+  const forming = Math.floor((atSec - CLOSE_GRACE_SEC) / tfSec) * tfSec;
+  const k = Math.min(max, Math.round((forming - last.t) / tfSec));
+  for (let i = 1; i <= k; i++) out.push({ t: last.t + i * tfSec, o: last.c, h: last.c, l: last.c, c: last.c, v: 0 });
+  return out;
+}
+
+/** live 15m series: cleaned (sanitizeCandles) and carried up to the bar forming when the data was read */
+export const liveSeries = (raw: readonly Candle[], tfSec: number, readAtSec: number | null | undefined): Candle[] =>
+  extendToRead(sanitizeCandles(raw, tfSec).candles, tfSec, readAtSec);
+
 export interface CandleQuality {
   /** bars dropped as invalid (non-finite, ≤ 0 price, negative volume, duplicate time) */
   dropped: number;

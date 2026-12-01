@@ -13,7 +13,7 @@ import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
 import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
-import { sanitizeCandles } from '../core/candles';
+import { liveSeries } from '../core/candles';
 import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
@@ -428,11 +428,11 @@ export async function scanHoldings(settings: Settings): Promise<number> {
   let n = 0;
   for (const t of trades) {
     try {
-      const { value } = await fetchCandles(t.chain, t.pair, '15m', 'high');
+      const { value, at } = await fetchCandles(t.chain, t.pair, '15m', 'high');
       n++;
       // fewer bars than a full page = the pool's whole history; a full page is a cut window (RSI warm-up)
       const warmup = liveWarmup(value.length < GT_PAGE);
-      const { candles: cs } = sanitizeCandles(value, 900);
+      const cs = liveSeries(value, 900, at / 1000); // a newest bar that closed before the read is a closed bar
       if (cs.length < 2) continue;
       const rsi = rsiArr(cs.map((x) => x.c), 14);
       const ref = { chain: t.chain, pair: t.pair };
@@ -490,9 +490,9 @@ export async function scanHoldings(settings: Settings): Promise<number> {
  */
 export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, unit: DisplayUnit = 'mcap'): Promise<ChartCheck> {
   try {
-    const { value: cs } = await fetchCandles(w.chain, w.pair, '15m', 'low');
+    const { value: cs, at } = await fetchCandles(w.chain, w.pair, '15m', 'low');
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
-    const ch = analyzeChart(cs);
+    const ch = analyzeChart(cs, { dataAt: at / 1000 });
     if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };
     if (ch.stale) return { status: 'ไม่มีการเทรดช่วงหลัง', hot: false, sig: 'wait', buyBelow: ch.drop?.buyBelow ?? null };
     const d = ch.drop!;
