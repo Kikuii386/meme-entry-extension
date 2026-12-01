@@ -27,7 +27,12 @@ export interface BtConfig {
   stopFrac: number;
   randomRuns?: number;
   seed?: number;
+  /** where the bars came from (the data warning names it); GeckoTerminal when not given */
+  source?: 'chart' | 'geckoterminal';
 }
+
+/** the most 15m bars a backtest keeps: 31 days from the chart (2976) or 3 GeckoTerminal pages (3000) */
+export const BT_MAX_BARS = 3200;
 
 export type { ExitReason };
 
@@ -198,7 +203,7 @@ export function dayBars(t: readonly number[], lastClosed: number): [number, numb
 }
 
 export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
-  const { candles: cs, quality } = sanitizeCandles(raw, cfg.tfSec);
+  const { candles: cs, quality } = sanitizeCandles(raw, cfg.tfSec, BT_MAX_BARS);
   const n = cs.length;
   const c = cfg.costPerLegFrac;
   const bars: Bars = { t: cs.map((x) => x.t), o: cs.map((x) => x.o), l: cs.map((x) => x.l), c: cs.map((x) => x.c) };
@@ -234,7 +239,7 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
 
   const warnings = [
     'เทสได้เฉพาะเหรียญที่เปิดดู ซึ่งส่วนใหญ่ยังไม่ตาย → ผลดีเกินจริง (survivorship bias)',
-    `ข้อมูล ${n} แท่งจาก GeckoTerminal ไม่พอสำหรับข้อสรุปทางสถิติ — ใช้ดูพฤติกรรมของกฎเท่านั้น`,
+    `ข้อมูล ${n} แท่งจาก${cfg.source === 'chart' ? 'กราฟ Dexscreener' : ' GeckoTerminal'} ไม่พอสำหรับข้อสรุปทางสถิติ — ใช้ดูพฤติกรรมของกฎเท่านั้น`,
     'ต้นทุนคงที่ % ต่อขา — ยังไม่รวม slippage ตามขนาดไม้ · ไม่รวม MEV / ค่า priority fee',
     'moonbag และส่วนที่ยังไม่ได้ขาย คิดที่ราคาปิดแท่งสุดท้าย',
   ];

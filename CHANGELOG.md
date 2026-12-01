@@ -3,6 +3,16 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.4.5] — 2026-12-01
+
+### เปลี่ยน — Backtest อ่านแท่ง 15m ~30 วันจากกราฟ Dexscreener (เร็ว ไม่ใช้โควตา GeckoTerminal)
+- page script มีคำสั่งใหม่ `history`: เฉพาะกราฟ 15m · เลื่อนช่วงที่มองเห็นย้อนไป 31 วัน อ่าน `exportData` ทุก 300 ms จนแท่งแรกถึง / จำนวนแท่งหยุดเพิ่ม 1.5 s / ครบ 8 s แล้ว**คืนช่วงที่มองเห็นเดิมเสมอ** · ไม่เปลี่ยน interval, symbol, เส้นวาด, indicator
+- background ถามแท็บ Dexscreener ของ pair นั้น (รอ 10 s) · ใช้แท่งจากกราฟเมื่อครอบคลุม ≥ 20 วัน (ตรวจหน่วยแบบเดียวกับการ์ด ใช้แท่งที่ปิดแล้วเท่านั้น)
+- ไม่ได้ → GeckoTerminal ย้อนหน้าละ 1000 แท่ง (`before_timestamp`) สูงสุด 3 หน้า หยุดที่หน้าไม่เต็ม / วันสร้าง pool · ตัดแท่งซ้ำ · cache แยก · 429 หลังได้แท่งพอแล้วใช้เท่าที่ได้
+- backtest เก็บได้ถึง 3200 แท่ง (เดิมตัดที่ 2000) · ผลบันทึก `source: chart | geckoterminal`
+- side panel: ปุ่มระหว่างรัน `Reading the chart` → (fallback) `Loading candles 1 of 3`… → `Running backtest` · การ์ด pair `… days of 15m candles, from the chart` / `from GeckoTerminal` · กราฟไม่ใช่ 15m → หมายเหตุ `Set the chart to 15m for a faster test` · pool อายุ < 3 วัน → `Pool is younger than 3 days, nothing to test yet`
+- การ์ด, สแกน Watching, แจ้งเตือน ใช้ 1000 แท่งเหมือนเดิม
+
 ## [0.4.4] — 2026-11-30
 
 ### แก้ — หน้า Backtest หา tab Dexscreener ไม่เจอใน Microsoft Edge

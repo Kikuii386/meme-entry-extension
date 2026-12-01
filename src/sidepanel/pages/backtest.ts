@@ -5,7 +5,7 @@
 import { h, setAttr } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import type { SavedBacktest } from '../../shared/backtestView';
-import { backtestRows, candleDays, chainFull, clock, costNote, exitBreakdown, fewTradesNote, runStopPct } from '../model';
+import { backtestRows, candleSource, chainFull, clock, costNote, exitBreakdown, fewTradesNote, runLabel, runStopPct, SET_15M_NOTE } from '../model';
 import type { View } from '../shell';
 import { errText, S, samePairRef } from '../store';
 import { text, titleRow } from '../ui';
@@ -43,7 +43,8 @@ export function backtestView(a: { refresh(): void }): View {
   const none = h('p', { class: 'pc-none' }, 'Open a pair on Dexscreener');
   const run = h('button', { type: 'button', class: 'fill', on: { click: () => void start() } });
   const err = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
-  const card = h('section', { class: 'pair-card' }, info, none, run, err);
+  const tip = h('p', { class: 'note bt-tip' });
+  const card = h('section', { class: 'pair-card' }, info, none, run, tip, err);
   const results = h('div', { class: 'results' });
   let shownAt: number | null = null;
 
@@ -51,6 +52,7 @@ export function backtestView(a: { refresh(): void }): View {
     const ref = S.pair;
     if (!ref || S.btRunning) return;
     S.btRunning = true;
+    S.btProgress = null;
     S.btError = '';
     a.refresh();
     try {
@@ -59,6 +61,7 @@ export function backtestView(a: { refresh(): void }): View {
       S.btError = errText(e);
     }
     S.btRunning = false;
+    S.btProgress = null;
     a.refresh();
   }
 
@@ -70,9 +73,13 @@ export function backtestView(a: { refresh(): void }): View {
     none.hidden = !!ref;
     if (ref) {
       text(name, S.pairName ?? saved?.symbol ?? shortAddr(ref.pair));
-      text(meta, saved ? `${chainFull(ref.chain)}  ${candleDays(saved.report)}` : chainFull(ref.chain));
+      text(meta, saved ? `${chainFull(ref.chain)}  ${candleSource(saved)}` : chainFull(ref.chain));
     }
-    text(run, S.btRunning ? 'Running backtest' : 'Backtest this pair');
+    text(run, S.btRunning ? runLabel(S.btProgress) : 'Backtest this pair');
+    // chart not on 15m: the run used GeckoTerminal — say how to make it faster (muted)
+    const miss = S.btRunning ? S.btProgress?.miss : saved?.chartMiss;
+    text(tip, ref && miss === 'interval' ? SET_15M_NOTE : '');
+    tip.hidden = !tip.textContent;
     setAttr(run, 'aria-busy', S.btRunning ? 'true' : 'false');
     text(err, S.btError);
     err.hidden = !S.btError;

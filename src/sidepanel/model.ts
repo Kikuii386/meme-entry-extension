@@ -193,6 +193,19 @@ export function exitBreakdown(r: BacktestReport, stopPct: number): EndBar[] {
 /** "10 days of 15m candles" */
 export const candleDays = (r: BacktestReport) => `${Math.max(1, Math.round((r.bars * r.tfSec) / 86400))} days of 15m candles`;
 
+/** "30 days of 15m candles, from the chart" / "…, from GeckoTerminal" (older saves had no source: GeckoTerminal) */
+export const candleSource = (b: { report: BacktestReport; source?: 'chart' | 'geckoterminal' }) =>
+  `${candleDays(b.report)}, from ${b.source === 'chart' ? 'the chart' : 'GeckoTerminal'}`;
+
+/** the Backtest button while a run is going (v0.4.5) */
+export function runLabel(p: { step: 'chart' | 'candles' | 'run'; page?: number; pages?: number } | null): string {
+  if (p?.step === 'candles') return `Loading candles ${p.page ?? 1} of ${p.pages ?? 3}`;
+  if (p?.step === 'run') return 'Running backtest';
+  return 'Reading the chart';
+}
+
+export const SET_15M_NOTE = 'Set the chart to 15m for a faster test';
+
 /** "Costs 1.5% per buy or sell. …" */
 export const costNote = (r: BacktestReport) =>
   `Costs ${+r.legCostPct.toFixed(2)}% per buy or sell. Coins that died are not in the data, so results look better than real trading.`;

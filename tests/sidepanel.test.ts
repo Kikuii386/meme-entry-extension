@@ -272,7 +272,7 @@ describe('Backtest view: follows the active tab', () => {
     S.backtest = saved('pairaaaaaaaaaaaaaaaaaaaa');
     const v = backtestView({ refresh() {} });
     expect(v.root.querySelector('.pc-name')!.textContent).toBe('FLOAT/SOL');
-    expect(v.root.querySelector('.pc-meta')!.textContent).toBe('Solana  10 days of 15m candles');
+    expect(v.root.querySelector('.pc-meta')!.textContent).toBe('Solana  10 days of 15m candles, from GeckoTerminal'); // older saves: no source
     expect(v.root.querySelector('button.fill')!.textContent).toBe('Backtest this pair');
     expect(v.root.querySelector('.results')!.textContent).toContain('0 trades. Needs 30 before it means much.');
     S.pair = { chain: 'solana', pair: 'OTHERBBBBBBBBBBBBBBBBBBB' };
@@ -282,7 +282,7 @@ describe('Backtest view: follows the active tab', () => {
     expect(v.root.querySelector('.results')!.children.length).toBe(0);
     S.btRunning = true;
     v.update();
-    expect(v.root.querySelector('button.fill')!.textContent).toBe('Running backtest');
+    expect(v.root.querySelector('button.fill')!.textContent).toBe('Reading the chart'); // v0.4.5: no progress yet
     expect(v.root.querySelector('button.fill')!.getAttribute('aria-busy')).toBe('true');
   });
 });

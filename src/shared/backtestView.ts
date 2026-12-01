@@ -11,6 +11,10 @@ export interface SavedBacktest {
   tfKey: TfKey;
   latencyBars: number;
   report: BacktestReport;
+  /** where the bars came from (v0.4.5); missing on older saves = GeckoTerminal */
+  source?: 'chart' | 'geckoterminal';
+  /** why the chart's bars were not used ('interval' = chart not on 15m) */
+  chartMiss?: string;
 }
 
 const sgn = (x: number, d = 1) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(d)}%`;

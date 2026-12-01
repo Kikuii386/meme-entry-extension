@@ -6,7 +6,7 @@
 // The scroll position of `main`, the paste box (text, focus, caret), the open Watching group and the
 // open sub-page all survive. A new view is built only when the user changes page.
 import type { ThemePref } from '../core/settings';
-import { reportError, send } from '../shared/messages';
+import { reportError, send, type BtProgress } from '../shared/messages';
 import { buildShell, type Shell, type View } from './shell';
 import { activePair, loadAll, pairName, rememberTab, S, samePairRef, saveSettings, type Tab } from './store';
 import { applyTheme, bootTheme, currentSystemDark, flipTheme, followSystem, resolveTheme } from './theme';
@@ -128,6 +128,13 @@ async function start(): Promise<void> {
     if (tab.active && (info.url || info.status === 'complete')) void followPair();
   });
   chrome.windows?.onFocusChanged?.addListener(() => void followPair());
+  // backtest progress from the background (v0.4.5); never answered here — the background answers requests
+  chrome.runtime.onMessage.addListener((m: unknown) => {
+    const p = m as BtProgress | null;
+    if (p?.type !== 'bt:progress' || !S.btRunning || !samePairRef(S.pair, p)) return;
+    S.btProgress = p;
+    refresh();
+  });
   void followPair();
 }
 

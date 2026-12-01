@@ -6,9 +6,10 @@ import { dexPairsResponse, gtOhlcvResponse } from '../core/schemas';
 import type { Candle, DexPair, PoolContext, TfKey } from '../core/types';
 import { parse, type Schema } from '../core/validate';
 import { GT_GAP_SEC } from '../shared/watch';
+import { MIN_BARS } from '../core/strategy';
 import { TTL, TtlCache, type Fresh } from './cache';
 import { logError } from './errlog';
-import { getJSON, withRetry } from './http';
+import { getJSON, HttpError, withRetry } from './http';
 import { RateQueue, type Priority } from './queue';
 
 // One queue per host — the only place API calls are spaced (SPEC §3). An HTTP 429
@@ -95,4 +96,44 @@ export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority
   return cache.get(`gt:${net}:${pool}:${tfKey}`, TTL.candles(tf.sec), () =>
     request(queues.gt, 'GeckoTerminal', url, gtOhlcvResponse, priority).then(candlesFromGt),
   );
+}
+
+/** GeckoTerminal's page size */
+export const GT_PAGE = 1000;
+
+/**
+ * Up to `pages` × 1000 candles for the backtest (v0.4.5, when the chart can't give them): pages of 1000
+ * going back with before_timestamp. Stops on a short page, at the pool's creation or after `pages`.
+ * Bars are de-duplicated by time, oldest first. A 429 after a page or more keeps what came back when that
+ * is ≥ MIN_BARS. Own cache key — the card and the scans keep fetchCandles (1000 bars).
+ * `onPage(k)` is called before page k (1-based) is asked for.
+ */
+export function fetchCandleHistory(
+  chain: string, pool: string, tfKey: TfKey, pages = 3, priority: Priority = 'high',
+  o: { createdAtSec?: number | null; onPage?: (k: number, of: number) => void } = {},
+): Promise<Fresh<Candle[]>> {
+  const net = CHAIN_TO_GT[chain] || chain;
+  const tf = TFS[tfKey];
+  const base = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=${GT_PAGE}&currency=usd`;
+  return cache.get(`gth:${net}:${pool}:${tfKey}:${pages}`, TTL.candles(tf.sec), async () => {
+    const byT = new Map<number, Candle>();
+    let before: number | null = null;
+    for (let k = 1; k <= pages; k++) {
+      o.onPage?.(k, pages);
+      let page: Candle[];
+      try {
+        page = await request(queues.gt, 'GeckoTerminal', before == null ? base : `${base}&before_timestamp=${before}`, gtOhlcvResponse, priority).then(candlesFromGt);
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 429 && byT.size >= MIN_BARS) break;
+        throw e;
+      }
+      for (const c of page) byT.set(c.t, c);
+      if (page.length < GT_PAGE || !page.length) break;
+      const oldest = page[0].t;
+      if (o.createdAtSec != null && oldest <= o.createdAtSec) break;
+      if (before != null && oldest >= before) break; // the API ignored before_timestamp — don't loop on one page
+      before = oldest;
+    }
+    return [...byT.values()].sort((a, b) => a.t - b.t);
+  });
 }

@@ -64,6 +64,18 @@ export type Request =
   | { type: 'diag:clear' }
   | { type: 'diag:log'; source: string; message: string; detail?: string };
 
+/** background → side panel while a backtest runs (v0.4.5): reading the chart, GeckoTerminal page k of n, running */
+export interface BtProgress {
+  type: 'bt:progress';
+  chain: string;
+  pair: string;
+  step: 'chart' | 'candles' | 'run';
+  page?: number;
+  pages?: number;
+  /** why the chart was not used (the panel shows a note for 'interval') */
+  miss?: string;
+}
+
 export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export type ResultOf<R extends Request['type']> =

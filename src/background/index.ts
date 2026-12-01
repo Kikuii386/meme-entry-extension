@@ -101,7 +101,7 @@ async function diagnostics(): Promise<DiagInfo> {
   };
 }
 
-async function handle(req: Request): Promise<unknown> {
+async function handle(req: Request, sender?: chrome.runtime.MessageSender): Promise<unknown> {
   await ready;
   switch (req.type) {
     case 'analyze:safety':
@@ -186,7 +186,7 @@ async function handle(req: Request): Promise<unknown> {
     case 'wl:clear':
       return clearList();
     case 'backtest:run':
-      return backtestPair(req.ref, req.save !== false);
+      return backtestPair(req.ref, req.save !== false, sender?.tab?.id);
     case 'wl:scanNow':
       void scan();
       return { started: true };
@@ -202,8 +202,8 @@ async function handle(req: Request): Promise<unknown> {
   }
 }
 
-chrome.runtime.onMessage.addListener((req: Request, _sender, sendResponse: (r: Response<unknown>) => void) => {
-  handle(req).then(
+chrome.runtime.onMessage.addListener((req: Request, sender, sendResponse: (r: Response<unknown>) => void) => {
+  handle(req, sender).then(
     (data) => sendResponse({ ok: true, data }),
     (e) => {
       // diag:* failures are not logged: the popup re-reads the log on every change (would loop)
