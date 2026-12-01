@@ -12,6 +12,8 @@ import type { Candle } from '../src/core/types';
 import { fixture } from './helpers';
 
 export const B = 900;
+/** each replay step reads the data this long after a bar opens — past the close grace, like a scan every 2 minutes */
+export const READ = 150;
 export const CFG: BtConfig = { tfSec: B, costPerLegFrac: 0.015, latencyBars: 0, stopFrac: 0.5, randomRuns: 1 };
 
 export interface Fx {
@@ -64,14 +66,14 @@ export function liveEntries(raw: Candle[], from: number, to: number, window = 10
   const out: { t: number; close: number; seenAt: number }[] = [];
   const days = new Set<number>();
   for (let now = from; now <= to; now += B) {
-    const view = liveView(raw, now + 60, window);
+    const view = liveView(raw, now + READ, window);
     if (view.length < 300) continue;
-    const a = analyzeChart(view, { nowSec: now + 60, dataAt: now + 60 }); // as checkChart: read just now
+    const a = analyzeChart(view, { nowSec: now + READ, dataAt: now + READ }); // as checkChart: read just now
     const s = a.todaySignal;
     if (!s || days.has(bkkDay(s.t))) continue;
     if (a.stale) continue; // the scan skips stale charts (no alert)
     days.add(bkkDay(s.t));
-    out.push({ t: s.t, close: s.close, seenAt: now + 60 });
+    out.push({ t: s.t, close: s.close, seenAt: now + READ });
   }
   return out;
 }
@@ -89,8 +91,8 @@ export function liveTrade(
   const seen = new Set<string>();
   const last = raw[raw.length - 1].t;
   for (let now = entryBarT + B; now <= last; now += B) {
-    const view = liveView(raw, now + 60, window);
-    const cs = liveSeries(view, B, now + 60); // as scanHoldings
+    const view = liveView(raw, now + READ, window);
+    const cs = liveSeries(view, B, now + READ); // as scanHoldings
     if (cs.length < 2) continue;
     const rsi = rsiArr(cs.map((x) => x.c), 14);
     const warmup = liveWarmup(view.length < 1000); // as scanHoldings: a full page is a cut window
@@ -100,10 +102,10 @@ export function liveTrade(
       const k = `${ev.t}|${ev.kind}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      exits.push({ kind: ev.kind, t: ev.t, seenAt: now + 60 });
+      exits.push({ kind: ev.kind, t: ev.t, seenAt: now + READ });
       if (ev.kind === 'sell1' && held.soldT.length < 9) {
         const px = pressPx(ev.t, cs);
-        held.soldT.push(now + 60);
+        held.soldT.push(now + READ);
         if (held.soldT.length === 1) held.firstSalePx = px;
       }
       if (ev.kind !== 'sell1') done = true;

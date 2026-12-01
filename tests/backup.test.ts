@@ -25,7 +25,7 @@ const closed = (id: string): ClosedTrade => ({
   id, chain: 'base', pair: `0x${id}`, symbol: 'OLD/WETH', entry: 0.002, entryT: T0 - 86400_000, sold: [{ t: T0 - 80000_000, px: 0.003 }], closedT: T0 - 3600_000, closePx: 0.0025, result: 0.31,
 });
 const watchDef = (pair: string, addedAt = T0) => ({
-  id: `solana:${pair}`, chain: 'solana', pair, token: 't', symbol: pair, name: `${pair}/SOL`, created: 1, above: null, below: null, setup: true, addedAt,
+  id: `solana:${pair}`, chain: 'solana', pair, token: 't', symbol: pair, name: `${pair}/SOL`, created: 1, setup: true, addedAt,
 });
 
 let env: ChromeEnv;

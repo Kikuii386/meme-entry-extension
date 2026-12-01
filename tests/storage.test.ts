@@ -35,7 +35,8 @@ describe('schema version + migration', () => {
     expect(p.remove).toEqual(expect.arrayContaining(['settings', 'watchlist']));
     const defs = Object.entries(p.syncSet).filter(([k]) => k.startsWith('w:'));
     expect(defs.map(([k]) => k)).toEqual(['w:solana:A', 'w:base:0xB']);
-    expect(defs[1][1]).toMatchObject({ above: null, symbol: 'BBB' });
+    expect(defs[1][1]).toMatchObject({ symbol: 'BBB' });
+    expect(defs[0][1]).not.toHaveProperty('above'); // old price targets are dropped from stored items (v0.4.8)
     expect('tf' in (defs[1][1] as object)).toBe(false); // v0.3: always 15m
     expect('status' in (defs[0][1] as object)).toBe(false); // scan state stays local
     expect((p.set.watchState as Record<string, { safe: unknown; last: unknown }>)['base:0xB'].safe).toBeNull();

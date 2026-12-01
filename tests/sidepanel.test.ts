@@ -118,7 +118,7 @@ describe('Holding (spec §5)', () => {
 
 describe('Watching (spec §5)', () => {
   const w = (id: string, o: Partial<WatchItem> = {}): WatchItem => ({
-    id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true,
+    id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, setup: true,
     last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1,
     sig: 'wait', buyBelow: null, deep: false, supply: 1e9, ...o,
   });
@@ -500,7 +500,7 @@ describe('shell (spec §4)', () => {
 describe('rendered text: no emoji, no ALL-CAPS, long text only in About', () => {
   it('every page', () => {
     installChromeMock();
-    const w = (id: string, o: Partial<WatchItem>): WatchItem => ({ id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, above: null, below: null, setup: true, last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, deep: false, supply: 1e9, ...o });
+    const w = (id: string, o: Partial<WatchItem>): WatchItem => ({ id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, setup: true, last: 0.001, ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, deep: false, supply: 1e9, ...o });
     S.state = {
       holdings: [{ trade: { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'FLOAT/SOL', entry: 0.001, entryT: 1, sold: [{ t: 2, px: 0.002 }], undo: null }, state: { pending: 'sellAll', price: 0.0009, at: 1 } }],
       list: [w('A', { sig: 'entry' }), w('B', {}), w('C', { safe: 'fail', safeNote: 'Pool < 4d' })],

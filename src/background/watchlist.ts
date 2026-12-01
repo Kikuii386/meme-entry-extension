@@ -18,7 +18,7 @@ import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWar
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
-  entryCard, floorOkCard, floorReachedCard, rsiOkCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopOkCard, stopReachedCard,
+  entryCard, floorReachedCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
@@ -173,8 +173,6 @@ function makeItem(pair: DexPair): WatchItem {
     symbol: pair.baseToken.symbol,
     name: `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}`,
     created: pair.pairCreatedAt ?? null,
-    above: null,
-    below: null,
     setup: true,
     last: Number.isFinite(price) && price > 0 ? price : null,
     ch24: pair.priceChange?.h24 ?? null,
@@ -293,13 +291,11 @@ export async function processBulk(): Promise<void> {
   if (addedAny) void scan();
 }
 
-export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'above' | 'below' | 'setup'>>): Promise<void> {
-  const price = (v: number | null | undefined) => (v == null || !Number.isFinite(v) || v <= 0 ? null : v);
+/** the only thing to change on a watched coin: whether its chart is scanned (no price targets, v0.4.8) */
+export function updateItem(id: string, patch: Partial<Pick<WatchItem, 'setup'>>): Promise<void> {
   return mutate((list) => {
     const w = list.find((x) => x.id === id);
     if (!w) return;
-    if ('above' in patch) w.above = price(patch.above);
-    if ('below' in patch) w.below = price(patch.below);
     if (typeof patch.setup === 'boolean') w.setup = patch.setup;
   });
 }
@@ -337,7 +333,6 @@ export async function scan(): Promise<void> {
         /* already logged by the API layer; prices for this chain stay as they were */
       }
     }
-    const alerts: Alert[] = [];
     await mutate((items) => {
       for (const w of items) {
         const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
@@ -347,18 +342,8 @@ export async function scan(): Promise<void> {
         w.last = price;
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
         w.supply = supplyOf(p) ?? w.supply;
-        const ref = { chain: w.chain, pair: w.pair };
-        if (w.above != null && price >= w.above) {
-          alerts.push({ key: `${w.pair}|above@${w.above}`, text: `${w.symbol} ถึง ${fmtPrice(w.above)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
-          w.above = null; // one-shot, cleared in the same write
-        }
-        if (w.below != null && price <= w.below) {
-          alerts.push({ key: `${w.pair}|below@${w.below}`, text: `${w.symbol} ลงมาถึง ${fmtPrice(w.below)}\nราคาตอนนี้ ${fmtPrice(price)}`, ref });
-          w.below = null;
-        }
       }
     });
-    for (const a of alerts) await emit(a);
 
     // 2) chart signals: rotate through eligible coins, limited by the GeckoTerminal budget per cycle
     const queue = list.filter((w) => w.setup && w.safe !== 'fail');
@@ -441,15 +426,15 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi, warmup });
       const w = st.warning;
       holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
-      const vo = { supply: t.supply, unit: settings.displayUnit };
+      const vo = { name: t.symbol, chain: t.chain, supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
         const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
         const c = ev.kind === 'sell1'
-          ? sell1Card({ name: t.symbol, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, ...vo })
+          ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length })
           : ev.kind === 'sellAll'
-            ? sellAllCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px), ...vo })
-            : stopCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, stopFrac, ...vo });
+            ? sellAllCard({ ...vo, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px) })
+            : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }
       // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,
@@ -463,17 +448,19 @@ export async function scanHoldings(settings: Settings): Promise<number> {
         };
         for (const k of ['stop', 'floor', 'rsi'] as const) {
           if (ruleHeld[k] || !(await wasSent(`${t.pair}|${b.t}|${k}Warn`))) continue;
-          const ok = k === 'stop' ? stopOkCard(t.symbol, b.c, vo) : k === 'floor' ? floorOkCard(t.symbol, b.c, vo) : rsiOkCard(t.symbol, rsi[j] ?? NaN);
+          const ok = k === 'rsi'
+            ? rsiNoSaleCard({ ...vo, barT: b.t, price: b.c, entry: t.entry, rsi: rsi[j] ?? NaN })
+            : keepHoldingCard({ ...vo, kind: k, barT: b.t, price: b.c, entry: t.entry });
           await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true, barCloseT: b.t + 900 }));
         }
       }
       // the forming bar reached a rule: warn once per bar
       if (w) {
         const c = w.kind === 'stop'
-          ? stopReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac, ...vo })
+          ? stopReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac })
           : w.kind === 'floor'
-            ? floorReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry, ...vo })
-            : rsiReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi, ...vo });
+            ? floorReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry })
+            : rsiReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi });
         await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true, barCloseT: w.closeT }));
       }
     } catch (e) {

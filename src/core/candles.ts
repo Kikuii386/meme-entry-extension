@@ -14,8 +14,8 @@ export function parseGtOhlcv(json: unknown): Candle[] {
   return candlesFromGt(parse('GeckoTerminal', gtOhlcvResponse, json));
 }
 
-/** GeckoTerminal adds a bar's last trades a little after it closes: wait this long before calling it closed */
-export const CLOSE_GRACE_SEC = 60;
+/** GeckoTerminal adds a bar's last trades a little after it closes: wait this long before calling it closed (owner: 2 min) */
+export const CLOSE_GRACE_SEC = 120;
 
 /**
  * The newest bar is only "forming" while its 15 minutes run (audit, 1 Dec). When nothing traded after it, the data

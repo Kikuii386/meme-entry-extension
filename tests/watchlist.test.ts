@@ -41,7 +41,7 @@ describe('watchlist (background)', () => {
     expect(env.alarms.has(wl.ALARM)).toBe(false);
   });
 
-  it('fires one-shot price alerts and clears the level', async () => {
+  it('no price targets: a price crossing old above / below levels sends nothing, the fields are gone (v0.4.8)', async () => {
     const env = installChromeMock();
     env.sync.settings = { chromeNotify: true };
     const { setNotifier } = await import('../src/background/alerts');
@@ -51,19 +51,17 @@ describe('watchlist (background)', () => {
     const wl = await import('../src/background/watchlist');
     await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
     const [item] = await wl.getList();
-    await wl.updateItem(item.id, { above: 0.003, below: 0.001, setup: false });
+    await wl.updateItem(item.id, { setup: false });
     await wl.scan();
     expect(env.notifications).toHaveLength(0);
     state.price = '0.0031';
     (await import('../src/background/api')).cache.clear(); // real scans are ≥ 1 min apart (pair TTL 30 s)
     await wl.scan();
-    expect(env.notifications).toHaveLength(1);
-    expect(env.notifications[0].title).toContain('ถึง');
+    expect(env.notifications).toHaveLength(0); // no price targets any more (v0.4.8)
     const [after] = await wl.getList();
-    expect(after.above).toBeNull();
-    expect(after.below).toBe(0.001);
-    await wl.scan();
-    expect(env.notifications).toHaveLength(1); // not repeated
+    expect(after).not.toHaveProperty('above');
+    expect(after).not.toHaveProperty('below');
+    expect(after.setup).toBe(false);
   });
 
   it('alerts the Drop 15m signal of the day once (one per Bangkok day), as a Chrome notification when that switch is on', async () => {
@@ -77,9 +75,9 @@ describe('watchlist (background)', () => {
     await wl.scan();
     const notes = env.notifications.filter((n) => n.title.startsWith('Entry'));
     expect(notes).toHaveLength(1);
-    expect(notes[0].title).toBe('Entry  JOB/SOL  Solana');
+    expect(notes[0].title).toBe('Entry  JOB/SOL'); // the chain is in the footer (v0.4.8)
     // the card body: market cap by default, the signal bar date / time (Asia/Bangkok) and the hashtag
-    expect(notes[0].message).toMatch(/^MC \$[\d.]+[KMB]?\n3d −[\d.]+% {3}24h −[\d.]+%\nBuy below \$[\d.]+[KMB]?\nStop \$[\d.]+[KMB]? \(−50%\)\n\d{1,2} [A-Z][a-z]{2}, bar \d{2}:\d{2} {3}#JOB$/);
+    expect(notes[0].message).toMatch(/^MC \$[\d.]+[KMB]?\n3d −[\d.]+% {3}24h −[\d.]+%\nBuy below \$[\d.]+[KMB]?\nStop \$[\d.]+[KMB]? \(−50%\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d{2}:\d{2} {3}#JOB$/);
     const [after] = await wl.getList();
     expect(after.hot).toBe(true);
     expect(after.lastSetup).toMatch(/^drop@\d+$/);

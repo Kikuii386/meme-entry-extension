@@ -167,7 +167,7 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       return telegramView();
     }
     case 'tg:test':
-      await sendTelegram(testCard());
+      await sendTelegram(testCard((await loadTelegram()).threadId));
       return telegramView();
     case 'backup:get':
       return backupView();
