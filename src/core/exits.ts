@@ -1,14 +1,23 @@
-// Exits (v0.3 spec §3). A trade = 10 parts: 9 are sold by the rules, 1 (the moonbag) is never sold by any rule.
-//   Sell 10%    a closed 15m bar with RSI(14, Wilder) > 80 — every such bar is one sale, at most 9
-//   Floor       at least one part sold and a closed 15m bar ≤ floor → sell what is left of the 9
-//               floor = entry + (first sale price − entry) / 2 — half of the first gain, never below
-//               entry; set once at the first sale and never moved by later sales (owner, 30 Nov)
-//   Stop        price touches ≤ entry × (1 − stop) — the bar's low, no need to wait for the close
+// Exits (v0.3 spec §3, as the owner means them — v0.4.6). A trade = 10 parts: 9 are sold by the rules,
+// 1 (the moonbag) is never sold by any rule. Every exit is decided at the 15m close:
+//   Sell 10%    a closed bar with RSI(14, Wilder) ≥ 80, close > entry and real trades (v > 0) — one sale per
+//               such bar, at most 9 (RSI is computed on the filled series; a filled bar is never the signal)
+//   Floor       at least one part sold and a closed bar ≤ floor → sell what is left of the 9
+//               floor = entry + (first sale − entry) / 2 — half of the first gain, never below entry;
+//               set once at the first sale and never moved by later sales (owner, 30 Nov)
+//   Stop        a closed bar with close ≤ entry × (1 − stop) → Stop Hit (a wick below that closes above is not a stop)
 // No fixed targets, no R, no ATR trail, no time stop, no moonbag stop.
 //
-// First sale price: live = the price at the first `Sold 10%` press; backtest = the close of the first
-// RSI > 80 bar (the bar that gave the signal). Example: entry 1.00, first sale 1.60 → floor 1.30;
-// a later close 1.31 keeps holding, a close 1.30 → Sell All.
+// First sale price: live = the price of the first `Sold 10%` press; backtest = the fill of the first sale
+// (the open of the bar after the first RSI bar). Backtest: every exit fills at the NEXT bar's open.
+// Example: entry 1.00, stop −50% → stop 0.50. A bar wicks to 0.40 and closes 0.60 → holding. A bar closes
+// 0.50 → Stop Hit, the backtest sells at the next open. RSI 80 on a bar closing 1.70 → Sell 10%, filled at the
+// next open 1.60 → floor 1.30; a later close 1.31 keeps holding, a close 1.30 → Sell All at the next open.
+// RSI 85 on a bar closing 0.95 (≤ entry) → no sale.
+//
+// Warnings (live only, from the forming bar, v0.4.6): its low ≤ stop → "Stop reached"; after a sale, its low
+// ≤ floor → "Floor reached"; RSI of the forming bar ≥ 80 with the price above entry → "RSI 80 reached"
+// (off by default). The close then confirms (Stop Hit / Sell All / Sell 10%) or not.
 //
 // Live (owner, 28 Nov): the extension cannot see real trades — the trade state comes only from button
 // presses. `Sell 10%` stays pending until `Sold 10%` is pressed (several RSI bars before a press still
@@ -18,7 +27,7 @@ import type { Series } from './indicators';
 import type { Candle } from './types';
 
 export const EXIT = {
-  /** RSI(14) above this on a closed bar = sell one part */
+  /** RSI(14) at or above this on a closed bar (close above entry, real trades) = sell one part */
   sellRsi: 80,
   /** parts sold by the rules; the 10th is the moonbag */
   maxSells: 9,
@@ -31,6 +40,10 @@ const BAR = 900;
 export const stopPrice = (entry: number, stopFrac: number) => entry * (1 - stopFrac);
 
 /** Floor after the first sale: half of the first gain, never below entry (a first sale at or below entry, or no price → entry) */
+/** a sale bar: RSI ≥ 80, real trades, and (when an entry is given) close above it */
+export const isSellBar = (x: Pick<Candle, 'c' | 'v'>, r: number | null | undefined, entry?: number): boolean =>
+  r != null && r >= EXIT.sellRsi && x.v > 0 && (entry == null || x.c > entry);
+
 export const floorPrice = (entry: number, firstSalePx: number | null | undefined): number =>
   firstSalePx != null && Number.isFinite(firstSalePx) && firstSalePx > entry ? entry + (firstSalePx - entry) / 2 : entry;
 
@@ -46,6 +59,21 @@ export interface HeldTrade {
 }
 
 export type PendingKind = 'sell1' | 'sellAll' | 'stop';
+export type WarnKind = 'stop' | 'floor' | 'rsi';
+/** the forming bar reached a rule; its close decides */
+export interface ExitWarning {
+  kind: WarnKind;
+  /** open time of the forming bar */
+  t: number;
+  /** when it closes (unix s) */
+  closeT: number;
+  /** price now (close of the forming bar) */
+  price: number;
+  rsi?: number;
+}
+/** the warning line: "Stop reached, closes 18:30" (card, side panel) and the alert title */
+export const WARN_WORD: Record<WarnKind, string> = { stop: 'Stop reached', floor: 'Floor reached', rsi: 'RSI 80 reached' };
+
 export interface ExitStatus {
   stopPx: number;
   /** floorPrice(entry, first sale), shown once at least one part was sold */
@@ -55,13 +83,16 @@ export interface ExitStatus {
   /** RSI of the last closed bar */
   rsiNow: number | null;
   sold: number;
+  /** the forming bar reached the stop / floor / RSI 80 (null when a rule is already due for it) */
+  warning: ExitWarning | null;
 }
 
 /**
  * The rules applied to a held trade on 15m candles (oldest first; the last one is still forming).
  * Priority when several apply: Stop Hit, then Sell All, then Sell 10% (stops before sales).
+ * `earlyRsi` = also warn when the forming bar's RSI reaches 80 (Settings → Early RSI alerts).
  */
-export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number): ExitStatus {
+export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number, o: { earlyRsi?: boolean } = {}): ExitStatus {
   const n = cs.length;
   const sold = Math.min(EXIT.maxSells, t.soldT.length);
   const stopPx = stopPrice(t.entry, stopFrac);
@@ -75,23 +106,43 @@ export function exitStatus(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
     if (fl != null) pending = { kind: 'sellAll', t: fl };
   }
   if (!pending && sold < EXIT.maxSells) {
-    // Sell 10%: a bar that closed after the last press with RSI > 80
+    // Sell 10%: a bar that closed after the last press with RSI ≥ 80, above entry, with trades
     for (let j = 0; j <= lastClosed; j++) {
-      const r = rsi[j];
-      if (cs[j].t + BAR > lastPress && r != null && r > EXIT.sellRsi) {
-        pending = { kind: 'sell1', t: cs[j].t, rsi: r };
+      if (cs[j].t + BAR > lastPress && isSellBar(cs[j], rsi[j], t.entry)) {
+        pending = { kind: 'sell1', t: cs[j].t, rsi: rsi[j]! };
         break;
       }
     }
   }
   const r = lastClosed >= 0 ? rsi[lastClosed] : null;
-  return { stopPx, floor: sold ? floorPrice(t.entry, t.firstSalePx) : null, pending, rsiNow: r ?? null, sold };
+  const floor = sold ? floorPrice(t.entry, t.firstSalePx) : null;
+  return { stopPx, floor, pending, rsiNow: r ?? null, sold, warning: formingWarning(cs, rsi, t, stopPx, floor, pending, o.earlyRsi === true) };
 }
 
-/** Stop: the first bar since the entry bar whose low touches the stop, the forming one included */
+/**
+ * The forming bar against the rules (live warnings): low ≤ stop, then (after a sale) low ≤ floor, then
+ * (when switched on) RSI ≥ 80 with the price above entry. Nothing once the stop or Sell All is already due.
+ */
+function formingWarning(
+  cs: readonly Candle[], rsi: Series, t: HeldTrade, stopPx: number, floor: number | null, pending: ExitStatus['pending'], earlyRsi: boolean,
+): ExitWarning | null {
+  const n = cs.length;
+  if (!n) return null;
+  const f = cs[n - 1];
+  if (f.t + BAR <= t.entryT) return null;
+  const base = { t: f.t, closeT: f.t + BAR, price: f.c };
+  if (pending?.kind === 'stop') return null;
+  if (f.l <= stopPx) return { kind: 'stop', ...base };
+  if (pending?.kind === 'sellAll') return null;
+  if (floor != null && t.soldT.length && f.t + BAR > t.soldT[0] && f.l <= floor) return { kind: 'floor', ...base };
+  const r = rsi[n - 1];
+  if (earlyRsi && t.soldT.length < EXIT.maxSells && isSellBar(f, r, t.entry)) return { kind: 'rsi', ...base, rsi: r! };
+  return null;
+}
+
+/** Stop: the first bar that closed after the entry press at or below the stop (closed bars only) */
 function firstStop(cs: readonly Candle[], t: HeldTrade, stopPx: number): number | null {
-  const entryBar = Math.floor(t.entryT / BAR) * BAR;
-  for (const x of cs) if (x.t >= entryBar && x.l <= stopPx) return x.t;
+  for (let j = 0; j <= cs.length - 2; j++) if (cs[j].t + BAR > t.entryT && cs[j].c <= stopPx) return cs[j].t;
   return null;
 }
 
@@ -104,12 +155,15 @@ function firstFloorHit(cs: readonly Candle[], t: HeldTrade): number | null {
   return null;
 }
 
-/** Every closed bar (index) with RSI > 80, skipping the warm-up at the start of the data. */
-export function rsiSellBars(rsi: Series, lastClosed: number, warmup = RSI_WARMUP_BARS): number[] {
+/**
+ * Every closed bar (index) with RSI ≥ 80, skipping the warm-up at the start of the data. With volumes `v`,
+ * bars without trades are left out (no entry here, so no "above entry" check).
+ */
+export function rsiSellBars(rsi: Series, lastClosed: number, warmup = RSI_WARMUP_BARS, v?: readonly number[]): number[] {
   const out: number[] = [];
   for (let j = warmup; j <= lastClosed && j < rsi.length; j++) {
     const r = rsi[j];
-    if (r != null && r > EXIT.sellRsi) out.push(j);
+    if (r != null && r >= EXIT.sellRsi && (!v || v[j] > 0)) out.push(j);
   }
   return out;
 }
@@ -126,70 +180,52 @@ export interface Leg {
 }
 
 /**
- * One trade bought at the open of bar `entryIdx` (backtest honesty, CLAUDE.md):
- *  - signals on a closed bar (RSI > 80, close ≤ floor after a sale) fill at the next bar's open
- *  - the floor is set from the close of the first RSI > 80 bar (the first sale's signal) and never moves
- *  - the stop is checked intrabar on the low before anything at that bar's close; a gap through it fills at the open
+ * One trade bought at the open of bar `entryIdx` (backtest honesty, CLAUDE.md; v0.4.6):
+ *  - every exit is decided at a bar's close and fills at the NEXT bar's open: Stop (close ≤ stop), then
+ *    Sell All (after a sale, close ≤ floor), then Sell 10% (RSI ≥ 80, close > entry, real trades)
+ *  - a gap fills at that open whatever it is (no fill at the stop price)
+ *  - the floor is set from the first sale's fill and never moves
  *  - the 9 parts still unsold when the data ends, and the moonbag, are valued at the last closed bar's close
  */
 export function simulateExits(
-  bars: { o: number[]; l: number[]; c: number[] },
+  bars: { o: number[]; c: number[]; v?: number[] },
   rsi: Series,
   entryIdx: number,
   entryPx: number,
   stopFrac: number,
   lastClosed: number,
 ): { legs: Leg[]; exitIdx: number; open: boolean } {
-  const { o, l, c } = bars;
+  const { o, c, v } = bars;
   const part = 1 / EXIT.parts;
   const stop = stopPrice(entryPx, stopFrac);
   const legs: Leg[] = [];
   let left: number = EXIT.maxSells;
-  let sold = 0;
-  let sellNext = false;
-  let allNext = false;
+  let next: 'sell' | 'all' | 'stop' | null = null;
   let floor: number | null = null;
   let j = entryIdx;
   let exitIdx = lastClosed;
   for (; j <= lastClosed && left > 0; j++) {
     // what the previous close decided fills at this open
-    if (allNext) {
-      legs.push({ idx: j, px: o[j], frac: left * part, reason: 'sellAll' });
+    if (next === 'stop' || next === 'all') {
+      legs.push({ idx: j, px: o[j], frac: left * part, reason: next === 'stop' ? 'stop' : 'sellAll' });
       left = 0;
       exitIdx = j;
       break;
     }
-    if (sellNext) {
+    if (next === 'sell') {
       legs.push({ idx: j, px: o[j], frac: part, reason: 'sell' });
       left--;
-      sold++;
-      sellNext = false;
+      floor ??= floorPrice(entryPx, o[j]);
       if (!left) {
         exitIdx = j;
         break;
       }
     }
-    if (o[j] <= stop) {
-      legs.push({ idx: j, px: o[j], frac: left * part, reason: 'gap' });
-      left = 0;
-      exitIdx = j;
-      break;
-    }
-    if (l[j] <= stop) {
-      legs.push({ idx: j, px: stop, frac: left * part, reason: 'stop' });
-      left = 0;
-      exitIdx = j;
-      break;
-    }
+    next = null;
     // at the close
-    if (sold >= 1 && floor != null && c[j] <= floor) allNext = true;
-    else {
-      const r = rsi[j];
-      if (r != null && r > EXIT.sellRsi) {
-        sellNext = true;
-        floor ??= floorPrice(entryPx, c[j]);
-      }
-    }
+    if (c[j] <= stop) next = 'stop';
+    else if (floor != null && c[j] <= floor) next = 'all';
+    else if (isSellBar({ c: c[j], v: v ? v[j] : 1 }, rsi[j], entryPx)) next = 'sell';
   }
   const open = left > 0;
   if (open) legs.push({ idx: lastClosed, px: c[lastClosed], frac: left * part, reason: 'eod' });
@@ -207,8 +243,8 @@ export interface ExitEvent {
 }
 
 /**
- * Every rule hit since the trade was entered, one per bar: each closed RSI > 80 bar (while fewer than
- * 9 presses), the first close ≤ floor after a sale, the first touch of the stop. Sell 10% bars after a
+ * Every rule hit since the trade was entered, one per closed bar: each sale bar (RSI ≥ 80, close > entry,
+ * real trades; while fewer than 9 presses), the first close ≤ floor after a sale, the first close ≤ stop. Sell 10% bars after a
  * stop or a sell-all are left out (the rest is sold by then). Alerts de-duplicate these by bar time.
  */
 export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, stopFrac: number): ExitEvent[] {
@@ -221,7 +257,7 @@ export function exitEvents(cs: readonly Candle[], rsi: Series, t: HeldTrade, sto
   if (t.soldT.length < EXIT.maxSells) {
     for (let j = 0; j <= cs.length - 2; j++) {
       const r = rsi[j];
-      if (cs[j].t + BAR > t.entryT && cs[j].t <= end && r != null && r > EXIT.sellRsi) out.push({ kind: 'sell1', t: cs[j].t, rsi: r });
+      if (cs[j].t + BAR > t.entryT && cs[j].t <= end && isSellBar(cs[j], r, t.entry)) out.push({ kind: 'sell1', t: cs[j].t, rsi: r! });
     }
   }
   return out.sort((a, b) => a.t - b.t);

@@ -24,15 +24,22 @@ describe('fail-safe: missing or malformed data never gives ✅', () => {
     ['GeckoTerminal malformed', (w) => { w.gt = { data: { attributes: { ohlcv_list: [[1, 2]] } } }; }, /แท่งเทียน \(GeckoTerminal\)/],
     ['GeckoTerminal returns no bars', (w) => { w.candles = []; }, /แท่งเทียน/],
     ['too few bars', (w) => { w.candles = w.candles!.slice(-20); }, /มีแค่ \d+ แท่ง/],
-    ['candles 40% gaps (thin trading)', (w) => {
-      // drop 2 of every 5 bars before the setup — the gaps get filled flat and flagged
-      w.candles = w.candles!.filter((_, i, a) => i >= a.length - 8 || i % 5 > 1);
-    }, /ขาดช่วง/],
     ['pair without pairCreatedAt', (w) => { delete w.pair.pairCreatedAt; }, /อายุ pool/],
     ['pair without txns', (w) => { delete w.pair.txns; }, /ซื้อ\/ขาย/],
     ['pair without market cap / FDV', (w) => { delete w.pair.marketCap; delete w.pair.fdv; }, /Market Cap/],
     ['pair with a malformed price (dropped) → not found', (w) => { w.pair.priceUsd = 'NaN'; }, /.*/],
   ];
+
+  it('candles 40% gaps (thin trading, v0.4.6) → Wait "Thin trading", never ✅', async () => {
+    const w = world();
+    // drop 2 of every 5 bars before the setup — the gaps get filled flat (no trades)
+    w.candles = w.candles!.filter((_, i, a) => i >= a.length - 8 || i % 5 > 1);
+    const { r } = await analyze(w);
+    expect(r.chart?.thin).toBe(true);
+    expect(r.chart?.entry).toBe(false);
+    expect(r.verdict.cls).toBe('wait');
+    expect(r.verdict.title).toContain('ซื้อขายบาง');
+  });
 
   it.each(cases)('%s → not ✅, and says what is missing', async (_name, breakIt, why) => {
     const w = world();

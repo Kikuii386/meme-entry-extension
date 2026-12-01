@@ -1,4 +1,4 @@
-import { MAX_GAP_RATIO, sanitizeCandles, type CandleQuality } from './candles';
+import { sanitizeCandles, type CandleQuality } from './candles';
 import { atrArr, emaArr, rsiArr, vwapArr, type Series } from './indicators';
 import { ENTRY, STRATEGY_TF_SEC, type EntryParams } from './settings';
 import type { Candle } from './types';
@@ -13,6 +13,10 @@ import type { Candle } from './types';
 // is a signal, 0.50 is still a signal (exactly 50% below), 0.4999 is not (too deep → Wait).
 // A bar that is too deep does not use up the day: a later bar that is back above the floor and still
 // meets 13% / 9% is the day's signal.
+// Only a bar with real trades (v > 0; bars filled where the API had none have v = 0) can be the signal bar.
+// Thin pool (v0.4.6): more than 25% of the 288 bars ending at the bar had no trades → no entry anywhere
+// (card Wait "Thin trading", arrows, alerts, Watching, backtest). Example: 80 of the last 288 bars
+// filled (27.8%) → no Entry even when 13% / 9% hold.
 // One signal per coin per calendar day in Asia/Bangkok (UTC+7, no DST): the first bar of the day
 // that meets the condition. The daily limit applies to alerts, signal arrows and the backtest;
 // the card shows Entry whenever the last closed bar meets the condition (owner, 28 Nov).
@@ -65,6 +69,24 @@ export interface DropCheck {
   tooDeep: boolean;
 }
 
+/** thin pool: more than `maxShare` of the last `bars` 15m bars had no trades (v0.4.6) */
+export const THIN = { bars: 288, maxShare: 0.25 } as const;
+/** the Wait reason for a thin pool */
+export const THIN_TEXT = 'Thin trading';
+
+/** share of bars without trades (v ≤ 0, filled bars included) among the `w` bars ending at bar i */
+export function noTradeShare(v: readonly number[], i: number, w: number = THIN.bars): number {
+  const a = Math.max(0, i - w + 1);
+  if (i < 0 || i >= v.length) return 0;
+  let k = 0;
+  for (let j = a; j <= i; j++) if (!(v[j] > 0)) k++;
+  return k / (i - a + 1);
+}
+/** more than 25% of the 288 bars ending at bar i had no trades */
+export const isThin = (v: readonly number[], i: number) => noTradeShare(v, i) > THIN.maxShare;
+/** bar i may be a signal bar (entry or RSI sale): it had real trades and the pool is not thin there */
+export const canSignal = (v: readonly number[] | undefined, i: number) => !v || (v[i] > 0 && !isThin(v, i));
+
 /** the Wait reason when the price fell through the entry floor: "3d drop > 50%" */
 export const TOO_DEEP_TEXT = `3d drop > ${Math.round((1 - ENTRY.floor3d) * 100)}%`;
 
@@ -91,9 +113,12 @@ export function dropAt(c: readonly number[], i: number, p: EntryParams = ENTRY):
  * Signal bars, one per Asia/Bangkok day: the first bar of the day where the Drop condition holds.
  * A day counts only when the data has its 00:00 bar (does not start mid-day) and 288 bars before
  * that bar — otherwise an earlier bar of the same day could have been the signal.
- * `lastIdx` = last bar that may be used (the last closed bar).
+ * `lastIdx` = last bar that may be used (the last closed bar). With volumes `v`, a bar without trades or in a
+ * thin stretch is never the signal (it does not use up the day either).
  */
-export function daySignals(t: readonly number[], c: readonly number[], lastIdx = c.length - 1, p: EntryParams = ENTRY): number[] {
+export function daySignals(
+  t: readonly number[], c: readonly number[], lastIdx = c.length - 1, p: EntryParams = ENTRY, v?: readonly number[],
+): number[] {
   const out: number[] = [];
   let day = NaN;
   let dayOk = false;
@@ -106,7 +131,7 @@ export function daySignals(t: readonly number[], c: readonly number[], lastIdx =
       dayOk = t[i] === bkkDayStart(d) && i >= p.bars3d;
     }
     if (!dayOk || done) continue;
-    if (dropAt(c, i, p)?.hit) {
+    if (dropAt(c, i, p)?.hit && canSignal(v, i)) {
       out.push(i);
       done = true;
     }
@@ -131,8 +156,12 @@ export interface ChartAnalysis {
   barLow?: number;
   /** the Drop condition on the last closed bar */
   drop?: DropCheck;
-  /** the last closed bar meets the condition → Entry */
+  /** the last closed bar meets the condition, had trades and the pool is not thin → Entry */
   entry?: boolean;
+  /** more than 25% of the last 288 bars had no trades (v0.4.6) → Wait "Thin trading" */
+  thin?: boolean;
+  /** share of the last 288 bars without trades */
+  noTradeShare?: number;
   /** RSI(14, Wilder) of the last closed bar */
   rsi?: number | null;
   /** today's signal bar (Asia/Bangkok day of the last closed bar), if there was one */
@@ -150,14 +179,13 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
   const n = cs.length;
   if (n < MIN_BARS) return { insufficient: true, bars: n, quality };
   const nowSec = opt.nowSec ?? Date.now() / 1000;
+  // no-trade bars are judged by the thin-pool rule below (Wait), not as missing data
   const dataWarnings: string[] = [];
-  if (quality.gapRatio > MAX_GAP_RATIO) {
-    dataWarnings.push(`แท่งเทียนขาดช่วง ${Math.round(quality.gapRatio * 100)}% (ไม่มีการเทรด — เติมเป็นแท่งราคาเดิม)`);
-  }
-  const t = cs.map((x) => x.t), c = cs.map((x) => x.c);
+  const t = cs.map((x) => x.t), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
   const i = n - 2;
   const drop = dropAt(c, i)!;
-  const sigs = daySignals(t, c, i);
+  const thin = isThin(v, i);
+  const sigs = daySignals(t, c, i, ENTRY, v);
   const last = sigs[sigs.length - 1];
   const sd = last != null && bkkDay(t[last]) === bkkDay(t[i]) ? dropAt(c, last) : null;
   const todaySignal = sd && last != null ? { t: t[last], idx: last, close: c[last], ch3d: sd.ch3d, ch24h: sd.ch24h, buyBelow: sd.buyBelow } : null;
@@ -171,7 +199,9 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
     price: c[n - 1],
     barLow: cs[i].l,
     drop,
-    entry: drop.hit,
+    entry: drop.hit && canSignal(v, i),
+    thin,
+    noTradeShare: noTradeShare(v, i),
     rsi: rsiArr(c, 14)[i],
     todaySignal,
   };

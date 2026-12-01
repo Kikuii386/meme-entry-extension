@@ -30,6 +30,8 @@ export interface Settings {
   overlay: OverlaySettings;
   /** also show alerts as Chrome notifications (v0.3 spec §7: off by default) */
   chromeNotify: boolean;
+  /** Telegram: warn when the forming bar's RSI reaches 80 (v0.4.6, off by default; stop / floor warnings are always on) */
+  earlyRsi: boolean;
   /** show values as market cap (default) or price — stored values stay USD prices */
   displayUnit: DisplayUnit;
   /** side panel colours (side-panel spec §3): follow the system (default) or fixed */
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   latencyBars: 0,
   overlay: DEFAULT_OVERLAY,
   chromeNotify: false,
+  earlyRsi: false,
   displayUnit: 'mcap',
   theme: 'system',
 };
@@ -80,6 +83,7 @@ export function normalizeSettings(raw: unknown): Settings {
       draw: typeof ov.draw === 'boolean' ? ov.draw : DEFAULT_OVERLAY.draw,
     },
     chromeNotify: r.chromeNotify === true,
+    earlyRsi: r.earlyRsi === true,
     displayUnit: r.displayUnit === 'price' ? 'price' : 'mcap',
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'system',
   };

@@ -3,8 +3,8 @@
 import type { FullResult } from '../background/analyze';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
-import { EXIT, floorPrice, stopPrice, type PendingKind } from '../core/exits';
-import { bkkClock, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
+import { EXIT, floorPrice, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
+import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { summaryRows, type SavedBacktest } from '../shared/backtestView';
 import type { ClosedTrade, UserTrade } from '../shared/trades';
@@ -113,9 +113,9 @@ function stopRow(entry: number, stopFrac: number, fmt: (p: number) => string): R
   return { label: 'Stop', value: fmt(stopPrice(entry, stopFrac)), extra: fmtSignedPct(-stopFrac, 0), extraTone: 'down' };
 }
 
-/** "Sell 10%  RSI > 80  now 41" */
+/** "Sell 10%  RSI ≥ 80  now 41" */
 function sellRow(label: string, rsi: number | null | undefined): Row {
-  return { label, value: `RSI > ${EXIT.sellRsi}`, extra: rsi != null && Number.isFinite(rsi) ? `now ${rsi.toFixed(0)}` : undefined, extraTone: 'muted' };
+  return { label, value: `RSI ≥ ${EXIT.sellRsi}`, extra: rsi != null && Number.isFinite(rsi) ? `now ${rsi.toFixed(0)}` : undefined, extraTone: 'muted' };
 }
 
 /** "3d / 24h  −15.2%  −10.4%" (v0.3 spec §5) */
@@ -144,6 +144,8 @@ export function tableModel(r: FullResult): TableModel {
   if (ch.stale) return make('wait', staleText(ch.staleMin ?? 0), [safety], watch);
   if (sources.length) return make('incomplete', sourcesText(sources), [safety]);
   const d = ch.drop!;
+  // more than 25% of the last 288 bars had no trades: no entry (v0.4.6)
+  if (ch.thin) return make('wait', THIN_TEXT, [dropRow(d), safety], watch);
   if (ch.entry) {
     const entry = ch.price ?? 0;
     return make('entry', 'Drop 15m', [
@@ -174,9 +176,13 @@ function holdingModel(r: FullResult): TableModel {
   const x = r.exit;
   const sold = Math.min(EXIT.maxSells, t.sold.length);
   const p = x?.pending ?? null;
+  const w = x?.warning ?? null;
+  // a due rule first; else the forming bar's warning in ochre ("Stop reached  Sold 0/9  closes 18:30")
   const head: Row = p
     ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
-    : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
+    : w
+      ? { label: WARN_WORD[w.kind], value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: 'wait', extra: `closes ${bkkClock(w.closeT)}`, extraTone: 'wait' }
+      : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
   const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   rows.push(sellRow('Next sell', x?.rsiNow));

@@ -23,19 +23,20 @@ describe('cost math', () => {
 describe('execution on a scripted Drop signal', () => {
   const E = lastClose() * 1.001;
 
-  it('fills entry at the next open and gaps through the stop at the open price', () => {
-    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E * 0.4, E * 0.42, E * 0.35, E * 0.4)]);
+  it('fills entry at the next open; a close below the stop sells at the NEXT open, gap included (v0.4.6)', () => {
+    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E * 0.4, E * 0.42, E * 0.35, E * 0.4), bar(E * 0.38, E * 0.39, E * 0.3, E * 0.35)]);
     const t = runBacktest(cs, cfg()).results[0].trades[0];
     expect(t.entryPx).toBe(E);
-    expect(t.exits[0]).toMatchObject({ idx: t.entryIdx + 1, px: E * 0.4, reason: 'gap' });
+    expect(t.exits[0]).toMatchObject({ idx: t.entryIdx + 2, px: E * 0.38, reason: 'stop' });
     expect(t.exits.reduce((a, x) => a + x.frac, 0)).toBeCloseTo(1);
   });
 
-  it('stops at the stop price when touched intrabar', () => {
-    const cs = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E, E, E * 0.45, E * 0.9)]);
-    const t = runBacktest(cs, cfg()).results[0].trades[0];
-    expect(t.exits[0].reason).toBe('stop');
-    expect(t.exits[0].px).toBeCloseTo(E * 0.5);
+  it('a wick below the stop that closes above is not a stop; a close at the stop is (filled at the next open)', () => {
+    const wick = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E, E, E * 0.45, E * 0.9), bar(E * 0.9, E * 0.9, E * 0.88, E * 0.9)]);
+    expect(runBacktest(wick, cfg()).results[0].trades[0].exits[0].reason).toBe('eod');
+    const close = scenario([bar(E, E * 1.01, E * 0.99, E), bar(E, E, E * 0.45, E * 0.5), bar(E * 0.52, E * 0.55, E * 0.5, E * 0.52)]);
+    const t = runBacktest(close, cfg()).results[0].trades[0];
+    expect(t.exits[0]).toMatchObject({ reason: 'stop', px: E * 0.52 });
     expect(t.sl).toBeCloseTo(E * 0.5);
   });
 

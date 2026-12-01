@@ -5,7 +5,9 @@
 import { h, setAttr } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import type { SavedBacktest } from '../../shared/backtestView';
-import { backtestRows, candleSource, chainFull, clock, costNote, exitBreakdown, fewTradesNote, runLabel, runStopPct, SET_15M_NOTE } from '../model';
+import {
+  backtestRows, candleSource, chainFull, clock, costNote, exitBreakdown, fewTradesNote, runLabel, runStopPct, SET_15M_NOTE, thinNote,
+} from '../model';
 import type { View } from '../shell';
 import { errText, S, samePairRef } from '../store';
 import { text, titleRow } from '../ui';
@@ -19,12 +21,14 @@ const shortAddr = (a: string) => (a.length > 12 ? `${a.slice(0, 4)}…${a.slice(
 function resultBody(b: SavedBacktest, stopPct: number): HTMLElement[] {
   const r = b.report;
   const warn = fewTradesNote(r);
+  const thin = thinNote(r);
   const rows = backtestRows(r);
   const ends = exitBreakdown(r, runStopPct(r, stopPct));
   return [
     h('section', { class: 'res' },
       h('h2', { class: 'sub-h' }, h('span', null, 'Result'), h('span', { class: 'ran num' })),
       warn ? h('div', { class: 'warn' }, h('span', { class: 'dot ochre' }), h('span', null, warn)) : null,
+      thin ? h('div', { class: 'warn thin' }, h('span', { class: 'dot ochre' }), h('span', null, thin)) : null,
       h('div', { class: 'rows' }, rows.map((x) => h('div', { class: 'kv' }, h('span', { class: 'k' }, x.label), h('span', { class: `v num ${x.tone ?? ''}` }, x.value))))),
     h('section', { class: 'res' },
       h('h2', { class: 'sub-h' }, 'How trades ended'),

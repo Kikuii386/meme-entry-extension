@@ -63,6 +63,11 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
   });
   chat.addEventListener('change', () => void tgSave({ chatId: chat.value.trim() }));
   const sendHere = switchRow('Send from this computer', 'Only one computer should send', !!S.tg?.sendFromHere, () => void tgSave({ sendFromHere: !S.tg?.sendFromHere }));
+  // v0.4.6: warn when the forming bar's RSI reaches 80 (stop / floor warnings are always on); synced setting
+  const earlyRsi = switchRow('Early RSI alerts', 'Stop and Floor warnings are always on', S.settings.earlyRsi, () => {
+    void saveSettings({ earlyRsi: !S.settings.earlyRsi }).then(a.refresh);
+    earlyRsi.set(S.settings.earlyRsi); // saveSettings updates S.settings before its first await
+  });
   const test = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void sendTest() } });
   const tgErr = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
   let sentTimer: ReturnType<typeof setTimeout> | null = null;
@@ -157,6 +162,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
       field('token', 'Bot token', token),
       field('chat', 'Group chat ID', chat, topic),
       sendHere.el,
+      earlyRsi.el,
       h('div', { class: 'field' }, test, tgErr)),
     h('nav', { class: 'links' },
       h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('diag') } }, 'Diagnostics'),
@@ -173,6 +179,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     text(topic, S.tg?.threadId ? `Topic ${S.tg.threadId}` : '');
     topic.hidden = !S.tg?.threadId;
     sendHere.set(!!S.tg?.sendFromHere);
+    earlyRsi.set(S.settings.earlyRsi);
     text(test, S.test === 'sending' ? 'Sending test message' : S.test === 'sent' ? 'Test message sent' : 'Send test message');
     setAttr(test, 'aria-busy', S.test === 'sending' ? 'true' : 'false');
     test.disabled = !S.tg?.ready;
@@ -206,7 +213,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
 /** About: the only place for long text (Thai, as before) */
 export function aboutBody(): Child {
   return [
-    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m (ไม่เข้าเมื่อลงเกิน 50% ใน 3 วัน) และบอกจุดขายตามกฎ (ขาย 10% เมื่อ RSI > 80, floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก, stop) — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
+    h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m (ไม่เข้าเมื่อลงเกิน 50% ใน 3 วัน หรือเมื่อซื้อขายบาง: แท่งไม่มีการเทรดเกิน 25% ใน 3 วัน) และบอกจุดขายตามกฎที่ตัดสินตอนแท่ง 15m ปิด (ขาย 10% เมื่อ RSI ≥ 80 และราคาปิดเหนือราคาเข้า, ขายหมดเมื่อปิดที่ floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก หรือต่ำกว่า, stop เมื่อปิดที่ stop หรือต่ำกว่า) พร้อมเตือนก่อนแท่งปิดเมื่อราคาแตะ stop / floor — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
     h('p', null, 'ข้อมูล: Dexscreener (ราคา/ตลาด), แท่งเทียนจากกราฟบนหน้าเหรียญหรือ GeckoTerminal 15m, ส่งแจ้งเตือนผ่าน Telegram Bot API เมื่อตั้งค่าไว้ — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย'),
     h('p', { class: 'sec' }, 'ข้อจำกัด'),
     h('ul', null, LIMITATIONS.map((t) => h('li', null, t))),

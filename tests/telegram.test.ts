@@ -15,14 +15,14 @@ describe('alert cards match the owner\'s templates (Telegram HTML, v0.4.3)', () 
   const entry = entryCard({ name: 'FIONA/SOL', chain: 'solana', barT: T30, price: 0.000662, ch3d: -0.529, ch24h: -0.393, buyBelow: 0.0007, stopFrac: 0.5, ...mc });
   const sell = sell1Card({ name: 'FIONA/SOL', barT: T30 + 18 * 3600 + 1800, price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4, ...mc });
   const all = sellAllCard({ name: 'FIONA/SOL', barT: T30 + 21 * 3600, price: 0.00125, entry: 0.000661, floor: 0.0013, ...mc });
-  const stop = stopCard({ name: 'FIONA/SOL', price: 0.000318, entry: 0.000662, stopFrac: 0.5, ...mc });
+  const stop = stopCard({ name: 'FIONA/SOL', barT: T30 + 18 * 3600 + 900, price: 0.000318, entry: 0.000662, stopFrac: 0.5, ...mc });
   const cards = [entry, sell, all, stop, enteredCard('FIONA/SOL', 0.000662, 0.5, mc), soldCard('FIONA/SOL', 5, 0.0016, mc), closedCard('FIONA/SOL', 0.314), testCard()];
 
   it('exact HTML', () => {
     expect(entry.html).toBe('<b>Entry  FIONA/SOL</b>  Solana\n<blockquote>MC <b>$662K</b>\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)</blockquote>\n30 Nov, bar 00:00   #FIONA');
     expect(sell.html).toBe('<b>Sell 10%  FIONA/SOL</b>\n<blockquote>MC <b>$1.6M</b>   +142%\nRSI 83</blockquote>\n5th sale of 9 (sold 4 so far)\n30 Nov, bar 18:30   #FIONA');
     expect(all.html).toBe("<b>Sell All  FIONA/SOL</b>\n<blockquote>Closed below floor $1.3M\nMC <b>$1.25M</b>   +89%</blockquote>\nSell what's left, keep the last 10%\n30 Nov, bar 21:00   #FIONA");
-    expect(stop.html).toBe("<b>Stop Hit  FIONA/SOL</b>\n<blockquote>Touched $331K (−50%)\nMC <b>$318K</b>   −52%</blockquote>\nSell what's left, keep the last 10%\n#FIONA");
+    expect(stop.html).toBe("<b>Stop Hit  FIONA/SOL</b>\n<blockquote>Closed below $331K (−50%)\nMC <b>$318K</b>   −52%</blockquote>\nSell what's left, keep the last 10%\n30 Nov, bar 18:15   #FIONA");
     expect(cards[4].html).toBe('<b>Entered  FIONA/SOL</b>   MC $662K   Stop $331K');
     expect(cards[5].html).toBe('<b>Sold 5/9  FIONA/SOL</b>   MC $1.6M');
     expect(cards[6].html).toBe('<b>Closed  FIONA/SOL</b>   +31.4%');

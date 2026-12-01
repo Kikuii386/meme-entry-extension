@@ -42,7 +42,7 @@ describe('table states (exact strings)', () => {
     expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`)); // market cap by default
     expect(L[2]).toMatch(new RegExp(`^3d / 24h \\| −${NUM}% \\| −${NUM}%$`));
     expect(L[3]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
-    expect(L[4]).toMatch(/^Sell 10% \| RSI > 80 \| now \d+$/);
+    expect(L[4]).toMatch(/^Sell 10% \| RSI ≥ 80 \| now \d+$/);
     expect(L[5]).toBe('Safety | Passed');
     expect(L).toHaveLength(6);
     expect(m.rows[0].labelTone).toBe('up');
@@ -352,7 +352,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     expect(L[0]).toBe('Holding | Sold 0/9');
     expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`));
     expect(L[2]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
-    expect(L[3]).toMatch(/^Next sell \| RSI > 80 \| now \d+$/);
+    expect(L[3]).toMatch(/^Next sell \| RSI ≥ 80 \| now \d+$/);
     expect(L[4]).toBe('Safety | Passed');
     expect(L.some((x) => x.startsWith('Floor'))).toBe(false);
     expect(topActions(r, 'holding')).toEqual([{ action: 'sold', disabled: false }, { action: 'closed' }]);
@@ -361,8 +361,11 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
   it('Floor appears once a part was sold: entry + half of the first gain, never below entry', async () => {
     // sold now: the last closed bar (at the entry price) closed before the sale, so no Sell All
     const entry = held().entry;
-    const below = lines(tableModel(await holding({ sold: [{ t: Date.now(), px: entry * 0.9 }] })));
-    expect(below[0]).toBe('Holding | Sold 1/9');
+    const belowM = tableModel(await holding({ sold: [{ t: Date.now(), px: entry * 0.9 }] }));
+    const below = lines(belowM);
+    // the forming bar's low is just under the floor (= entry): the ochre warning line, not yet Sell All (v0.4.6)
+    expect(below[0]).toMatch(/^Floor reached \| Sold 1\/9 \| closes \d\d:\d\d$/);
+    expect(belowM.rows[0].labelTone).toBe('wait');
     expect(below[3]).toBe(`Floor | ${below[1].split(' | ')[1]}`); // first sale below entry → floor = entry
     const r = { ...(await holding({ sold: [{ t: Date.now(), px: entry * 1.6 }] })), displayUnit: 'price' as const };
     const L = lines(tableModel(r));

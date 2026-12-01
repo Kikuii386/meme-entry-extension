@@ -58,13 +58,14 @@ describe('analyzeChart / plan never produce NaN', () => {
     expect(allFinite(a.drop)).toEqual([]);
     expect(a.entry).toBe(false);
   });
-  it('gappy candles are filled, flagged, and keep the verdict from ✅', () => {
+  it('gappy candles are filled, judged thin (v0.4.6), and keep the verdict from ✅', () => {
     const cs = dropSeries();
     const gappy = cs.filter((_, i) => i >= cs.length - 8 || i % 5 > 1); // ~40% of the history missing
     const a = analyzeChart(gappy, { nowSec: cs[cs.length - 1].t + 60 });
     expect(a.quality!.gapRatio).toBeGreaterThan(MAX_GAP_RATIO);
-    expect(a.dataWarnings!.join()).toContain('ขาดช่วง');
-    expect(decide([{ label: 'ok', status: 'pass', detail: '' }], a).cls).not.toBe('go');
+    expect(a.thin).toBe(true);
+    expect(a.entry).toBe(false);
+    expect(decide([{ label: 'ok', status: 'pass', detail: '' }], a).cls).toBe('wait');
   });
   it('garbage-only input → "insufficient", not a crash', () => {
     const bad = Array.from({ length: 50 }, (_, i) => ({ t: i * 900, o: NaN, h: NaN, l: NaN, c: NaN, v: NaN }));

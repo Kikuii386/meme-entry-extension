@@ -11,15 +11,17 @@ import { fmtPrice } from '../core/format';
 import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import type { Settings } from '../core/settings';
-import { analyzeChart, bkkDay, TOO_DEEP_TEXT } from '../core/strategy';
+import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { sanitizeCandles } from '../core/candles';
-import { exitEvents, exitStatus, floorPrice } from '../core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
-import { entryCard, sell1Card, sellAllCard, stopCard } from '../shared/alertText';
+import {
+  entryCard, floorOkCard, floorReachedCard, rsiOkCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopOkCard, stopReachedCard,
+} from '../shared/alertText';
 import { toHeld } from '../shared/trades';
-import { cardAlert, emit, type Alert } from './alerts';
+import { cardAlert, emit, wasSent, type Alert } from './alerts';
 import { openTrades } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
@@ -377,6 +379,7 @@ export async function scan(): Promise<void> {
         x.sig = res.sig ?? 'incomplete';
         x.buyBelow = res.buyBelow ?? null;
         x.deep = res.deep ?? false;
+        x.thin = res.thin ?? false;
         if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
         x.lastSetup = res.setupKey;
         return res.alert ?? null;
@@ -406,11 +409,17 @@ interface ChartCheck {
   buyBelow?: number | null;
   /** fell more than 50% in 3 days (entry floor) */
   deep?: boolean;
+  /** more than 25% of the last 288 bars had no trades (v0.4.6) */
+  thin?: boolean;
 }
 
 /**
- * Every held trade, every scan (v0.3 spec §7: each 15m bar, ahead of the watchlist): the stop, sell-all
- * and Sell 1/10 rules on GeckoTerminal 15m of the same pool. Returns how many charts it read.
+ * Every held trade, every scan (v0.3 spec §7: each 15m bar, ahead of the watchlist, high priority): the stop,
+ * sell-all and Sell 1/10 rules on GeckoTerminal 15m of the same pool, in two steps (v0.4.6):
+ *  1. the forming bar reached the stop / floor / RSI 80 → a warning, once per bar (`pair|bar|stopWarn`…)
+ *  2. its close: the rule holds → Stop Hit / Sell All / Sell 10% (`pair|bar|stop`…); it does not and a warning
+ *     went out for that bar → a silent "Closed above stop … keep holding" (`pair|bar|stopOk`…)
+ * RSI warnings only with Settings → Early RSI alerts. Returns how many charts it read.
  */
 export async function scanHoldings(settings: Settings): Promise<number> {
   const trades = await openTrades();
@@ -419,15 +428,17 @@ export async function scanHoldings(settings: Settings): Promise<number> {
   let n = 0;
   for (const t of trades) {
     try {
-      const { value } = await fetchCandles(t.chain, t.pair, '15m', 'low');
+      const { value } = await fetchCandles(t.chain, t.pair, '15m', 'high');
       n++;
       const { candles: cs } = sanitizeCandles(value, 900);
       if (cs.length < 2) continue;
       const rsi = rsiArr(cs.map((x) => x.c), 14);
       const ref = { chain: t.chain, pair: t.pair };
       // what the popup's Holding tab shows: the pending rule and the price for "if closed now"
-      const st = exitStatus(cs, rsi, toHeld(t), stopFrac);
-      holdState[t.id] = { pending: st.pending?.kind ?? null, price: cs[cs.length - 1].c, at: Date.now() };
+      const held = toHeld(t);
+      const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi });
+      const w = st.warning;
+      holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
       const vo = { supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, toHeld(t), stopFrac)) {
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
@@ -436,8 +447,32 @@ export async function scanHoldings(settings: Settings): Promise<number> {
           ? sell1Card({ name: t.symbol, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, ...vo })
           : ev.kind === 'sellAll'
             ? sellAllCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px), ...vo })
-            : stopCard({ name: t.symbol, price, entry: t.entry, stopFrac, ...vo });
+            : stopCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, stopFrac, ...vo });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true }));
+      }
+      // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,
+      // in case a scan was missed)
+      for (let j = Math.max(0, cs.length - 4); j <= cs.length - 2; j++) {
+        const b = cs[j];
+        const ruleHeld = {
+          stop: b.c <= st.stopPx,
+          floor: st.floor != null && b.c <= st.floor,
+          rsi: isSellBar(b, rsi[j], t.entry),
+        };
+        for (const k of ['stop', 'floor', 'rsi'] as const) {
+          if (ruleHeld[k] || !(await wasSent(`${t.pair}|${b.t}|${k}Warn`))) continue;
+          const ok = k === 'stop' ? stopOkCard(t.symbol, b.c, vo) : k === 'floor' ? floorOkCard(t.symbol, b.c, vo) : rsiOkCard(t.symbol, rsi[j] ?? NaN);
+          await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true }));
+        }
+      }
+      // the forming bar reached a rule: warn once per bar
+      if (w) {
+        const c = w.kind === 'stop'
+          ? stopReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac, ...vo })
+          : w.kind === 'floor'
+            ? floorReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry, ...vo })
+            : rsiReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi, ...vo });
+        await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true }));
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
@@ -465,8 +500,13 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
     const icon = cautions.length ? '🟡' : '✅';
     const status = ch.entry
       ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
-      : d.tooDeep ? `รอ — ${TOO_DEEP_TEXT}` : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
-    const state = { sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'], buyBelow: d.buyBelow, deep: !ch.entry && d.tooDeep };
+      : ch.thin ? `รอ — ${THIN_TEXT}` : d.tooDeep ? `รอ — ${TOO_DEEP_TEXT}` : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
+    const state = {
+      sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'],
+      buyBelow: d.buyBelow,
+      deep: !ch.entry && d.tooDeep,
+      thin: !ch.entry && !!ch.thin,
+    };
     if (!sig) return { status, hot: !!ch.entry, ...state };
     const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
     const key = `drop@${bkkDay(sig.t)}`;

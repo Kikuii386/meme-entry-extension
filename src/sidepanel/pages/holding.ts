@@ -8,7 +8,7 @@ import { S } from '../store';
 import { syncList, text, titleRow } from '../ui';
 
 function cardBody(c: HoldCard): HTMLElement[] {
-  return [
+  const out = [
     h('div', { class: 'l1' },
       h('span', { class: 'pair' }, c.pair),
       c.action ? h('span', { class: `act ${c.action.tone}` }, h('span', { class: `dot ${c.action.tone}` }), c.action.text) : null,
@@ -18,6 +18,9 @@ function cardBody(c: HoldCard): HTMLElement[] {
       h('span', { class: 'bar9', attrs: { 'aria-hidden': 'true' } }, Array.from({ length: EXIT.maxSells }, (_, i) => h('span', { class: i < c.sold ? 'on' : '' }))),
       h('span', { class: 'sold num' }, `${c.sold}/${EXIT.maxSells}`)),
   ];
+  // the forming bar is past the stop / floor / RSI 80 (v0.4.6): "Stop reached, closes 18:30" in ochre
+  if (c.warn) out.push(h('div', { class: 'l3 ochre' }, c.warn));
+  return out;
 }
 
 const cardClass = (c: HoldCard) => `card${c.action ? ` due ${c.action.tone}` : ''}`;

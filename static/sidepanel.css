@@ -110,6 +110,8 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .bar9 { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; width: 45px; flex: none; }
 .bar9 > span { height: 6px; border-radius: 999px; background: var(--line); }
 .bar9 > span.on { background: var(--moss); }
+.card .l3 { font-size: 13px; line-height: 20px; font-weight: 600; }
+.card .l3.ochre { color: var(--ochre); }
 .card .sold { flex: none; min-width: 22px; text-align: right; }
 
 /* ---------- Watching (§5) ---------- */

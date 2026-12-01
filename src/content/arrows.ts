@@ -9,9 +9,10 @@
 // cap) are used as they are, and the arrow prices are already in the chart's unit.
 
 import { aggregate, resolutionSec } from '../core/chartData';
-import { rsiSellBars } from '../core/exits';
+import { sanitizeCandles } from '../core/candles';
+import { RSI_WARMUP_BARS, rsiSellBars } from '../core/exits';
 import { rsiArr } from '../core/indicators';
-import { STRATEGY_TF_SEC } from '../core/settings';
+import { ENTRY, STRATEGY_TF_SEC } from '../core/settings';
 import { daySignals } from '../core/strategy';
 import type { Candle } from '../core/types';
 import type { ShapeSpec } from '../shared/pageProtocol';
@@ -65,14 +66,19 @@ export function chart15m(resolution: string, bars: readonly number[][]): Candle[
   return aggregate(raw, sec, STRATEGY_TF_SEC);
 }
 
-/** Arrows the current bars give: day signals (Drop 15m) at the bar low, RSI > 80 bars at the bar high. Closed bars only. */
-export function computeArrows(cs: readonly Candle[]): ArrowCache {
+/**
+ * Arrows the current bars give: day signals (Drop 15m) at the bar low, RSI ≥ 80 bars at the bar high. Closed
+ * bars only. Missing bars are filled first (no trades, like the background does), so RSI and the thin-pool
+ * rule see the same series; a bar without trades or in a thin stretch gets no arrow (v0.4.6).
+ */
+export function computeArrows(raw: readonly Candle[]): ArrowCache {
   const out = emptyCache();
+  const { candles: cs } = sanitizeCandles(raw, STRATEGY_TF_SEC, Math.max(2000, raw.length * 2));
   const lastClosed = cs.length - 2;
   if (lastClosed < 0) return out;
-  const t = cs.map((x) => x.t), c = cs.map((x) => x.c);
-  for (const i of daySignals(t, c, lastClosed)) out.e[String(t[i])] = cs[i].l;
-  for (const i of rsiSellBars(rsiArr(c, 14), lastClosed)) out.s[String(t[i])] = cs[i].h;
+  const t = cs.map((x) => x.t), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
+  for (const i of daySignals(t, c, lastClosed, ENTRY, v)) out.e[String(t[i])] = cs[i].l;
+  for (const i of rsiSellBars(rsiArr(c, 14), lastClosed, RSI_WARMUP_BARS, v)) out.s[String(t[i])] = cs[i].h;
   return out;
 }
 
