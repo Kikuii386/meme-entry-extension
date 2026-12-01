@@ -132,7 +132,7 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 ### 6. แจ้งเตือน (v0.3): Telegram
 
 - สแกนเบื้องหลังด้วย `chrome.alarms` (ไม่ต้องเปิดแท็บ) · **ไม้ที่ถืออยู่สแกนทุกรอบก่อน watchlist** (ทุกแท่ง 15m) · watchlist วนตามงบ GeckoTerminal
-- ข้อความเป็น**การ์ด** (v0.4.3): หัวตัวหนา · ตัวเลขใน quote · ท้ายเป็นวันที่ + เวลาเปิดแท่ง (เวลาไทย) และ hashtag เหรียญ · ไม่มี emoji · รายละเอียดทุกแบบอยู่ใน `docs/v0.3-spec.md` §7
+- ข้อความเป็น**การ์ดรูปแบบเดียว** (v0.4.8): บรรทัด 1 ตัวหนา `<Action>  <PAIR>` · quote ขึ้นต้นด้วย MC / ราคา และ % เทียบราคาเข้า · คำแนะนำ (ถ้ามี) · ท้ายเป็น `<เชน>   <วันเวลา>   #TAG` (แท่ง: `30 Nov, bar 18:15` · กดปุ่ม: `30 Nov 18:47, pressed`) · ไม่มี emoji · ทุกแบบอยู่ใน `docs/v0.3-spec.md` §7
   - **Entry** (เหรียญใน watchlist วันละ 1 ครั้ง): MC, 3d / 24h, Buy below, Stop · ปุ่ม `Open on Dexscreener`
   - **Sell 10%** (ทุกแท่งที่เข้ากฎ): MC + % เทียบราคาเข้า, RSI, `5th sale of 9 (sold 4 so far)` · **Sell All**: `Closed below floor …` · **Stop Hit**: `Closed below … (−50%)` — เฉพาะไม้ Holding มีปุ่ม `Open on Dexscreener`
   - **เตือนก่อนแท่งปิด** (v0.4.6): `Stop reached` / `Floor reached` (เปิดเสมอ) · `RSI 80 reached` (Settings → `Early RSI alerts`) — `Bar closes 18:30. …` · แท่งปิดไม่เข้ากฎ → `Closed above stop … keep holding` / `RSI closed at 77  no sale` แบบเงียบ

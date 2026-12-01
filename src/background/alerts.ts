@@ -124,18 +124,19 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
       const after = normalizeTrade(ch.newValue);
       if (!after) continue;
       const ref = { chain: after.chain, pair: after.pair };
-      const v = { supply: after.supply, unit };
-      if (!before) out.push(cardAlert(`${after.pair}|${after.id}|entered`, enteredCard(after.symbol, after.entry, stopFrac, v), ref, { silent: true }));
+      const v = { name: after.symbol, chain: after.chain, supply: after.supply, unit };
+      if (!before) out.push(cardAlert(`${after.pair}|${after.id}|entered`, enteredCard({ ...v, at: after.entryT, entry: after.entry, stopFrac }), ref, { silent: true }));
       else if (after.sold.length > before.sold.length) {
         const n = after.sold.length;
-        out.push(cardAlert(soldAlertKey(after, n, after.sold[n - 1]?.t ?? 0), soldCard(after.symbol, n, after.sold[n - 1]?.px ?? null, v), ref, { silent: true }));
+        const s = after.sold[n - 1];
+        out.push(cardAlert(soldAlertKey(after, n, s?.t ?? 0), soldCard({ ...v, at: s?.t ?? Date.now(), n, px: s?.px ?? null, entry: after.entry }), ref, { silent: true }));
       }
     }
     if (k === KEYS.history) {
       const old = new Set(list(ch.oldValue).map((c) => c.id));
       for (const c of list(ch.newValue)) {
         if (old.has(c.id)) continue;
-        out.push(cardAlert(`${c.pair}|${c.id}|closed`, closedCard(c.symbol, c.result), { chain: c.chain, pair: c.pair }, { silent: true }));
+        out.push(cardAlert(`${c.pair}|${c.id}|closed`, closedCard({ name: c.symbol, chain: c.chain, at: c.closedT, result: c.result }), { chain: c.chain, pair: c.pair }, { silent: true }));
       }
     }
   }

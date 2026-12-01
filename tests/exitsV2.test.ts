@@ -8,7 +8,6 @@ import { computeArrows } from '../src/content/arrows';
 import type { Candle } from '../src/core/types';
 import type { WatchItem } from '../src/shared/watch';
 import { thinNote, warnLine, watchGroups } from '../src/sidepanel/model';
-import { floorReachedCard, rsiOkCard, rsiReachedCard, stopOkCard, stopReachedCard } from '../src/shared/alertText';
 import { installChromeMock } from './chromeMock';
 import { CLOSE_GRACE_SEC } from '../src/core/candles';
 import { dropSeries, swingSeries } from './helpers';
@@ -153,12 +152,12 @@ describe('E. two-step alerts for held trades', () => {
     await scan();
     expect(titles()).toEqual(['Stop reached']);
     expect(sent[0]).toMatchObject({ silent: false, button: true });
-    expect(sent[0].text).toMatch(/^<b>Stop reached {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.550<\/b> {3}−45\.0%\nStop 0\.500<\/blockquote>\nBar closes \d\d:\d\d\. Stop Hit if it closes below\. {3}#RINGS$/);
+    expect(sent[0].text).toMatch(/^<b>Stop reached {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.550<\/b> {3}−45%\nStop 0\.500<\/blockquote>\nBar closes \d\d:\d\d\. Stop Hit if it closes below\.\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     // the bar closes at 0.45 → Stop Hit (a new forming bar follows)
     bars = series(now + B, [{ o: 0.6, l: 0.44, c: 0.45 }, { o: 0.45, l: 0.44, c: 0.46 }]);
     await scan();
     expect(titles()).toEqual(['Stop reached', 'Stop Hit']);
-    expect(sent[1].text).toContain('Closed below 0.500 (−50%)');
+    expect(sent[1].text).toContain('Closed below stop 0.500 (−50%)');
     expect(sent[1]).toMatchObject({ silent: false, button: true });
   });
 
@@ -168,7 +167,8 @@ describe('E. two-step alerts for held trades', () => {
     bars = series(now + B, [{ o: 0.6, l: 0.48, c: 0.62 }, { o: 0.62, l: 0.6, c: 0.63 }]);
     await scan();
     expect(titles()).toEqual(['Stop reached', 'Closed above stop']);
-    expect(sent[1]).toMatchObject({ silent: true, button: false, text: '<b>Closed above stop  RINGS/SOL</b>   Price 0.620, keep holding' });
+    expect(sent[1]).toMatchObject({ silent: true, button: false });
+    expect(sent[1].text).toMatch(/^<b>Closed above stop {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.620<\/b> {3}−38%<\/blockquote>\nKeep holding\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     await scan(); // nothing new on the next scan
     expect(sent).toHaveLength(2);
   });
@@ -190,7 +190,8 @@ describe('E. two-step alerts for held trades', () => {
     bars = series(now + B, [up({}), up({}), up({}), up({}), up({}), up({ l: 1.28, c: 1.36 }), up({})]);
     await scan();
     expect(notSales()).toEqual(['Floor reached', 'Closed above floor']);
-    expect(sent.at(-1)).toMatchObject({ silent: true, text: '<b>Closed above floor  RINGS/SOL</b>   Price 1.36, keep holding' });
+    expect(sent.at(-1)!.silent).toBe(true);
+    expect(sent.at(-1)!.text).toContain('<b>Closed above floor  RINGS/SOL</b>\n<blockquote>Price <b>1.36</b>   +36%</blockquote>\nKeep holding\nSolana   ');
   });
 
   it('RSI warnings are off by default; on → "RSI 80 reached", and a close under 80 is a silent "no sale"', async () => {
@@ -215,21 +216,8 @@ describe('E. two-step alerts for held trades', () => {
     bars = next;
     await scan({ earlyRsi: true });
     const last = sent.at(-1)!;
-    expect(last.text).toMatch(/^<b>RSI closed at \d+ {2}RINGS\/SOL<\/b> {3}no sale$/);
+    expect(last.text).toMatch(/^<b>RSI closed at \d+ {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]\d+%<\/blockquote>\nNo sale\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     expect(last.silent).toBe(true);
-  });
-
-  it('cards: the owner\'s templates', () => {
-    const mc = { supply: 1e9, unit: 'mcap' as const };
-    const close = Date.UTC(2026, 10, 30, 11, 30) / 1000; // 18:30 Bangkok
-    expect(stopReachedCard({ name: 'FIONA/SOL', closeT: close, price: 0.000330, entry: 0.000662, stopFrac: 0.5, ...mc }).html)
-      .toBe('<b>Stop reached  FIONA/SOL</b>\n<blockquote>MC <b>$330K</b>   −50.2%\nStop $331K</blockquote>\nBar closes 18:30. Stop Hit if it closes below.   #FIONA');
-    expect(floorReachedCard({ name: 'FIONA/SOL', closeT: close, price: 0.00129, entry: 0.000662, floor: 0.0013, ...mc }).html)
-      .toBe('<b>Floor reached  FIONA/SOL</b>\n<blockquote>MC <b>$1.29M</b>   +94.9%\nFloor $1.3M</blockquote>\nBar closes 18:30. Sell All if it closes at or below.   #FIONA');
-    expect(rsiReachedCard({ name: 'FIONA/SOL', closeT: close, price: 0.0016, entry: 0.000662, rsi: 82.4, ...mc }).html)
-      .toBe('<b>RSI 80 reached  FIONA/SOL</b>\n<blockquote>MC <b>$1.6M</b>   +141.7%\nRSI 82</blockquote>\nBar closes 18:30. Sell 10% if it still closes at RSI 80 or more.   #FIONA');
-    expect(stopOkCard('FIONA/SOL', 0.00034, mc).html).toBe('<b>Closed above stop  FIONA/SOL</b>   MC $340K, keep holding');
-    expect(rsiOkCard('FIONA/SOL', 77.2).html).toBe('<b>RSI closed at 77  FIONA/SOL</b>   no sale');
   });
 
   it('side panel / card line: "Stop reached, closes 18:30" only while the bar is open and nothing is due', () => {

@@ -18,7 +18,7 @@ import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWar
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
-  entryCard, floorOkCard, floorReachedCard, rsiOkCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopOkCard, stopReachedCard,
+  entryCard, floorReachedCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
@@ -426,15 +426,15 @@ export async function scanHoldings(settings: Settings): Promise<number> {
       const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi, warmup });
       const w = st.warning;
       holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
-      const vo = { supply: t.supply, unit: settings.displayUnit };
+      const vo = { name: t.symbol, chain: t.chain, supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
         const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
         const c = ev.kind === 'sell1'
-          ? sell1Card({ name: t.symbol, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, ...vo })
+          ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length })
           : ev.kind === 'sellAll'
-            ? sellAllCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px), ...vo })
-            : stopCard({ name: t.symbol, barT: ev.t, price, entry: t.entry, stopFrac, ...vo });
+            ? sellAllCard({ ...vo, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px) })
+            : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }
       // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,
@@ -448,17 +448,19 @@ export async function scanHoldings(settings: Settings): Promise<number> {
         };
         for (const k of ['stop', 'floor', 'rsi'] as const) {
           if (ruleHeld[k] || !(await wasSent(`${t.pair}|${b.t}|${k}Warn`))) continue;
-          const ok = k === 'stop' ? stopOkCard(t.symbol, b.c, vo) : k === 'floor' ? floorOkCard(t.symbol, b.c, vo) : rsiOkCard(t.symbol, rsi[j] ?? NaN);
+          const ok = k === 'rsi'
+            ? rsiNoSaleCard({ ...vo, barT: b.t, price: b.c, entry: t.entry, rsi: rsi[j] ?? NaN })
+            : keepHoldingCard({ ...vo, kind: k, barT: b.t, price: b.c, entry: t.entry });
           await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true, barCloseT: b.t + 900 }));
         }
       }
       // the forming bar reached a rule: warn once per bar
       if (w) {
         const c = w.kind === 'stop'
-          ? stopReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac, ...vo })
+          ? stopReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac })
           : w.kind === 'floor'
-            ? floorReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry, ...vo })
-            : rsiReachedCard({ name: t.symbol, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi, ...vo });
+            ? floorReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry })
+            : rsiReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi });
         await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true, barCloseT: w.closeT }));
       }
     } catch (e) {

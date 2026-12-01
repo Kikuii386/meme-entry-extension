@@ -1,7 +1,8 @@
 // Telegram and alerts (v0.3 spec §7): exact texts, de-duplication, only the "send from this computer"
 // machine sends, retries, and the bot token never reaches the error log or the diagnostics.
 import {
-  closedCard, enteredCard, entryCard, escHtml, hashtag, ordinal, sell1Card, sellAllCard, soldCard, stopCard, testCard,
+  closedCard, enteredCard, entryCard, escHtml, floorReachedCard, hashtag, keepHoldingCard, ordinal, rsiNoSaleCard, rsiReachedCard, sell1Card,
+  sellAllCard, soldCard, stopCard, stopReachedCard, testCard,
 } from '../src/shared/alertText';
 import { maskToken, normalizeTelegram, parseChatTarget, scrub, telegramBody, telegramReady } from '../src/background/telegram';
 import { installChromeMock } from './chromeMock';
@@ -9,38 +10,77 @@ import { installChromeMock } from './chromeMock';
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
 const BAR = 1_699_981_200 + 14 * 3600 + 15 * 60; // 14:15 Bangkok
 
-describe('alert cards match the owner\'s templates (Telegram HTML, v0.4.3)', () => {
+describe('one Telegram format for every message (owner, v0.4.8)', () => {
   const T30 = Date.UTC(2026, 10, 29, 17, 0) / 1000; // 30 Nov 00:00 Bangkok
+  const at = (h: number, m: number) => T30 + h * 3600 + m * 60;
   const mc = { supply: 1e9, unit: 'mcap' as const };
-  const entry = entryCard({ name: 'FIONA/SOL', chain: 'solana', barT: T30, price: 0.000662, ch3d: -0.529, ch24h: -0.393, buyBelow: 0.0007, stopFrac: 0.5, ...mc });
-  const sell = sell1Card({ name: 'FIONA/SOL', barT: T30 + 18 * 3600 + 1800, price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4, ...mc });
-  const all = sellAllCard({ name: 'FIONA/SOL', barT: T30 + 21 * 3600, price: 0.00125, entry: 0.000661, floor: 0.0013, ...mc });
-  const stop = stopCard({ name: 'FIONA/SOL', barT: T30 + 18 * 3600 + 900, price: 0.000318, entry: 0.000662, stopFrac: 0.5, ...mc });
-  const cards = [entry, sell, all, stop, enteredCard('FIONA/SOL', 0.000662, 0.5, mc), soldCard('FIONA/SOL', 5, 0.0016, mc), closedCard('FIONA/SOL', 0.314), testCard()];
+  const X = { name: 'FIONA/SOL', chain: 'solana', ...mc };
+  const KEEP = "Sell what's left, keep the last 10%";
+  // $663K / $331K in the owner's template can't both hold (stop = half the entry): the entry here is $662K
+  const entry = entryCard({ ...X, barT: at(18, 15), price: 0.000662, ch3d: -0.529, ch24h: -0.393, buyBelow: 0.0007, stopFrac: 0.5 });
+  const sell = sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4 });
+  const all = sellAllCard({ ...X, barT: at(18, 15), price: 0.00125, entry: 0.000661, floor: 0.0013 });
+  const stop = stopCard({ ...X, barT: at(18, 15), price: 0.000318, entry: 0.000662, stopFrac: 0.5 });
+  const stopR = stopReachedCard({ ...X, barT: at(18, 15), closeT: at(18, 30), price: 0.00033, entry: 0.000662, stopFrac: 0.5 });
+  const floorR = floorReachedCard({ ...X, barT: at(21, 0), closeT: at(21, 15), price: 0.00129, entry: 0.000725, floor: 0.0013 });
+  const rsiR = rsiReachedCard({ ...X, barT: at(18, 30), closeT: at(18, 45), price: 0.0016, entry: 0.000661, rsi: 82.4 });
+  const okStop = keepHoldingCard({ ...X, kind: 'stop', barT: at(18, 15), price: 0.00034, entry: 0.000662 });
+  const okFloor = keepHoldingCard({ ...X, kind: 'floor', barT: at(21, 0), price: 0.00131, entry: 0.000725 });
+  const noSale = rsiNoSaleCard({ ...X, barT: at(18, 30), price: 0.00155, entry: 0.000662, rsi: 77.2 });
+  const pressed = (at(18, 47)) * 1000;
+  const entered = enteredCard({ ...X, at: pressed, entry: 0.000662, stopFrac: 0.5 });
+  const sold = soldCard({ ...X, at: pressed, n: 5, px: 0.0016, entry: 0.000661 });
+  const closed = closedCard({ name: 'FIONA/SOL', chain: 'solana', at: pressed, result: 0.314 });
+  const test = testCard(4);
+  const BAR = 'Solana   30 Nov, bar 18:15   #FIONA';
+  const PRESS = 'Solana   30 Nov 18:47, pressed   #FIONA';
+  const cards = [entry, sell, all, stop, stopR, floorR, rsiR, okStop, okFloor, noSale, entered, sold, closed, test];
 
-  it('exact HTML', () => {
-    expect(entry.html).toBe('<b>Entry  FIONA/SOL</b>  Solana\n<blockquote>MC <b>$662K</b>\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)</blockquote>\n30 Nov, bar 00:00   #FIONA');
-    expect(sell.html).toBe('<b>Sell 10%  FIONA/SOL</b>\n<blockquote>MC <b>$1.6M</b>   +142%\nRSI 83</blockquote>\n5th sale of 9 (sold 4 so far)\n30 Nov, bar 18:30   #FIONA');
-    expect(all.html).toBe("<b>Sell All  FIONA/SOL</b>\n<blockquote>Closed below floor $1.3M\nMC <b>$1.25M</b>   +89%</blockquote>\nSell what's left, keep the last 10%\n30 Nov, bar 21:00   #FIONA");
-    expect(stop.html).toBe("<b>Stop Hit  FIONA/SOL</b>\n<blockquote>Closed below $331K (−50%)\nMC <b>$318K</b>   −52%</blockquote>\nSell what's left, keep the last 10%\n30 Nov, bar 18:15   #FIONA");
-    expect(cards[4].html).toBe('<b>Entered  FIONA/SOL</b>   MC $662K   Stop $331K');
-    expect(cards[5].html).toBe('<b>Sold 5/9  FIONA/SOL</b>   MC $1.6M');
-    expect(cards[6].html).toBe('<b>Closed  FIONA/SOL</b>   +31.4%');
-    expect(closedCard('FIONA/SOL', null).html).toBe('<b>Closed  FIONA/SOL</b>');
-    expect(cards[7].html).toBe('<b>Test  Dexie Entry</b>\nAlerts are sent from this computer');
+  it('every template exactly', () => {
+    expect(entry.html).toBe(`<b>Entry  FIONA/SOL</b>\n<blockquote>MC <b>$662K</b>\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)</blockquote>\n${BAR}`);
+    expect(sell.html).toBe(`<b>Sell 10%  FIONA/SOL</b>\n<blockquote>MC <b>$1.60M</b>   +142%\nRSI 83</blockquote>\n5th sale of 9 (sold 4 so far)\n${BAR}`);
+    expect(all.html).toBe(`<b>Sell All  FIONA/SOL</b>\n<blockquote>MC <b>$1.25M</b>   +89%\nClosed below floor $1.30M</blockquote>\n${KEEP}\n${BAR}`);
+    expect(stop.html).toBe(`<b>Stop Hit  FIONA/SOL</b>\n<blockquote>MC <b>$318K</b>   −52%\nClosed below stop $331K (−50%)</blockquote>\n${KEEP}\n${BAR}`);
+    expect(stopR.html).toBe(`<b>Stop reached  FIONA/SOL</b>\n<blockquote>MC <b>$330K</b>   −50%\nStop $331K</blockquote>\nBar closes 18:30. Stop Hit if it closes below.\n${BAR}`);
+    expect(floorR.html).toBe('<b>Floor reached  FIONA/SOL</b>\n<blockquote>MC <b>$1.29M</b>   +78%\nFloor $1.30M</blockquote>\nBar closes 21:15. Sell All if it closes at or below.\nSolana   30 Nov, bar 21:00   #FIONA');
+    expect(rsiR.html).toBe('<b>RSI 80 reached  FIONA/SOL</b>\n<blockquote>MC <b>$1.60M</b>   +142%\nRSI 82</blockquote>\nBar closes 18:45. Sell 10% if it still closes at RSI 80 or more.\nSolana   30 Nov, bar 18:30   #FIONA');
+    expect(okStop.html).toBe(`<b>Closed above stop  FIONA/SOL</b>\n<blockquote>MC <b>$340K</b>   −49%</blockquote>\nKeep holding\n${BAR}`);
+    expect(okFloor.html).toBe('<b>Closed above floor  FIONA/SOL</b>\n<blockquote>MC <b>$1.31M</b>   +81%</blockquote>\nKeep holding\nSolana   30 Nov, bar 21:00   #FIONA');
+    expect(noSale.html).toBe('<b>RSI closed at 77  FIONA/SOL</b>\n<blockquote>MC <b>$1.55M</b>   +134%</blockquote>\nNo sale\nSolana   30 Nov, bar 18:30   #FIONA');
+    expect(entered.html).toBe(`<b>Entered  FIONA/SOL</b>\n<blockquote>MC <b>$662K</b>\nStop $331K (−50%)</blockquote>\n${PRESS}`);
+    expect(sold.html).toBe(`<b>Sold 5/9  FIONA/SOL</b>\n<blockquote>MC <b>$1.60M</b>   +142%</blockquote>\n${PRESS}`);
+    expect(closed.html).toBe(`<b>Closed  FIONA/SOL</b>\n<blockquote>Result <b>+31.4%</b></blockquote>\n${PRESS}`);
+    expect(test.html).toBe('<b>Test  Dexie Entry</b>\n<blockquote>Alerts are sent from this computer\nTopic 4</blockquote>');
+    expect(testCard(null).html).toBe('<b>Test  Dexie Entry</b>\n<blockquote>Alerts are sent from this computer</blockquote>');
   });
-  it('the plain text is the same message without tags (Chrome notifications, HTML fallback)', () => {
-    expect(entry.text).toBe('Entry  FIONA/SOL  Solana\nMC $662K\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)\n30 Nov, bar 00:00   #FIONA');
-    expect(stop.text.split('\n')[0]).toBe('Stop Hit  FIONA/SOL');
+  it('line 1 is "<Action>  <PAIR>" in bold, never the chain (the chain is in the footer)', () => {
+    for (const c of cards) {
+      const l1 = c.html.split('\n')[0];
+      expect(l1).toMatch(/^<b>[^<]+<\/b>$/);
+      expect(l1).not.toContain('Solana');
+    }
   });
-  it('the price setting, or no supply → "Price" and the price', () => {
-    const e = entryCard({ name: 'X/SOL', chain: 'solana', barT: T30, price: 0.000731, ch3d: -0.2, ch24h: -0.1, buyBelow: 0.0008, stopFrac: 0.5, supply: null, unit: 'mcap' });
+  it('footer: bar alerts "30 Nov, bar 18:15", presses "30 Nov 18:47, pressed"', () => {
+    for (const c of [entry, sell, all, stop, stopR, okStop]) expect(c.html.split('\n').at(-1)).toBe(BAR);
+    for (const c of [entered, sold, closed]) expect(c.html.split('\n').at(-1)).toBe(PRESS);
+  });
+  it('% vs the Entered price has no decimals (+5%, −49%); 3d / 24h and the Closed result keep one', () => {
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.000694, entry: 0.000661, rsi: 81, sold: 0 }).html).toContain('MC <b>$694K</b>   +5%\n');
+    expect(entry.html).toContain('3d −52.9%   24h −39.3%');
+    expect(closedCard({ name: 'X/SOL', chain: 'base', at: pressed, result: -0.0456 }).html).toContain('Result <b>−4.6%</b>');
+  });
+  it('no Entered price → no %; the price setting or no supply → "Price"', () => {
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: null, rsi: 85, sold: 0 }).html).toContain('<blockquote>MC <b>$1.60M</b>\nRSI 85');
+    const e = entryCard({ ...X, supply: null, barT: at(18, 15), price: 0.000731, ch3d: -0.2, ch24h: -0.1, buyBelow: 0.0008, stopFrac: 0.5 });
     expect(e.html).toContain('<blockquote>Price <b>0.000731</b>');
     expect(e.html).toContain('Buy below 0.000800');
-    expect(enteredCard('X/SOL', 0.000731, 0.5, { supply: 1e9, unit: 'price' }).html).toBe('<b>Entered  X/SOL</b>   Price 0.000731   Stop 0.000366');
+    expect(enteredCard({ ...X, unit: 'price', at: pressed, entry: 0.000731, stopFrac: 0.5 }).html).toContain('<blockquote>Price <b>0.000731</b>\nStop 0.000366 (−50%)</blockquote>');
+  });
+  it('the plain text is the same message without tags (Chrome notifications, HTML fallback)', () => {
+    expect(entry.text).toBe(`Entry  FIONA/SOL\nMC $662K\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)\n${BAR}`);
   });
   it('every value is escaped: & < > in a symbol', () => {
-    const c = sell1Card({ name: '<A&B>/SOL', barT: T30, price: 1, entry: 0.5, rsi: 81, sold: 0, unit: 'price' });
+    const c = sell1Card({ ...X, name: '<A&B>/SOL', barT: at(18, 15), price: 1, entry: 0.5, rsi: 81, sold: 0, unit: 'price' });
     expect(c.html).toContain('<b>Sell 10%  &lt;A&amp;B&gt;/SOL</b>');
     expect(c.html).not.toMatch(/<A|A&B|B>/);
     expect(c.html).toContain('#AB');
@@ -53,17 +93,11 @@ describe('alert cards match the owner\'s templates (Telegram HTML, v0.4.3)', () 
     expect(hashtag('PEPE_2.0/WETH')).toBe('#PEPE_20');
     expect(hashtag('狗狗/SOL')).toBe('');
     expect(hashtag('1000/SOL')).toBe('');
-    const noTag = stopCard({ name: '狗狗/SOL', price: 0.4, entry: 1, stopFrac: 0.5, unit: 'price' });
-    expect(noTag.html.endsWith("keep the last 10%")).toBe(true);
-    expect(sellAllCard({ name: '狗狗/SOL', barT: T30, price: 1, entry: 1, floor: 1, unit: 'price' }).html.endsWith('30 Nov, bar 00:00')).toBe(true);
-  });
-  it('result % only against an Entered price', () => {
-    expect(sell1Card({ name: 'X/SOL', barT: T30, price: 2, entry: null, rsi: 85, sold: 0, unit: 'price' }).html).toContain('<blockquote>Price <b>2.00</b>\nRSI 85');
-    expect(sellAllCard({ name: 'X/SOL', barT: T30, price: 2, entry: 0, floor: 1, unit: 'price' }).html).toContain('Price <b>2.00</b></blockquote>');
+    expect(stopCard({ ...X, name: '狗狗/SOL', barT: at(18, 15), price: 0.4, entry: 1, stopFrac: 0.5, unit: 'price' }).html.endsWith('Solana   30 Nov, bar 18:15')).toBe(true);
   });
   it('ordinals 1st … 9th; the first sale says sold 0 so far', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th']);
-    expect(sell1Card({ name: 'X/SOL', barT: T30, price: 2, entry: 1, rsi: 85, sold: 0, unit: 'price' }).html).toContain('1st sale of 9 (sold 0 so far)');
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 2, entry: 1, rsi: 85, sold: 0, unit: 'price' }).html).toContain('1st sale of 9 (sold 0 so far)');
   });
   it('no emoji, no middle dot, no ALL-CAPS words of our own', () => {
     for (const c of cards) {
@@ -194,8 +228,9 @@ describe('emit: de-dup, who sends, retries', () => {
     const calls = tgFetch();
     const { emit, cardAlert } = await import('../src/background/alerts');
     const ref = { chain: 'solana', pair: 'P1' };
-    await run(emit(cardAlert('P1|1|stop', stopCard({ name: 'X/SOL', price: 0.4, entry: 1, stopFrac: 0.5, unit: 'price' }), ref, { button: true })));
-    await run(emit(cardAlert('P1|u1|entered', enteredCard('X/SOL', 1, 0.5), ref, { silent: true })));
+    const x = { name: 'X/SOL', chain: 'solana', unit: 'price' as const };
+    await run(emit(cardAlert('P1|1|stop', stopCard({ ...x, barT: BAR, price: 0.4, entry: 1, stopFrac: 0.5 }), ref, { button: true })));
+    await run(emit(cardAlert('P1|u1|entered', enteredCard({ ...x, at: BAR * 1000, entry: 1, stopFrac: 0.5 }), ref, { silent: true })));
     expect(calls).toHaveLength(2);
     expect(calls[0].body).toMatchObject({ parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Open on Dexscreener', url: 'https://dexscreener.com/solana/P1' }]] } });
     expect(calls[0].body).not.toHaveProperty('disable_notification');
@@ -216,7 +251,7 @@ describe('emit: de-dup, who sends, retries', () => {
         : new Response('{"ok":true}');
     }) as unknown as typeof fetch;
     const { emit, cardAlert } = await import('../src/background/alerts');
-    const c = sellAllCard({ name: 'X/SOL', barT: BAR, price: 1.2, entry: 1, floor: 1.25, unit: 'price' });
+    const c = sellAllCard({ name: 'X/SOL', chain: 'solana', barT: BAR, price: 1.2, entry: 1, floor: 1.25, unit: 'price' });
     await run(emit(cardAlert('P1|2|sellAll', c, { chain: 'solana', pair: 'P1' }, { button: true })));
     expect(calls).toHaveLength(2);
     expect(calls[0].body.text).toBe(c.html);
@@ -251,14 +286,13 @@ describe('emit: de-dup, who sends, retries', () => {
     const { pressAlerts } = await import('../src/background/alerts');
     const t = { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'RINGS/SOL', entry: 0.000731, entryT: 1, sold: [], undo: null };
     const entered = pressAlerts({ 'trade:u1': { newValue: t } }, 0.5);
-    expect(entered).toEqual([{
-      key: 'P1|u1|entered', text: 'Entered  RINGS/SOL   Price 0.000731   Stop 0.000366', html: '<b>Entered  RINGS/SOL</b>   Price 0.000731   Stop 0.000366',
-      ref: { chain: 'solana', pair: 'P1' }, silent: true,
-    }]);
+    const html = '<b>Entered  RINGS/SOL</b>\n<blockquote>Price <b>0.000731</b>\nStop 0.000366 (−50%)</blockquote>\nSolana   1 Jan 07:00, pressed   #RINGS';
+    expect(entered).toEqual([{ key: 'P1|u1|entered', text: html.replace(/<[^>]+>/g, ''), html, ref: { chain: 'solana', pair: 'P1' }, silent: true }]);
     const sold = pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, sold: [{ t: 2, px: 1 }] } } }, 0.5);
-    expect(sold.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|sold1|2', '<b>Sold 1/9  RINGS/SOL</b>   Price 1.00', true, undefined]]);
+    expect(sold.map((a) => [a.key, a.silent, a.button])).toEqual([['P1|u1|sold1|2', true, undefined]]);
+    expect(sold[0].html).toMatch(/^<b>Sold 1\/9 {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>1.00<\/b> {3}\+\d+%<\/blockquote>\nSolana {3}1 Jan 07:00, pressed {3}#RINGS$/);
     const closed = pressAlerts({ tradeHistory: { oldValue: [], newValue: [{ ...t, closedT: 3, closePx: 0.0009, result: 0.182 }] } }, 0.5);
-    expect(closed.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|closed', '<b>Closed  RINGS/SOL</b>   +18.2%', true, undefined]]);
+    expect(closed.map((a) => [a.key, a.html, a.silent, a.button])).toEqual([['P1|u1|closed', '<b>Closed  RINGS/SOL</b>\n<blockquote>Result <b>+18.2%</b></blockquote>\nSolana   1 Jan 07:00, pressed   #RINGS', true, undefined]]);
     expect(pressAlerts({ 'trade:u1': { oldValue: t, newValue: { ...t, entry: 0.0007 } } }, 0.5)).toEqual([]); // Edit entry: no message
   });
 });
@@ -297,7 +331,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
     const sells = texts.filter((t) => t.startsWith('<b>Sell 10%'));
     expect(sells.length).toBeGreaterThan(0);
     for (const t of sells) {
-      expect(t).toMatch(/^<b>Sell 10% {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+(\.\d)?%\nRSI \d+<\/blockquote>\n1st sale of 9 \(sold 0 so far\)\n\d{1,2} [A-Z][a-z]{2}, bar \d{2}:\d{2} {3}#RINGS$/);
+      expect(t).toMatch(/^<b>Sell 10% {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+%\nRSI \d+<\/blockquote>\n1st sale of 9 \(sold 0 so far\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     }
     const again = texts.length;
     const p2 = wl.scanHoldings(DEFAULT_SETTINGS);
@@ -311,6 +345,6 @@ describe('alert values as market cap (default) or price', () => {
   it('the Entered press alert uses the supply recorded with the trade', async () => {
     const { pressAlerts } = await import('../src/background/alerts');
     const t = { id: 'u1', chain: 'solana', pair: 'P1', symbol: 'RINGS/SOL', entry: 0.000731, entryT: 1, sold: [], undo: null, supply: 1e9 };
-    expect(pressAlerts({ 'trade:u1': { newValue: t } }, 0.5, 'mcap')[0].html).toBe('<b>Entered  RINGS/SOL</b>   MC $731K   Stop $365.5K');
+    expect(pressAlerts({ 'trade:u1': { newValue: t } }, 0.5, 'mcap')[0].html).toContain('<blockquote>MC <b>$731K</b>\nStop $366K (−50%)</blockquote>');
   });
 });
