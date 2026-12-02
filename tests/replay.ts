@@ -5,7 +5,7 @@
 import { BT_MAX_BARS, runBacktest, type BtConfig } from '../src/core/backtest';
 import { candlesFromGt } from '../src/core/candles';
 import { liveSeries, sanitizeCandles } from '../src/core/candles';
-import { exitEvents, exitStatus, floorPrice, liveWarmup, type HeldTrade } from '../src/core/exits';
+import { capitalBack, exitEvents, exitStatus, floorPrice, keepsLast, liveWarmup, type HeldTrade } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { analyzeChart, bkkDay } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
@@ -86,7 +86,7 @@ export function liveEntries(raw: Candle[], from: number, to: number, window = 10
 export function liveTrade(
   raw: Candle[], entryBarT: number, entryPx: number, pressPx: (barT: number, cs: Candle[]) => number, window = 1000, stopFrac = CFG.stopFrac,
 ): { exits: ExitLog[]; late: ExitLog[]; floor: number | null } {
-  const held: HeldTrade = { entry: entryPx, entryT: entryBarT + 60, soldT: [] };
+  const held: HeldTrade = { entry: entryPx, entryT: entryBarT + 60, soldT: [], soldPx: [] };
   const exits: ExitLog[] = [];
   const seen = new Set<string>();
   const last = raw[raw.length - 1].t;
@@ -106,13 +106,16 @@ export function liveTrade(
       if (ev.kind === 'sell1' && held.soldT.length < 9) {
         const px = pressPx(ev.t, cs);
         held.soldT.push(now + READ);
+        held.soldPx!.push(px);
         if (held.soldT.length === 1) held.firstSalePx = px;
       }
       if (ev.kind !== 'sell1') done = true;
     }
     // the status the card shows must agree with the events
     exitStatus(cs, rsi, held, stopFrac, { warmup });
-    if (done || held.soldT.length >= 9) break;
+    if (done) break;
+    // 9 sales with the capital back: nothing is ever due again (short → a Sell All comes next, keep reading)
+    if (held.soldT.length >= 9 && keepsLast(capitalBack(entryPx, held.soldPx!))) break;
   }
   return { exits: exits.map(({ kind, t }) => ({ kind, t })), late: exits.filter((e) => e.seenAt! - (e.t + B) > B), floor: held.soldT.length ? floorPrice(entryPx, held.firstSalePx) : null };
 }

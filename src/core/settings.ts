@@ -50,9 +50,18 @@ export interface OverlaySettings {
 export const DEFAULT_OVERLAY: OverlaySettings = { opacity: 0.82, draw: true };
 
 export const STOP_PCT = { def: 50, min: 10, max: 90 } as const;
+/** trading cost per buy or sell, % (owner, 2 Dec: default 0.5, was 1.5) */
+export const COST_PCT = { def: 0.5, min: 0, max: 10, step: 0.1 } as const;
+/** a cost in %: clamped to 0–10, rounded to the 0.1 step; null when it isn't a number */
+export function costPct(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return null;
+  const clamped = Math.min(COST_PCT.max, Math.max(COST_PCT.min, n));
+  return Math.round(clamped * 10) / 10; // the 0.1 step
+}
 
 export const DEFAULT_SETTINGS: Settings = {
-  costPerLegPct: 1.5,
+  costPerLegPct: COST_PCT.def,
   stopPct: STOP_PCT.def,
   scanIntervalMin: 2,
   latencyBars: 0,
@@ -74,7 +83,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const iv = Number(r.scanIntervalMin);
   const ov = (r.overlay && typeof r.overlay === 'object' ? r.overlay : {}) as Partial<OverlaySettings>;
   return {
-    costPerLegPct: num(r.costPerLegPct, DEFAULT_SETTINGS.costPerLegPct, 0, 50),
+    costPerLegPct: costPct(r.costPerLegPct) ?? COST_PCT.def,
     stopPct: num(r.stopPct, STOP_PCT.def, STOP_PCT.min, STOP_PCT.max),
     scanIntervalMin: iv === 1 || iv === 2 || iv === 5 ? iv : DEFAULT_SETTINGS.scanIntervalMin,
     latencyBars: Math.round(num(r.latencyBars, 0, 0, 10)),

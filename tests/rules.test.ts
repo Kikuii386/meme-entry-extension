@@ -52,8 +52,9 @@ describe('rule: exit constants', () => {
 });
 
 describe('rule: Sell 1/10 on a closed bar with RSI ≥ 80 above entry, at most 9 (backtest)', () => {
-  it('each sale bar is one sale, filled at the next open; the 10th RSI bar sells nothing', () => {
-    const rows = rising(14);
+  it('each sale bar is one sale, filled at the next open; the 10th RSI bar sells nothing (capital back: the last 10% is kept)', () => {
+    // closes rising 20% a bar: nine sales bring back far more than the capital (v0.5.0: the last 10% is kept)
+    const rows: [number, number, number][] = Array.from({ length: 14 }, (_, i) => [1 + i * 0.2, 0.99, 1 + i * 0.2]);
     const rsi = [null, ...Array(12).fill(85), 50];
     const t = sim(rows, rsi);
     const sells = t.legs.filter((x) => x.reason === 'sell');
@@ -92,6 +93,19 @@ describe('rule: Sell 1/10 on a closed bar with RSI ≥ 80 above entry, at most 9
       expect(t.legs.filter((x) => x.reason === 'moonbag')).toHaveLength(1);
       expect(total(t.legs)).toBeCloseTo(1, 12);
     }
+  });
+});
+
+describe('rule: the last 10% is kept only when the capital is back (owner, 2 Dec)', () => {
+  it('floor exit after a first sale at +9% sells everything; with the capital back it keeps the last 10%', () => {
+    // sale filled at 1.09 → floor 1.045; close 1.04 → 0.109 + 8 × 0.104 = 0.94 < 1
+    const short = sim([[1, 0.99, 1], [1, 0.99, 1.1], [1.09, 1.0, 1.04], [1.03, 1.0, 1.03], [1.03, 1.0, 1.03]], [null, 85, null, null, null]);
+    expect(kinds(short.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+    expect(short.legs[2].idx).toBe(3); // the last 10% at the Sell All fill, not at the end
+    // the same with a first sale at 3.0: 0.3 + 8 × 0.1 × 1.9 > 1 → the last 10% kept to the end
+    const back = sim([[1, 0.99, 1], [1, 0.99, 3.1], [3.0, 1.9, 1.9], [1.9, 1.8, 1.9], [1.9, 1.8, 1.9]], [null, 85, null, null, null]);
+    expect(kinds(back.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
+    expect(back.legs[2].idx).toBe(4);
   });
 });
 
@@ -234,11 +248,11 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     const cs = live([[0.99, 1], [1, 1.1], [1, 1.2]]);
     expect(exitStatus(cs, rsiAt(3, [2]), held(), 0.5).pending).toBeNull();
   });
-  it('after 9 presses no Sell 1/10 is shown', () => {
+  it('after 9 presses no Sell 1/10 is shown (capital back: nothing at all)', () => {
     const cs = live([[0.99, 1.02], [1, 1.5], [1.4, 1.6]]);
-    const nine = Array.from({ length: 9 }, () => T0 + 31);
-    expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).pending).toBeNull();
-    expect(exitStatus(cs, rsiAt(3, [1]), held(nine), 0.5).sold).toBe(9);
+    const nine = { ...held(Array.from({ length: 9 }, () => T0 + 31), 1.5), soldPx: Array(9).fill(1.5) }; // capital back 1.35
+    expect(exitStatus(cs, rsiAt(3, [1]), nine, 0.5).pending).toBeNull();
+    expect(exitStatus(cs, rsiAt(3, [1]), nine, 0.5).sold).toBe(9);
   });
   it('Sell All at the floor only once a sale was pressed, and it stays until Closed', () => {
     const cs = live([[0.99, 1.02], [0.95, 0.98], [0.97, 1.05], [1, 1.1]]);
@@ -287,9 +301,9 @@ describe('rule: live exit status follows the button presses (owner, 28 Nov)', ()
     expect(liveWarmup(true)).toBe(0);
     expect(exitEvents(cs, rsiAt(n, [10]), old, 0.5, liveWarmup(true)).map((e) => e.t)).toEqual([cs[10].t]);
   });
-  it('after 9/9 sold only the moonbag is left: no Stop Hit, no Sell All, no stop / floor warning (the backtest stops there too)', () => {
+  it('after 9/9 sold with the capital back only the last 10% is left: no Stop Hit, no Sell All, no stop / floor warning', () => {
     const cs = live([[0.99, 1], [1, 1.6], [1.5, 1.5], [0.4, 0.45], [0.3, 0.45]]); // closes under the floor and the stop, forming low too
-    const nine = held(Array.from({ length: 9 }, () => T0 + B + 60), 1.6);
+    const nine = { ...held(Array.from({ length: 9 }, () => T0 + B + 60), 1.6), soldPx: Array(9).fill(1.6) }; // capital back 1.44
     const s = exitStatus(cs, rsiAt(5, []), nine, 0.5);
     expect([s.pending, s.warning, s.sold]).toEqual([null, null, 9]);
     expect(exitEvents(cs, rsiAt(5, []), nine, 0.5)).toEqual([]);
@@ -541,7 +555,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     const r = runBacktest(swingSeries(), cfg());
     expect(r.legCostPct).toBe(COST * 100);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
-    expect(DEFAULT_SETTINGS.costPerLegPct).toBe(1.5);
+    expect(DEFAULT_SETTINGS.costPerLegPct).toBe(0.5); // owner, 2 Dec (was 1.5);
   });
 });
 

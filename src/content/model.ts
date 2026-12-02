@@ -3,7 +3,7 @@
 import type { FullResult } from '../background/analyze';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
-import { EXIT, floorPrice, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
+import { capitalBack, EXIT, floorPrice, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
 import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { summaryRows, type SavedBacktest } from '../shared/backtestView';
@@ -185,6 +185,8 @@ function holdingModel(r: FullResult): TableModel {
       : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
   const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
+  // owner, 2 Dec: the last 10% is kept only when the capital is back
+  if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capitalBack(t.entry, t.sold.slice(0, EXIT.maxSells).map((s) => s.px)) * 100)}%` });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety

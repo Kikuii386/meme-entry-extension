@@ -40,7 +40,7 @@ Never use `npm run test:watch` in an agent session (it doesn't exit).
 - **Verdict = API data only.** The UI layer only places and draws; a Dexscreener page change may move or hide the UI, never change the verdict.
 - **UI:** follow `.claude/skills/dexscreener-native-ui/SKILL.md` for anything shown on Dexscreener (table, drawings, badge, copy). No floating panels, no emoji, no ALL-CAPS, TradingView palette, no layout shift on expand/collapse.
 - **APIs:** public endpoints only (Dexscreener, GeckoTerminal; Telegram Bot API from v0.3 §7), all through the per-host queues in `src/background/` (GeckoTerminal ≈ 10 calls/min keyless). No API keys in the extension. No new host permissions without asking.
-- **Backtest honesty:** signal on closed bar → fill next open; stop checked before targets in the same bar; raised stops apply from the next bar; gaps fill at the open; fixed cost per leg (default 1.5 %). Judge by mean net return per trade vs random entries, never by win rate. Fewer than 30 trades → "too few to conclude".
+- **Backtest honesty:** signal on closed bar → fill next open; stop checked before targets in the same bar; raised stops apply from the next bar; gaps fill at the open; fixed cost per leg (a setting, default 0.5 % since v0.5.0). Judge by mean net return per trade vs random entries, never by win rate. Fewer than 30 trades → "too few to conclude".
 - **No copying** from the colleague's extension (`~/Git/EA-Sports`, "EA Volume Breakout") without the owner's permission. Ideas are fine; write our own code.
 - Every rule change updates `SPEC.md`, the README section "เงื่อนไขเข้าออก", `CHANGELOG.md` and a test in `tests/rules.test.ts` in the same commit.
 

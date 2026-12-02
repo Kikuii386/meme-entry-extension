@@ -19,8 +19,8 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
   // $663K / $331K in the owner's template can't both hold (stop = half the entry): the entry here is $662K
   const entry = entryCard({ ...X, barT: at(18, 15), price: 0.000662, ch3d: -0.529, ch24h: -0.393, buyBelow: 0.0007, stopFrac: 0.5 });
   const sell = sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4 });
-  const all = sellAllCard({ ...X, barT: at(18, 15), price: 0.00125, entry: 0.000661, floor: 0.0013 });
-  const stop = stopCard({ ...X, barT: at(18, 15), price: 0.000318, entry: 0.000662, stopFrac: 0.5 });
+  const all = sellAllCard({ ...X, barT: at(18, 15), price: 0.00125, entry: 0.000661, reason: { kind: 'floor', floor: 0.0013 }, keepLast: true });
+  const stop = stopCard({ ...X, barT: at(18, 15), price: 0.000318, entry: 0.000662, stopFrac: 0.5, keepLast: true });
   const stopR = stopReachedCard({ ...X, barT: at(18, 15), closeT: at(18, 30), price: 0.00033, entry: 0.000662, stopFrac: 0.5 });
   const floorR = floorReachedCard({ ...X, barT: at(21, 0), closeT: at(21, 15), price: 0.00129, entry: 0.000725, floor: 0.0013 });
   const rsiR = rsiReachedCard({ ...X, barT: at(18, 30), closeT: at(18, 45), price: 0.0016, entry: 0.000661, rsi: 82.4 });
@@ -93,7 +93,7 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
     expect(hashtag('PEPE_2.0/WETH')).toBe('#PEPE_20');
     expect(hashtag('狗狗/SOL')).toBe('');
     expect(hashtag('1000/SOL')).toBe('');
-    expect(stopCard({ ...X, name: '狗狗/SOL', barT: at(18, 15), price: 0.4, entry: 1, stopFrac: 0.5, unit: 'price' }).html.endsWith('Solana   30 Nov, bar 18:15')).toBe(true);
+    expect(stopCard({ ...X, name: '狗狗/SOL', barT: at(18, 15), price: 0.4, entry: 1, stopFrac: 0.5, unit: 'price', keepLast: true }).html.endsWith('Solana   30 Nov, bar 18:15')).toBe(true);
   });
   it('ordinals 1st … 9th; the first sale says sold 0 so far', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th']);
@@ -229,7 +229,7 @@ describe('emit: de-dup, who sends, retries', () => {
     const { emit, cardAlert } = await import('../src/background/alerts');
     const ref = { chain: 'solana', pair: 'P1' };
     const x = { name: 'X/SOL', chain: 'solana', unit: 'price' as const };
-    await run(emit(cardAlert('P1|1|stop', stopCard({ ...x, barT: BAR, price: 0.4, entry: 1, stopFrac: 0.5 }), ref, { button: true })));
+    await run(emit(cardAlert('P1|1|stop', stopCard({ ...x, barT: BAR, price: 0.4, entry: 1, stopFrac: 0.5, keepLast: true }), ref, { button: true })));
     await run(emit(cardAlert('P1|u1|entered', enteredCard({ ...x, at: BAR * 1000, entry: 1, stopFrac: 0.5 }), ref, { silent: true })));
     expect(calls).toHaveLength(2);
     expect(calls[0].body).toMatchObject({ parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Open on Dexscreener', url: 'https://dexscreener.com/solana/P1' }]] } });
@@ -251,7 +251,7 @@ describe('emit: de-dup, who sends, retries', () => {
         : new Response('{"ok":true}');
     }) as unknown as typeof fetch;
     const { emit, cardAlert } = await import('../src/background/alerts');
-    const c = sellAllCard({ name: 'X/SOL', chain: 'solana', barT: BAR, price: 1.2, entry: 1, floor: 1.25, unit: 'price' });
+    const c = sellAllCard({ name: 'X/SOL', chain: 'solana', barT: BAR, price: 1.2, entry: 1, reason: { kind: 'floor', floor: 1.25 }, keepLast: true, unit: 'price' });
     await run(emit(cardAlert('P1|2|sellAll', c, { chain: 'solana', pair: 'P1' }, { button: true })));
     expect(calls).toHaveLength(2);
     expect(calls[0].body.text).toBe(c.html);

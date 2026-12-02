@@ -64,6 +64,7 @@ export const toHeld = (t: UserTrade): HeldTrade => ({
   entry: t.entry,
   entryT: t.entryT / 1000,
   soldT: t.sold.map((s) => s.t / 1000),
+  soldPx: t.sold.map((s) => s.px),
   ...(t.sold.length ? { firstSalePx: t.sold[0].px } : {}),
 });
 

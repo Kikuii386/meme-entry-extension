@@ -12,7 +12,7 @@ import { cache, queues } from './api';
 import { backtestPair } from './backtest';
 import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
-import { KEYS, runMigrations } from './storage';
+import { KEYS, migrateCostDefault, runMigrations } from './storage';
 import {
   addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
 } from './watchlist';
@@ -48,6 +48,8 @@ const ready: Promise<void> = (async () => {
   await pruneArrowCaches().catch((e) => void logError('startup', e));
   // trades closed on other computers while this one was off
   await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
+  // the old default trading cost 1.5% → 0.5%, once (owner, 2 Dec)
+  await migrateCostDefault().catch((e) => void logError('startup', e));
   await persistTradeMerges().catch((e) => void logError('startup', e));
   await ensureDailyBackup().catch((e) => void logError('startup', e));
 })();
