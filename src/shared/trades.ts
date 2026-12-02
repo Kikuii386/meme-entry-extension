@@ -3,6 +3,7 @@
 // Pure functions here; storage lives in src/background/trades.ts.
 
 import { netReturn } from '../core/backtest';
+import { COST_PCT } from '../core/settings';
 import { EXIT, type HeldTrade } from '../core/exits';
 
 export interface SoldPress {
@@ -45,15 +46,13 @@ export interface ClosedTrade {
   result: number;
 }
 
-/** cost per leg used for the results shown to the user (the backtest default, v0.3 spec §9) */
-export const RESULT_COST_PER_LEG = 0.015;
-
 /**
  * Net result of a trade (owner, 28 Nov): each `Sold 1/10` press = one part at its price, every other
- * part (the moonbag included) at `markPx`, 1.5% cost on each leg — the backtest's formula.
+ * part (the moonbag included) at `markPx`, `cost` (a fraction) on each leg — the backtest's formula.
+ * v0.5.1: `cost` is the "Trading cost per buy or sell" setting / 100, the same as the backtest.
  * With `markPx` = the current price this is "the result if closed now".
  */
-export function tradeResult(entry: number, sold: readonly SoldPress[], markPx: number, cost = RESULT_COST_PER_LEG): number {
+export function tradeResult(entry: number, sold: readonly SoldPress[], markPx: number, cost: number): number {
   const part = 1 / EXIT.parts;
   const n = Math.min(EXIT.maxSells, sold.length);
   const legs = [...sold.slice(0, n).map((s) => ({ px: s.px, frac: part })), { px: markPx, frac: (EXIT.parts - n) * part }];
@@ -143,7 +142,8 @@ export function normalizeClosed(x: unknown): ClosedTrade | null {
   const closedT = pos(r?.closedT), closePx = pos(r?.closePx);
   if (!t || !closedT || !closePx) return null;
   const { undo: _u, ...rest } = t;
-  const result = typeof r.result === 'number' && Number.isFinite(r.result) ? r.result : tradeResult(t.entry, t.sold, closePx);
+  // a closed trade keeps the result it stored (v0.5.1: no recompute); only a record without one gets the default cost
+  const result = typeof r.result === 'number' && Number.isFinite(r.result) ? r.result : tradeResult(t.entry, t.sold, closePx, COST_PCT.def / 100);
   return { ...rest, closedT, closePx, result };
 }
 
@@ -177,10 +177,11 @@ export function pressUndo(t: UserTrade): PressResult {
   return { trade: { ...t, entry: u.entry, undo: null } };
 }
 
-export function pressClosed(t: UserTrade, px: number, at: number): ClosedTrade | { error: string } {
+/** `cost` = the "Trading cost per buy or sell" setting / 100 at the moment of the press; the result is stored */
+export function pressClosed(t: UserTrade, px: number, at: number, cost: number): ClosedTrade | { error: string } {
   if (!pos(px)) return { error: 'Price' };
   const { undo: _u, ...rest } = t;
-  return { ...rest, closedT: at, closePx: px, result: tradeResult(t.entry, t.sold, px) };
+  return { ...rest, closedT: at, closePx: px, result: tradeResult(t.entry, t.sold, px, cost) };
 }
 
 // ---------- recently closed buffer in sync (v0.3 spec §8) ----------

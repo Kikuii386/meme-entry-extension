@@ -3,6 +3,7 @@
 import {
   normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEntered, pressSold, pressUndo, toHeld, tradeResult, type UserTrade,
 } from '../src/shared/trades';
+import { netReturn } from '../src/core/backtest';
 import { installChromeMock } from './chromeMock';
 
 const T0 = 1_700_000_000_000;
@@ -44,9 +45,9 @@ describe('presses', () => {
     expect(ok(pressUndo(e))!.entry).toBe(0.000731);
     expect(toHeld(e)).toEqual({ entry: 0.0007, entryT: T0 / 1000, soldT: [], soldPx: [] }); // stop / floor follow the new price
   });
-  it('Closed: the result is net of 1.5% per leg, sold parts at their press prices, the rest at the close price', () => {
+  it('Closed: the result is net of the given cost per leg (here 1.5%), sold parts at their press prices, the rest at the close price', () => {
     const t = ok(pressSold(ok(pressSold(base(), 0.001, T0 + 1))!, 0.0012, T0 + 2))!;
-    const c = pressClosed(t, 0.0008, T0 + 3);
+    const c = pressClosed(t, 0.0008, T0 + 3, 0.015);
     if ('error' in c) throw new Error(c.error);
     const proceeds = (0.1 * 0.001 + 0.1 * 0.0012 + 0.8 * 0.0008) * 0.985;
     expect(c.result).toBeCloseTo(proceeds / (0.000731 * 1.015) - 1, 12);
@@ -57,12 +58,12 @@ describe('presses', () => {
 
 describe('tradeResult (owner, 28 Nov)', () => {
   it('nothing sold: the whole position at the mark price, both legs costed', () => {
-    expect(tradeResult(1, [], 1)).toBeCloseTo(0.985 / 1.015 - 1, 12);
-    expect(tradeResult(1, [], 0.5)).toBeCloseTo((0.5 * 0.985) / 1.015 - 1, 12);
+    expect(tradeResult(1, [], 1, 0.015)).toBeCloseTo(0.985 / 1.015 - 1, 12);
+    expect(tradeResult(1, [], 0.5, 0.015)).toBeCloseTo((0.5 * 0.985) / 1.015 - 1, 12);
   });
   it('the moonbag is always valued at the mark price (at most 9 sold parts count)', () => {
     const ten = Array.from({ length: 10 }, (_, k) => ({ t: k + 1, px: 2 }));
-    expect(tradeResult(1, ten, 1)).toBeCloseTo(((0.9 * 2 + 0.1 * 1) * 0.985) / 1.015 - 1, 12);
+    expect(tradeResult(1, ten, 1, 0.015)).toBeCloseTo(((0.9 * 2 + 0.1 * 1) * 0.985) / 1.015 - 1, 12);
   });
 });
 
@@ -73,7 +74,9 @@ describe('normalisation', () => {
     const t = normalizeTrade({ id: 'a', chain: 'solana', pair: 'p', entry: 1, entryT: 5, sold: [{ t: 6, px: 2 }, { t: 'x' }], undo: { kind: 'weird' } })!;
     expect(t.sold).toEqual([{ t: 6, px: 2 }]);
     expect(t.undo).toBeNull();
-    expect(normalizeClosed({ ...t, closedT: 9, closePx: 1 })!.result).toBeCloseTo(tradeResult(1, t.sold, 1), 12);
+    // a record without a stored result gets the default cost (0.5%); a stored result is kept as it is (v0.5.1)
+    expect(normalizeClosed({ ...t, closedT: 9, closePx: 1 })!.result).toBeCloseTo(tradeResult(1, t.sold, 1, 0.005), 12);
+    expect(normalizeClosed({ ...t, closedT: 9, closePx: 1, result: 0.4242 })!.result).toBe(0.4242);
   });
 });
 
@@ -95,6 +98,24 @@ describe('background storage', () => {
     expect(await tr.tradeFor(ref)).toBeNull();
     expect(await tr.closedTrades()).toHaveLength(1);
     expect(env.sync[`trade:${trade!.id}`]).toBeUndefined();
+  });
+
+  it('Closed uses the "Trading cost per buy or sell" setting, like the backtest (v0.5.1); history keeps its stored results', async () => {
+    const env = installChromeMock();
+    env.sync.settings = { costPerLegPct: 0.5 };
+    const old = { id: 'old', chain: 'solana', pair: 'OLD', symbol: 'OLD', entry: 1, entryT: T0 - 9e6, sold: [], closedT: T0 - 1e6, closePx: 1, result: 0.123 };
+    env.store.tradeHistory = [old];
+    const tr = await import('../src/background/trades');
+    const { trade } = await tr.applyTrade({ kind: 'enter', ref: { chain: 'solana', pair: 'COST' }, symbol: 'C', entry: 1 }, T0);
+    await tr.applyTrade({ kind: 'sold', id: trade!.id, px: 1.5 }, T0 + 1000);
+    await tr.applyTrade({ kind: 'sold', id: trade!.id, px: 2 }, T0 + 2000);
+    const out = await tr.applyTrade({ kind: 'close', id: trade!.id, px: 0.8 }, T0 + 3000);
+    const legs = [{ px: 1.5, frac: 0.1 }, { px: 2, frac: 0.1 }, { px: 0.8, frac: 0.8 }];
+    expect(out.closed!.result).toBeCloseTo(netReturn(1, legs, 0.005), 12);
+    expect(out.closed!.result).toBeCloseTo(((0.15 + 0.2 + 0.64) * 0.995) / 1.005 - 1, 12);
+    const hist = await tr.closedTrades();
+    expect(hist.find((c) => c.id === 'old')!.result).toBe(0.123); // not recomputed
+    expect(hist.find((c) => c.id === trade!.id)!.result).toBe(out.closed!.result);
   });
 
   it('Undo of Entered removes the trade; a press on a trade closed elsewhere fails clearly', async () => {

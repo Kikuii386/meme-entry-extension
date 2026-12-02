@@ -103,7 +103,7 @@ describe('Holding (spec §5)', () => {
       { trade: trade({ supply: 1e9, sold: [{ t: 2, px: 0.002 }] }), state: { pending: 'sell1', price: 0.0015, at: 3 } },
       { trade: trade({ id: 'u2', chain: 'ethereum', symbol: 'PEPE/WETH' }), state: { pending: 'stop', price: 0.0004, at: 3 } },
       { trade: trade({ id: 'u3', symbol: 'NEW/SOL' }), state: null },
-    ], 'mcap', 0.5);
+    ], 'mcap', 0.5, 0.005);
     expect(m.up).toBe(1);
     expect(m.down).toBe(1);
     const [a, b, c] = m.cards;
@@ -113,7 +113,7 @@ describe('Holding (spec §5)', () => {
     expect(b).toMatchObject({ chain: 'ETH', action: { text: 'Stop Hit', tone: 'clay' }, entry: '0.00100', stop: '0.000500' });
     expect(b.pl.text).toMatch(/^−\d+\.\d%$/);
     expect(c).toMatchObject({ action: null, pl: { text: '–', tone: 'muted' }, sign: 0 });
-    expect(holdingCards([{ trade: trade(), state: { pending: 'sellAll', price: 0.001, at: 1 } }], 'price', 0.5).cards[0].action).toEqual({ text: 'Sell All', tone: 'clay' });
+    expect(holdingCards([{ trade: trade(), state: { pending: 'sellAll', price: 0.001, at: 1 } }], 'price', 0.5, 0.005).cards[0].action).toEqual({ text: 'Sell All', tone: 'clay' });
   });
 });
 
