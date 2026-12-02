@@ -431,14 +431,9 @@ export async function scanHoldings(settings: Settings): Promise<number> {
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
         const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
         const c = ev.kind === 'sell1'
-          ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length })
+          ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, of: ev.of ?? EXIT.parts })
           : ev.kind === 'sellAll'
-            ? sellAllCard({
-              ...vo, barT: ev.t, price, entry: t.entry, keepLast: ev.keepLast !== false,
-              reason: ev.why === 'ninth' ? { kind: 'ninth', rsi: ev.rsi ?? 0, capital: ev.capital ?? 0 }
-                : ev.why === 'capital' ? { kind: 'capital', capital: ev.capital ?? 0 }
-                  : { kind: 'floor', floor: floorPrice(t.entry, t.sold[0]?.px) },
-            })
+            ? sellAllCard({ ...vo, barT: ev.t, price, entry: t.entry, keepLast: ev.keepLast !== false, floor: floorPrice(t.entry, t.sold[0]?.px) })
             : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac, keepLast: ev.keepLast !== false });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }

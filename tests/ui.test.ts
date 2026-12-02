@@ -344,12 +344,12 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     return (await analyze(w, undefined, held(over))).r;
   };
 
-  it('Holding: Sold n/9, entry, stop, next sell with RSI now, safety — and the shortcut is Sold 10%', async () => {
+  it('Holding: Sold n/10 (n/9 once the capital is back), entry, stop, next sell with RSI now, safety — and the shortcut is Sold 10%', async () => {
     const r = await holding();
     const m = tableModel(r);
     expect(m.state).toBe('holding');
     const L = lines(m);
-    expect(L[0]).toBe('Holding | Sold 0/9');
+    expect(L[0]).toBe('Holding | Sold 0/10'); // 10 parts for sale until the capital is back (v0.6.0)
     expect(L[1]).toMatch(new RegExp(`^Entry MC \\| ${MC}$`));
     expect(L[2]).toMatch(new RegExp(`^Stop \\| ${MC} \\| −50%$`));
     expect(L[3]).toMatch(/^Next sell \| RSI ≥ 80 \| now \d+$/);
@@ -364,7 +364,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const belowM = tableModel(await holding({ sold: [{ t: Date.now(), px: entry * 0.9 }] }));
     const below = lines(belowM);
     // the forming bar's low is just under the floor (= entry): the ochre warning line, not yet Sell All (v0.4.6)
-    expect(below[0]).toMatch(/^Floor reached \| Sold 1\/9 \| closes \d\d:\d\d$/);
+    expect(below[0]).toMatch(/^Floor reached \| Sold 1\/10 \| closes \d\d:\d\d$/);
     expect(belowM.rows[0].labelTone).toBe('wait');
     expect(below[3]).toBe(`Floor | ${below[1].split(' | ')[1]}`); // first sale below entry → floor = entry
     const r = { ...(await holding({ sold: [{ t: Date.now(), px: entry * 1.6 }] })), displayUnit: 'price' as const };
@@ -377,7 +377,7 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const r = await holding();
     const withPending = (kind: 'sell1' | 'sellAll' | 'stop') => tableModel({ ...r, exit: { ...r.exit!, pending: { kind, t: r.chart!.barTime! } } });
     const s1 = withPending('sell1');
-    expect(s1.rows[0]).toMatchObject({ label: 'Sell 10%', labelTone: 'up', value: 'Sold 0/9', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
+    expect(s1.rows[0]).toMatchObject({ label: 'Sell 10%', labelTone: 'up', value: 'Sold 0/10', extra: expect.stringMatching(/^\d{2}:\d{2}$/) });
     expect(s1.shortcut).toBeNull(); // Holding's buttons come from topActions (Sold 10% + Closed)
     for (const [kind, word] of [['sellAll', 'Sell All'], ['stop', 'Stop Hit']] as const) {
       const m = withPending(kind);

@@ -3,7 +3,7 @@
 import type { FullResult } from '../background/analyze';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
-import { capitalBack, EXIT, floorPrice, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
+import { EXIT, floorPrice, salesOf, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
 import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
 import type { CheckItem } from '../core/types';
 import { summaryRows, type SavedBacktest } from '../shared/backtestView';
@@ -174,19 +174,20 @@ function holdingModel(r: FullResult): TableModel {
   const t = r.trade!;
   const { fmt, mc } = valueFmt(r);
   const x = r.exit;
-  const sold = Math.min(EXIT.maxSells, t.sold.length);
+  // "Sold n/10" while the capital is short, "Sold n/9" once it is back (v0.6.0)
+  const { n: sold, of, capital } = salesOf(t.entry, t.sold.map((s) => s.px));
   const p = x?.pending ?? null;
   const w = x?.warning ?? null;
-  // a due rule first; else the forming bar's warning in ochre ("Stop reached  Sold 0/9  closes 18:30")
+  // a due rule first; else the forming bar's warning in ochre ("Stop reached  Sold 0/10  closes 18:30")
   const head: Row = p
-    ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
+    ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${of}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
     : w
-      ? { label: WARN_WORD[w.kind], value: `Sold ${sold}/${EXIT.maxSells}`, labelTone: 'wait', extra: `closes ${bkkClock(w.closeT)}`, extraTone: 'wait' }
-      : { label: VERDICT.holding.word, value: `Sold ${sold}/${EXIT.maxSells}` };
+      ? { label: WARN_WORD[w.kind], value: `Sold ${sold}/${of}`, labelTone: 'wait', extra: `closes ${bkkClock(w.closeT)}`, extraTone: 'wait' }
+      : { label: VERDICT.holding.word, value: `Sold ${sold}/${of}` };
   const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   // owner, 2 Dec: the last 10% is kept only when the capital is back
-  if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capitalBack(t.entry, t.sold.slice(0, EXIT.maxSells).map((s) => s.px)) * 100)}%` });
+  if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capital * 100)}%` });
   rows.push(sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
@@ -194,12 +195,13 @@ function holdingModel(r: FullResult): TableModel {
 }
 
 /**
- * The row under Safety, visible before the card expands: Holding → Sold 10% (off once 9 are sold) and
+ * The row under Safety, visible before the card expands: Holding → Sold 10% (off once every part for sale is sold) and
  * Closed; every other state → Watch / Unwatch and Entered. Backtest lives in the popup.
  */
 export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
   if (state === 'holding') {
-    return [{ action: 'sold', disabled: (r.trade?.sold.length ?? 0) >= EXIT.maxSells }, { action: 'closed' }];
+    const s = r.trade ? salesOf(r.trade.entry, r.trade.sold.map((x) => x.px)) : null;
+    return [{ action: 'sold', disabled: !!s && s.n >= s.of }, { action: 'closed' }];
   }
   return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }];
 }

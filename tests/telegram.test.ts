@@ -18,8 +18,8 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
   const KEEP = "Sell what's left, keep the last 10%";
   // $663K / $331K in the owner's template can't both hold (stop = half the entry): the entry here is $662K
   const entry = entryCard({ ...X, barT: at(18, 15), price: 0.000662, ch3d: -0.529, ch24h: -0.393, buyBelow: 0.0007, stopFrac: 0.5 });
-  const sell = sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4 });
-  const all = sellAllCard({ ...X, barT: at(18, 15), price: 0.00125, entry: 0.000661, reason: { kind: 'floor', floor: 0.0013 }, keepLast: true });
+  const sell = sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: 0.000661, rsi: 83.2, sold: 4, of: 9 });
+  const all = sellAllCard({ ...X, barT: at(18, 15), price: 0.00125, entry: 0.000661, floor: 0.0013, keepLast: true });
   const stop = stopCard({ ...X, barT: at(18, 15), price: 0.000318, entry: 0.000662, stopFrac: 0.5, keepLast: true });
   const stopR = stopReachedCard({ ...X, barT: at(18, 15), closeT: at(18, 30), price: 0.00033, entry: 0.000662, stopFrac: 0.5 });
   const floorR = floorReachedCard({ ...X, barT: at(21, 0), closeT: at(21, 15), price: 0.00129, entry: 0.000725, floor: 0.0013 });
@@ -29,7 +29,7 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
   const noSale = rsiNoSaleCard({ ...X, barT: at(18, 30), price: 0.00155, entry: 0.000662, rsi: 77.2 });
   const pressed = (at(18, 47)) * 1000;
   const entered = enteredCard({ ...X, at: pressed, entry: 0.000662, stopFrac: 0.5 });
-  const sold = soldCard({ ...X, at: pressed, n: 5, px: 0.0016, entry: 0.000661 });
+  const sold = soldCard({ ...X, at: pressed, n: 5, of: 9, px: 0.0016, entry: 0.000661 });
   const closed = closedCard({ name: 'FIONA/SOL', chain: 'solana', at: pressed, result: 0.314 });
   const test = testCard(4);
   const BAR = 'Solana   30 Nov, bar 18:15   #FIONA';
@@ -65,12 +65,12 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
     for (const c of [entered, sold, closed]) expect(c.html.split('\n').at(-1)).toBe(PRESS);
   });
   it('% vs the Entered price has no decimals (+5%, −49%); 3d / 24h and the Closed result keep one', () => {
-    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.000694, entry: 0.000661, rsi: 81, sold: 0 }).html).toContain('MC <b>$694K</b>   +5%\n');
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.000694, entry: 0.000661, rsi: 81, sold: 0, of: 10 }).html).toContain('MC <b>$694K</b>   +5%\n');
     expect(entry.html).toContain('3d −52.9%   24h −39.3%');
     expect(closedCard({ name: 'X/SOL', chain: 'base', at: pressed, result: -0.0456 }).html).toContain('Result <b>−4.6%</b>');
   });
   it('no Entered price → no %; the price setting or no supply → "Price"', () => {
-    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: null, rsi: 85, sold: 0 }).html).toContain('<blockquote>MC <b>$1.60M</b>\nRSI 85');
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 0.0016, entry: null, rsi: 85, sold: 0, of: 10 }).html).toContain('<blockquote>MC <b>$1.60M</b>\nRSI 85');
     const e = entryCard({ ...X, supply: null, barT: at(18, 15), price: 0.000731, ch3d: -0.2, ch24h: -0.1, buyBelow: 0.0008, stopFrac: 0.5 });
     expect(e.html).toContain('<blockquote>Price <b>0.000731</b>');
     expect(e.html).toContain('Buy below 0.000800');
@@ -80,7 +80,7 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
     expect(entry.text).toBe(`Entry  FIONA/SOL\nMC $662K\n3d −52.9%   24h −39.3%\nBuy below $700K\nStop $331K (−50%)\n${BAR}`);
   });
   it('every value is escaped: & < > in a symbol', () => {
-    const c = sell1Card({ ...X, name: '<A&B>/SOL', barT: at(18, 15), price: 1, entry: 0.5, rsi: 81, sold: 0, unit: 'price' });
+    const c = sell1Card({ ...X, name: '<A&B>/SOL', barT: at(18, 15), price: 1, entry: 0.5, rsi: 81, sold: 0, of: 10, unit: 'price' });
     expect(c.html).toContain('<b>Sell 10%  &lt;A&amp;B&gt;/SOL</b>');
     expect(c.html).not.toMatch(/<A|A&B|B>/);
     expect(c.html).toContain('#AB');
@@ -97,7 +97,7 @@ describe('one Telegram format for every message (owner, v0.4.8)', () => {
   });
   it('ordinals 1st … 9th; the first sale says sold 0 so far', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th']);
-    expect(sell1Card({ ...X, barT: at(18, 15), price: 2, entry: 1, rsi: 85, sold: 0, unit: 'price' }).html).toContain('1st sale of 9 (sold 0 so far)');
+    expect(sell1Card({ ...X, barT: at(18, 15), price: 2, entry: 1, rsi: 85, sold: 0, of: 10, unit: 'price' }).html).toContain('1st sale of 10 (sold 0 so far)');
   });
   it('no emoji, no middle dot, no ALL-CAPS words of our own', () => {
     for (const c of cards) {
@@ -251,7 +251,7 @@ describe('emit: de-dup, who sends, retries', () => {
         : new Response('{"ok":true}');
     }) as unknown as typeof fetch;
     const { emit, cardAlert } = await import('../src/background/alerts');
-    const c = sellAllCard({ name: 'X/SOL', chain: 'solana', barT: BAR, price: 1.2, entry: 1, reason: { kind: 'floor', floor: 1.25 }, keepLast: true, unit: 'price' });
+    const c = sellAllCard({ name: 'X/SOL', chain: 'solana', barT: BAR, price: 1.2, entry: 1, floor: 1.25, keepLast: true, unit: 'price' });
     await run(emit(cardAlert('P1|2|sellAll', c, { chain: 'solana', pair: 'P1' }, { button: true })));
     expect(calls).toHaveLength(2);
     expect(calls[0].body.text).toBe(c.html);
@@ -304,7 +304,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('a strong run after the entry sends Sell 10% for each RSI > 80 bar, with the bar time and Sold n/9', async () => {
+  it('a strong run after the entry sends Sell 10% for each RSI > 80 bar, with the bar time and the sale count (of 10 while the capital is short)', async () => {
     const env = installChromeMock();
     env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     env.store.sendFromHere = true;
@@ -331,7 +331,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
     const sells = texts.filter((t) => t.startsWith('<b>Sell 10%'));
     expect(sells.length).toBeGreaterThan(0);
     for (const t of sells) {
-      expect(t).toMatch(/^<b>Sell 10% {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+%\nRSI \d+<\/blockquote>\n1st sale of 9 \(sold 0 so far\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
+      expect(t).toMatch(/^<b>Sell 10% {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+%\nRSI \d+<\/blockquote>\n1st sale of 10 \(sold 0 so far\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     }
     const again = texts.length;
     const p2 = wl.scanHoldings(DEFAULT_SETTINGS);

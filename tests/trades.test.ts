@@ -24,12 +24,19 @@ describe('presses', () => {
     expect(ok(pressUndo(t))).toBeNull();
     expect(pressEntered({ id: 'x', chain: 's', pair: 'p', symbol: 'X', entry: 0, at: T0 })).toEqual({ error: 'Entry price' });
   });
-  it('Sold 1/10: +1 with time and price, at most 9', () => {
+  it('Sold 1/10: +1 with time and price, at most 9 once the capital is back', () => {
     let t = base();
     for (let k = 1; k <= 9; k++) t = ok(pressSold(t, 0.001 * k, T0 + k))!;
     expect(t.sold).toHaveLength(9);
     expect(t.sold[0]).toEqual({ t: T0 + 1, px: 0.001 });
     expect(pressSold(t, 0.01, T0 + 99)).toEqual({ error: 'Sold 9/9' });
+  });
+  it('capital short: a 10th Sold press is allowed, then nothing more (v0.6.0)', () => {
+    let t = base(); // entry 0.000731; presses at 0.0008 → 9 × 0.1 × 1.094 = 0.985 < 1
+    for (let k = 1; k <= 9; k++) t = ok(pressSold(t, 0.0008, T0 + k))!;
+    t = ok(pressSold(t, 0.0008, T0 + 10))!;
+    expect(t.sold).toHaveLength(10);
+    expect(pressSold(t, 0.0008, T0 + 11)).toEqual({ error: 'Sold 10/10' });
   });
   it('Undo goes back one press, once', () => {
     const t1 = ok(pressSold(base(), 0.0009, T0 + 1))!;
@@ -61,9 +68,11 @@ describe('tradeResult (owner, 28 Nov)', () => {
     expect(tradeResult(1, [], 1, 0.015)).toBeCloseTo(0.985 / 1.015 - 1, 12);
     expect(tradeResult(1, [], 0.5, 0.015)).toBeCloseTo((0.5 * 0.985) / 1.015 - 1, 12);
   });
-  it('the moonbag is always valued at the mark price (at most 9 sold parts count)', () => {
-    const ten = Array.from({ length: 10 }, (_, k) => ({ t: k + 1, px: 2 }));
-    expect(tradeResult(1, ten, 1, 0.015)).toBeCloseTo(((0.9 * 2 + 0.1 * 1) * 0.985) / 1.015 - 1, 12);
+  it('every part not sold is valued at the mark price; up to 10 sold parts count (v0.6.0)', () => {
+    const nine = Array.from({ length: 9 }, (_, k) => ({ t: k + 1, px: 2 }));
+    expect(tradeResult(1, nine, 1, 0.015)).toBeCloseTo(((0.9 * 2 + 0.1 * 1) * 0.985) / 1.015 - 1, 12);
+    const ten = Array.from({ length: 10 }, (_, k) => ({ t: k + 1, px: 1.05 }));
+    expect(tradeResult(1, ten, 9, 0.015)).toBeCloseTo((1.05 * 0.985) / 1.015 - 1, 12);
   });
 });
 

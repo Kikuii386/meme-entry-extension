@@ -5,6 +5,7 @@
 // Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
 
 import { closedCard, enteredCard, pairLink, soldCard, type Card } from '../shared/alertText';
+import { salesOf } from '../core/exits';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
@@ -129,7 +130,8 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
       else if (after.sold.length > before.sold.length) {
         const n = after.sold.length;
         const s = after.sold[n - 1];
-        out.push(cardAlert(soldAlertKey(after, n, s?.t ?? 0), soldCard({ ...v, at: s?.t ?? Date.now(), n, px: s?.px ?? null, entry: after.entry }), ref, { silent: true }));
+        const { of } = salesOf(after.entry, after.sold.slice(0, n).map((x) => x.px));
+        out.push(cardAlert(soldAlertKey(after, n, s?.t ?? 0), soldCard({ ...v, at: s?.t ?? Date.now(), n, of, px: s?.px ?? null, entry: after.entry }), ref, { silent: true }));
       }
     }
     if (k === KEYS.history) {

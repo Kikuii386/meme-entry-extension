@@ -8,7 +8,7 @@ import { ACTION_LABEL, expandedRows, PENDING, tableModel, VERDICT } from '../src
 import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
-import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, simulateExits, WARN_WORD } from '../src/core/exits';
+import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, salesOf, simulateExits, WARN_WORD } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
@@ -37,7 +37,7 @@ const kinds = (legs: { reason: string }[]) => legs.map((x) => x.reason);
 const total = (legs: { frac: number }[]) => legs.reduce((a, x) => a + x.frac, 0);
 
 describe('rule: exit constants', () => {
-  it('RSI(14) ≥ 80 sells one part of ten, at most 9 parts; the 10th is the moonbag', () => {
+  it('RSI(14) ≥ 80 sells one part of ten: all 10 while the capital is short, 9 once it is back (the 10th is kept)', () => {
     expect(EXIT).toEqual({ sellRsi: 80, maxSells: 9, parts: 10 });
   });
   it('stop is −50% by default, settable 10–90%; nothing else about exits is a setting', () => {
@@ -79,9 +79,9 @@ describe('rule: Sell 1/10 on a closed bar with RSI ≥ 80 above entry, at most 9
     expect(kinds(t.legs)).toEqual(['eod', 'moonbag']);
     expect(sim(rows, [null, 79, 85, 85, 85, 70]).legs.filter((x) => x.reason === 'sell').length).toBeGreaterThan(0); // the same bars with trades would sell
   });
-  it('the moonbag is never sold by any rule: always 1/10 at the last close, positions add up to 100%', () => {
+  it('one moonbag leg of 1/10 unless the 10th part was sold by a sale (v0.6.0); positions add up to 100%', () => {
     const cases = [
-      sim(rising(14), [null, ...Array(13).fill(90)]), // nine sales
+      sim(Array.from({ length: 14 }, (_, i): [number, number, number] => [1 + i * 0.2, 0.99, 1 + i * 0.2]), [null, ...Array(13).fill(90)]), // nine sales, capital back
       sim([[1, 0.99, 1], [1, 0.4, 0.45], [0.45, 0.4, 0.42]], [null, null, null]), // stop
       sim([[1, 0.99, 1], [1, 0.99, 1.1], [1.1, 0.98, 0.99], [0.99, 0.98, 0.99], [1, 1, 1]], [null, 85, null, null, null]), // floor
       sim(flat(5), [null, null, null, null, null]), // nothing
@@ -106,6 +106,63 @@ describe('rule: the last 10% is kept only when the capital is back (owner, 2 Dec
     const back = sim([[1, 0.99, 1], [1, 0.99, 3.1], [3.0, 1.9, 1.9], [1.9, 1.8, 1.9], [1.9, 1.8, 1.9]], [null, 85, null, null, null]);
     expect(kinds(back.legs)).toEqual(['sell', 'sellAll', 'moonbag']);
     expect(back.legs[2].idx).toBe(4);
+  });
+});
+
+describe('rule: sales count out of 10 until the capital is back (owner, 2 Dec, v0.6.0)', () => {
+  const B = 900;
+  const T0 = 1_699_981_200;
+  const at = (closes: number[]) => closes.map((c, i) => ({ t: T0 + i * B, o: c, h: c, l: c, c, v: 1 }));
+  const pressed = (px: number[], when = T0 + B + 60) => ({ entry: 1, entryT: T0 + 30, soldT: px.map(() => when), soldPx: px, firstSalePx: px[0] });
+  const hot = (n: number, bars: number[], r = 85) => Array.from({ length: n }, (_, i) => (bars.includes(i) ? r : 50));
+
+  it('backtest: 9 small sales (+5%) leave the capital short (0.945) → a 10th at RSI 80 sells the last part too', () => {
+    const rows: [number, number, number][] = [[1, 0.99, 1], ...Array.from({ length: 12 }, (): [number, number, number] => [1.05, 1.04, 1.05])];
+    const t = sim(rows, [null, ...Array(9).fill(85), 80, null, null]);
+    expect(kinds(t.legs)).toEqual(Array(10).fill('sell')); // no Sell All, no moonbag
+    expect(t.legs.map((l) => l.idx)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(total(t.legs)).toBeCloseTo(1, 12);
+    expect([t.open, t.exitIdx]).toEqual([false, 11]);
+    // without a 10th RSI bar the last part is still for sale at the end (still open)
+    const wait = sim(rows, [null, ...Array(9).fill(85), null, null, null]);
+    expect(kinds(wait.legs)).toEqual([...Array(9).fill('sell'), 'eod']);
+    expect(wait.open).toBe(true);
+  });
+  it('backtest: capital back at the 6th sale (6 × 0.17 = 1.02) → 9 sales, the last 10% kept to the end', () => {
+    const rows: [number, number, number][] = [[1, 0.99, 1], ...Array.from({ length: 13 }, (): [number, number, number] => [1.7, 1.6, 1.7])];
+    const t = sim(rows, [null, ...Array(12).fill(85), null]);
+    expect(kinds(t.legs)).toEqual([...Array(9).fill('sell'), 'moonbag']);
+    expect(t.legs.at(-1)).toMatchObject({ idx: 13, px: 1.7, frac: 0.1 });
+    expect(t.open).toBe(false);
+  });
+  it('live: the counter is /10 while the capital is short and /9 once it is back, and never goes back', () => {
+    expect(salesOf(1, [])).toEqual({ n: 0, of: 10, capital: 0 });
+    expect(salesOf(1, Array(5).fill(1.7))).toMatchObject({ n: 5, of: 10 }); // 0.85
+    expect(salesOf(1, Array(6).fill(1.7))).toMatchObject({ n: 6, of: 9 }); // 1.02
+    expect(salesOf(1, Array(9).fill(1.05))).toMatchObject({ n: 9, of: 10 }); // 0.945
+    expect(salesOf(1, [...Array(9).fill(1.05), 1.05])).toMatchObject({ n: 10, of: 10 }); // all sold
+    expect(salesOf(1, [...Array(9).fill(1.05), 2])).toMatchObject({ n: 10, of: 10 }); // back at the 10th: everything is sold anyway
+  });
+  it('live: 9 presses with the capital short → no Sell All; the 10th part waits for the next Sell 10% (RSI ≥ 80, close > entry)', () => {
+    const nine = pressed(Array(9).fill(1.05)); // pressed during bar 1, capital back 0.945
+    const quiet = exitStatus(at([1, 1.05, 1.05, 1.05, 1.05]), hot(5, []), nine, 0.5);
+    expect([quiet.pending, quiet.sold, quiet.of]).toEqual([null, 9, 10]);
+    expect(exitEvents(at([1, 1.05, 1.05, 1.05, 1.05]), hot(5, []), nine, 0.5)).toEqual([]);
+    const cs = at([1, 1.05, 1.05, 1.06, 1.06]);
+    const s = exitStatus(cs, hot(5, [3], 80), nine, 0.5);
+    expect(s.pending).toMatchObject({ kind: 'sell1', t: cs[3].t, rsi: 80, of: 10 });
+    expect(exitEvents(cs, hot(5, [3], 80), nine, 0.5).map((e) => [e.kind, e.t])).toEqual([['sell1', cs[3].t]]);
+    // the stop still applies to that part and sells it (capital short)
+    expect(exitStatus(at([1, 1.05, 0.5, 0.5]), hot(4, []), nine, 0.5).pending).toMatchObject({ kind: 'stop', keepLast: false });
+    // 10 presses: nothing is ever due again
+    const ten = pressed(Array(10).fill(1.05));
+    expect(exitStatus(at([1, 1.05, 0.5, 0.5]), hot(4, [2]), ten, 0.5)).toMatchObject({ pending: null, warning: null, sold: 10, of: 10 });
+  });
+  it('live: the Sell 10% that brings the capital back counts out of 9 (with the sale being decided)', () => {
+    const cs = at([1, 1.7, 1.7, 1.7]);
+    const five = pressed(Array(5).fill(1.7)); // 0.85; the next sale at a 1.7 close → 1.02
+    expect(exitStatus(cs, hot(4, [2]), five, 0.5).pending).toMatchObject({ kind: 'sell1', of: 9 });
+    expect(exitStatus(at([1, 1.05, 1.05, 1.05]), hot(4, [2]), pressed(Array(5).fill(1.05)), 0.5).pending).toMatchObject({ kind: 'sell1', of: 10 });
   });
 });
 

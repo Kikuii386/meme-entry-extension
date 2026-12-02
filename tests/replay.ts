@@ -5,7 +5,7 @@
 import { BT_MAX_BARS, runBacktest, type BtConfig } from '../src/core/backtest';
 import { candlesFromGt } from '../src/core/candles';
 import { liveSeries, sanitizeCandles } from '../src/core/candles';
-import { capitalBack, exitEvents, exitStatus, floorPrice, keepsLast, liveWarmup, type HeldTrade } from '../src/core/exits';
+import { exitEvents, exitStatus, floorPrice, liveWarmup, salesOf, type HeldTrade } from '../src/core/exits';
 import { rsiArr } from '../src/core/indicators';
 import { analyzeChart, bkkDay } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
@@ -103,7 +103,8 @@ export function liveTrade(
       if (seen.has(k)) continue;
       seen.add(k);
       exits.push({ kind: ev.kind, t: ev.t, seenAt: now + READ });
-      if (ev.kind === 'sell1' && held.soldT.length < 9) {
+      const s = salesOf(entryPx, held.soldPx!);
+      if (ev.kind === 'sell1' && s.n < s.of) {
         const px = pressPx(ev.t, cs);
         held.soldT.push(now + READ);
         held.soldPx!.push(px);
@@ -114,8 +115,9 @@ export function liveTrade(
     // the status the card shows must agree with the events
     exitStatus(cs, rsi, held, stopFrac, { warmup });
     if (done) break;
-    // 9 sales with the capital back: nothing is ever due again (short → a Sell All comes next, keep reading)
-    if (held.soldT.length >= 9 && keepsLast(capitalBack(entryPx, held.soldPx!))) break;
+    // every part for sale is sold (9 with the capital back, else 10): nothing is ever due again (v0.6.0)
+    const s = salesOf(entryPx, held.soldPx!);
+    if (s.n >= s.of) break;
   }
   return { exits: exits.map(({ kind, t }) => ({ kind, t })), late: exits.filter((e) => e.seenAt! - (e.t + B) > B), floor: held.soldT.length ? floorPrice(entryPx, held.firstSalePx) : null };
 }
