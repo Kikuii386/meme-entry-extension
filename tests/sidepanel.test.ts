@@ -334,7 +334,7 @@ describe('Settings (spec §5)', () => {
   it('sections in order, Telegram last; Topic n under the chat id; no card opacity', () => {
     const v = view();
     expect([...v.root.querySelectorAll('section > h2')].map((x) => x.textContent)).toEqual(['Trading', 'Chart', 'Appearance', 'Backup', 'Telegram']);
-    expect([...v.root.querySelectorAll('label')].map((x) => x.textContent)).toEqual(['Stop loss', 'Backup URL', 'Backup key', 'Bot token', 'Group chat ID']);
+    expect([...v.root.querySelectorAll('label')].map((x) => x.textContent)).toEqual(['Stop loss', 'Trading cost per buy or sell', 'Backup URL', 'Backup key', 'Bot token', 'Group chat ID']);
     expect(v.root.querySelector<HTMLInputElement>('#stop')!.value).toBe('50%');
     expect(v.root.querySelector<HTMLInputElement>('#token')!.type).toBe('password');
     expect(v.root.querySelector<HTMLInputElement>('#token')!.value).toBe('');

@@ -8,7 +8,7 @@
 //    keys whose value changed (sync allows 120 writes / min, 8 KB per key, 100 KB in all)
 // Everything important lives here, never only in memory (MV3 workers are killed at will).
 
-import { normalizeSettings, type Settings } from '../core/settings';
+import { COST_PCT, normalizeSettings, type Settings } from '../core/settings';
 import { ERROR_LOG_MAX } from '../shared/diag';
 import { normalizeList, normalizeMeta, splitItem, WATCH_PREFIX } from '../shared/watch';
 import { normalizeTrade, soldAlertKey } from '../shared/trades';
@@ -127,6 +127,24 @@ export async function syncSet(items: Record<string, unknown>): Promise<void> {
     void logError('storage sync', err);
     throw err;
   }
+}
+
+/** sync flag: the old default trading cost 1.5% was moved to 0.5% (by any computer, once) */
+export const COST_DEFAULT_FLAG = 'costDefault05';
+
+/**
+ * Owner, 2 Dec: the default trading cost per buy or sell is 0.5% (was 1.5%). Installs that still hold the old default
+ * 1.5 never chose it → 0.5, once. The flag lives in sync so a computer updated later never undoes a 1.5 the owner
+ * picked on purpose afterwards. Returns true when the value was changed.
+ */
+export async function migrateCostDefault(): Promise<boolean> {
+  const r = await chrome.storage.sync.get([KEYS.settings, COST_DEFAULT_FLAG]);
+  if (r[COST_DEFAULT_FLAG] === true) return false;
+  const cur = r[KEYS.settings] as Record<string, unknown> | undefined;
+  const change = !!cur && typeof cur === 'object' && cur.costPerLegPct === 1.5;
+  if (change) await syncSet({ [KEYS.settings]: normalizeSettings({ ...cur, costPerLegPct: COST_PCT.def }) });
+  await syncSet({ [COST_DEFAULT_FLAG]: true });
+  return change;
 }
 
 export async function loadSettings(): Promise<Settings> {

@@ -541,7 +541,7 @@ describe('rule: no position size / money-per-trade, no "Liquidity เทีย�
     const r = runBacktest(swingSeries(), cfg());
     expect(r.legCostPct).toBe(COST * 100);
     expect(r.warnings.join(' ')).toContain('ยังไม่รวม slippage ตามขนาดไม้');
-    expect(DEFAULT_SETTINGS.costPerLegPct).toBe(1.5);
+    expect(DEFAULT_SETTINGS.costPerLegPct).toBe(0.5); // owner, 2 Dec (was 1.5);
   });
 });
 

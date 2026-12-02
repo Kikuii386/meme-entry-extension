@@ -2,7 +2,7 @@
 // then Diagnostics / About as sub-pages with Back. The form is built once; update() sets values and
 // states in place and never overwrites a field the user is typing in.
 import { TOGGLE_ROWS } from '../../content/overlay';
-import { STOP_PCT, type ThemePref } from '../../core/settings';
+import { costPct, STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
 import { browserName, diagText } from '../../shared/diag';
 import { h, setAttr, type Child } from '../../shared/dom';
@@ -19,6 +19,11 @@ export function parseStopPct(v: string): number {
   return Number.isFinite(n) && v.trim() !== '' ? Math.min(STOP_PCT.max, Math.max(STOP_PCT.min, Math.round(n))) : NaN;
 }
 
+/** "0.7%", "0.7", " 2 % " → 0.7 / 2 (clamped to 0–10, step 0.1); NaN when it isn't a number */
+export function parseCostPct(v: string): number {
+  return costPct(v.replace(/[%\s]/g, '')) ?? NaN;
+}
+
 const focused = (el: Element) => document.activeElement === el;
 
 export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTheme(t: ThemePref): void }): View {
@@ -28,6 +33,13 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     const n = parseStopPct(stop.value);
     if (Number.isFinite(n)) void saveSettings({ stopPct: n }).then(a.refresh);
     stop.value = `${Number.isFinite(n) ? n : S.settings.stopPct}%`;
+  });
+  // trading cost per buy or sell (owner, 2 Dec): the backtest uses it, the note shows the value used
+  const cost = h('input', { type: 'text', class: 'num', attrs: { inputmode: 'decimal', autocomplete: 'off' } });
+  cost.addEventListener('change', () => {
+    const n = parseCostPct(cost.value);
+    if (Number.isFinite(n)) void saveSettings({ costPerLegPct: n }).then(a.refresh);
+    cost.value = `${Number.isFinite(n) ? n : S.settings.costPerLegPct}%`;
   });
   const unit = segmented<DisplayUnit>('Show values as', [['mcap', 'Market cap'], ['price', 'Price']], S.settings.displayUnit, (u) => {
     void saveSettings({ displayUnit: u }).then(a.refresh);
@@ -150,7 +162,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
 
   const root = h('div', { class: 'page settings' },
     titleRow('Settings'),
-    section('Trading', field('stop', 'Stop loss', stop), h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Show values as'), unit.el)),
+    section('Trading', field('stop', 'Stop loss', stop), field('cost', 'Trading cost per buy or sell', cost), h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Show values as'), unit.el)),
     section('Chart', chart.map((c) => c.sw.el)),
     section('Appearance', h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Theme'), theme.el)),
     section('Backup',
@@ -171,6 +183,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
   const update = () => {
     const s = S.settings;
     if (!focused(stop)) stop.value = `${s.stopPct}%`;
+    if (!focused(cost)) cost.value = `${s.costPerLegPct}%`;
     unit.set(s.displayUnit);
     theme.set(s.theme);
     for (const c of chart) c.sw.set(S.toggles[c.k]);
