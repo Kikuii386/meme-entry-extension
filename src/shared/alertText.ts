@@ -90,6 +90,13 @@ function layout(a: { action: string; name: string; chain: string; quote: string[
 const valueLine = (price: number, entry: number | null | undefined, v: ValueOpts) => `${label(v)} <b>${val(price, v)}</b>${vsEntry(price, entry)}`;
 
 const KEEP_LAST = "Sell what's left, keep the last 10%";
+/** Sell All / Stop Hit (owner, 2 Dec): keep the last 10% only when the capital is back */
+const exitInstruction = (keepLast: boolean) => (keepLast ? KEEP_LAST : 'Sell everything');
+/** "Capital back 95%" (0 decimals) */
+export const capitalText = (capital: number) => `Capital back ${Math.round(capital * 100)}%`;
+
+/** why a Sell All: the floor, the 9th sale that would leave the capital short, or 9 sales made and the capital short */
+export type SellAllReason = { kind: 'floor'; floor: number } | { kind: 'ninth'; rsi: number; capital: number } | { kind: 'capital'; capital: number };
 
 // ---------- signals (sound + Open on Dexscreener) ----------
 
@@ -115,20 +122,22 @@ export function sell1Card(a: CardBase & { barT: number; price: number; entry: nu
   });
 }
 
-export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; floor: number }): Card {
+export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; reason: SellAllReason; keepLast: boolean }): Card {
+  const r = a.reason;
+  const lines = r.kind === 'floor' ? [`Closed below floor ${val(r.floor, a)}`] : r.kind === 'ninth' ? [`RSI ${r.rsi.toFixed(0)}`, capitalText(r.capital)] : [capitalText(r.capital)];
   return layout({
     action: 'Sell All', name: a.name, chain: a.chain, when: barWhen(a.barT),
-    quote: [valueLine(a.price, a.entry, a), `Closed below floor ${val(a.floor, a)}`],
-    instruction: KEEP_LAST,
+    quote: [valueLine(a.price, a.entry, a), ...lines],
+    instruction: exitInstruction(a.keepLast),
   });
 }
 
 /** the stop is a 15m close at or below it (v0.4.6) */
-export function stopCard(a: CardBase & { barT: number; price: number; entry: number; stopFrac: number }): Card {
+export function stopCard(a: CardBase & { barT: number; price: number; entry: number; stopFrac: number; keepLast: boolean }): Card {
   return layout({
     action: 'Stop Hit', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Closed below stop ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`],
-    instruction: KEEP_LAST,
+    instruction: exitInstruction(a.keepLast),
   });
 }
 

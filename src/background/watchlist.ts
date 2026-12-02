@@ -433,8 +433,13 @@ export async function scanHoldings(settings: Settings): Promise<number> {
         const c = ev.kind === 'sell1'
           ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length })
           : ev.kind === 'sellAll'
-            ? sellAllCard({ ...vo, barT: ev.t, price, entry: t.entry, floor: floorPrice(t.entry, t.sold[0]?.px) })
-            : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac });
+            ? sellAllCard({
+              ...vo, barT: ev.t, price, entry: t.entry, keepLast: ev.keepLast !== false,
+              reason: ev.why === 'ninth' ? { kind: 'ninth', rsi: ev.rsi ?? 0, capital: ev.capital ?? 0 }
+                : ev.why === 'capital' ? { kind: 'capital', capital: ev.capital ?? 0 }
+                  : { kind: 'floor', floor: floorPrice(t.entry, t.sold[0]?.px) },
+            })
+            : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac, keepLast: ev.keepLast !== false });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }
       // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,

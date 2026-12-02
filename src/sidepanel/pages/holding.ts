@@ -14,7 +14,8 @@ function cardBody(c: HoldCard): HTMLElement[] {
       c.action ? h('span', { class: `act ${c.action.tone}` }, h('span', { class: `dot ${c.action.tone}` }), c.action.text) : null,
       h('span', { class: `pl num ${c.pl.tone ?? ''}` }, c.pl.text)),
     h('div', { class: 'l2' },
-      h('span', { class: 'facts num' }, h('span', { class: 'chain' }, c.chain), h('span', null, `Entry ${c.entry}`), h('span', null, `Stop ${c.stop}`)),
+      h('span', { class: 'facts num' }, h('span', { class: 'chain' }, c.chain), h('span', null, `Entry ${c.entry}`), h('span', null, `Stop ${c.stop}`),
+        c.capital ? h('span', null, c.capital) : null),
       h('span', { class: 'bar9', attrs: { 'aria-hidden': 'true' } }, Array.from({ length: EXIT.maxSells }, (_, i) => h('span', { class: i < c.sold ? 'on' : '' }))),
       h('span', { class: 'sold num' }, `${c.sold}/${EXIT.maxSells}`)),
   ];

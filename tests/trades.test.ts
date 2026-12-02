@@ -42,7 +42,7 @@ describe('presses', () => {
     const e = ok(pressEdit(base(), 0.0007))!;
     expect(e.entry).toBe(0.0007);
     expect(ok(pressUndo(e))!.entry).toBe(0.000731);
-    expect(toHeld(e)).toEqual({ entry: 0.0007, entryT: T0 / 1000, soldT: [] }); // stop / floor follow the new price
+    expect(toHeld(e)).toEqual({ entry: 0.0007, entryT: T0 / 1000, soldT: [], soldPx: [] }); // stop / floor follow the new price
   });
   it('Closed: the result is net of 1.5% per leg, sold parts at their press prices, the rest at the close price', () => {
     const t = ok(pressSold(ok(pressSold(base(), 0.001, T0 + 1))!, 0.0012, T0 + 2))!;
