@@ -108,6 +108,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .card .facts > span { flex: none; }
 .card .facts .chain { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar9 { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; width: 45px; flex: none; }
+.bar9.of10 { grid-template-columns: repeat(10, minmax(0, 1fr)); } /* v0.6.0: 10 parts for sale while the capital is short */
 .bar9 > span { height: 6px; border-radius: 999px; background: var(--line); }
 .bar9 > span.on { background: var(--moss); }
 .card .l3 { font-size: 13px; line-height: 20px; font-weight: 600; }

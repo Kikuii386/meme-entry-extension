@@ -5,7 +5,7 @@
 // Secrets: the backup key and the full URL are never logged or shown (same rule as the bot token); the
 // payload never carries the bot token or the per-computer "Send from this computer" switch.
 
-import { floorPrice } from '../core/exits';
+import { floorPrice, salesOf } from '../core/exits';
 import { fmtSignedPct, fmtValue } from '../core/format';
 import { normalizeSettings, type Settings } from '../core/settings';
 import { BKK_OFFSET_SEC } from '../core/strategy';
@@ -137,7 +137,7 @@ export function buildTables(b: Pick<Backup, 'trades' | 'closed' | 'watchlist'>):
       fmtPrice(t.entry),
       t.supply ? fmtValue(t.entry, t.supply, 'mcap') : '',
       bkkDateTime(t.entryT),
-      `${Math.min(9, t.sold.length)}/9`,
+      ((s) => `${s.n}/${s.of}`)(salesOf(t.entry, t.sold.map((x) => x.px))),
       t.sold.length ? fmtPrice(t.sold[0].px) : '',
       t.sold.length ? fmtPrice(floorPrice(t.entry, t.sold[0].px)) : '',
       t.sold.map((s) => `${bkkDateTime(s.t)} @ ${fmtPrice(s.px)}`).join('; '),

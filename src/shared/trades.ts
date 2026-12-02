@@ -4,7 +4,7 @@
 
 import { netReturn } from '../core/backtest';
 import { COST_PCT } from '../core/settings';
-import { EXIT, type HeldTrade } from '../core/exits';
+import { EXIT, salesOf, type HeldTrade } from '../core/exits';
 
 export interface SoldPress {
   /** ms epoch of the press */
@@ -54,7 +54,7 @@ export interface ClosedTrade {
  */
 export function tradeResult(entry: number, sold: readonly SoldPress[], markPx: number, cost: number): number {
   const part = 1 / EXIT.parts;
-  const n = Math.min(EXIT.maxSells, sold.length);
+  const n = Math.min(EXIT.parts, sold.length);
   const legs = [...sold.slice(0, n).map((s) => ({ px: s.px, frac: part })), { px: markPx, frac: (EXIT.parts - n) * part }];
   return netReturn(entry, legs, cost);
 }
@@ -70,13 +70,13 @@ export const toHeld = (t: UserTrade): HeldTrade => ({
 export const samePair = (t: { chain: string; pair: string }, chain: string, pair: string) =>
   t.chain === chain && t.pair.toLowerCase() === pair.toLowerCase();
 
-/** the silent "Sold n/9" confirmation key: with the press time, so Undo then Sold again is confirmed again (owner, 1 Dec) */
+/** the silent "Sold n/9" (or n/10) confirmation key: with the press time, so Undo then Sold again is confirmed again (owner, 1 Dec) */
 export const soldAlertKey = (t: { pair: string; id: string }, n: number, at: number) => `${t.pair}|${t.id}|sold${n}|${at}`;
 
 /**
  * One open trade per pair (owner, 1 Dec). Two computers pressing Entered within seconds both write a trade before
  * sync shows them the other one: the earlier press is kept (entry, time, id) and the later trade's Sold presses
- * are added to it (by press time, at most 9). Pure: `merges` says what to write and what to remove.
+ * are added to it (by press time, at most 10). Pure: `merges` says what to write and what to remove.
  */
 export function mergeOpenTrades(list: readonly UserTrade[]): { trades: UserTrade[]; merges: { keep: UserTrade; drop: UserTrade[] }[] } {
   const groups = new Map<string, UserTrade[]>();
@@ -95,7 +95,7 @@ export function mergeOpenTrades(list: readonly UserTrade[]): { trades: UserTrade
     }
     const byT = new Map<number, SoldPress>();
     for (const t of sorted) for (const s of t.sold) if (!byT.has(s.t)) byT.set(s.t, s);
-    const sold = [...byT.values()].sort((a, b) => a.t - b.t).slice(0, EXIT.maxSells);
+    const sold = [...byT.values()].sort((a, b) => a.t - b.t).slice(0, EXIT.parts);
     const keep = { ...first, sold, undo: sold.length === first.sold.length ? first.undo : null };
     trades.push(keep);
     merges.push({ keep, drop: rest });
@@ -114,7 +114,7 @@ function normSold(v: unknown): SoldPress[] {
     const t = pos(r.t), px = pos(r.px);
     if (t && px) out.push({ t, px });
   }
-  return out.slice(0, EXIT.maxSells);
+  return out.slice(0, EXIT.parts);
 }
 
 function normUndo(v: unknown): UndoStep | null {
@@ -158,7 +158,9 @@ export function pressEntered(p: { id: string; chain: string; pair: string; symbo
 }
 
 export function pressSold(t: UserTrade, px: number, at: number): PressResult {
-  if (t.sold.length >= EXIT.maxSells) return { error: 'Sold 9/9' };
+  // 10 parts for sale while the capital is short, 9 once it is back (v0.6.0)
+  const s = salesOf(t.entry, t.sold.map((x) => x.px));
+  if (s.n >= s.of) return { error: `Sold ${s.n}/${s.of}` };
   if (!pos(px)) return { error: 'Price' };
   return { trade: { ...t, sold: [...t.sold, { t: at, px }], undo: { kind: 'sold' } } };
 }

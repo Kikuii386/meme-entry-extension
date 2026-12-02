@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // v0.5.0 (owner, 2 Dec): the last 10% is kept only when the capital is back.
 // capitalBack = Σ over every sale of 0.1 × sale price / entry, the exit being decided included (valued at the
-// close of its signal bar). Sell All / Stop Hit / the 9th sale keep the last 10% only when capitalBack ≥ 1.
+// close of its signal bar). Sell All / Stop Hit keep the last 10% only when capitalBack ≥ 1.
+// v0.6.0 (owner, 2 Dec): no Sell All from a sale — while the capital is short there are 10 parts to sell by Sell 10%.
 import { capitalBack, exitEvents, exitStatus, simulateExits, type HeldTrade } from '../src/core/exits';
 import { sellAllCard, stopCard } from '../src/shared/alertText';
 import { capitalLine, exitBreakdown } from '../src/sidepanel/model';
@@ -37,20 +38,18 @@ describe('backtest: the last 10% is sold too when the capital is not back', () =
     const moon = t.legs.at(-1)!;
     expect([moon.idx, moon.px]).toEqual([8, 1.39]); // kept to the last closed bar
   });
-  it('9th sale at +5% after small sales → Sell All: the 9th part and the last 10% together', () => {
+  it('9th sale at +5% after small sales is a normal sale; the last part waits for a 10th sale (v0.6.0)', () => {
     const rows: [number, number][] = [[1, 1], ...Array.from({ length: 10 }, (): [number, number] => [1.05, 1.05]), [1.05, 1.05]];
     const t = sim(rows, [null, ...Array(9).fill(85), null, null]);
-    expect(kinds(t.legs)).toEqual([...Array(8).fill('sell'), 'sellAll', 'moonbag']); // 8 × 0.105 + 0.105 = 0.945 < 1
-    const [nine, moon] = t.legs.slice(-2);
-    expect([nine.idx, nine.frac, moon.idx, moon.px]).toEqual([10, 0.1, 10, 1.05]);
-    expect(nine.why).toBe('ninth');
+    expect(kinds(t.legs)).toEqual([...Array(9).fill('sell'), 'eod']); // 9 × 0.105 = 0.945 < 1: still open
+    expect(t.open).toBe(true);
   });
-  it('the 9th sale fills lower than its close and the capital falls short → the last 10% at the next open', () => {
-    // 8 sales at 1.05 (0.84); the 9th bar closes 1.7 (0.84 + 0.17 ≥ 1 → a normal sale) but fills at 1.5 (0.99)
-    const rows: [number, number][] = [[1, 1], ...Array.from({ length: 8 }, (): [number, number] => [1.05, 1.05]), [1.05, 1.7], [1.5, 1.5], [1.45, 1.45], [1.45, 1.45]];
+  it('the 9th sale fills lower than its close and the capital falls short → the 10th part waits for a sale, a floor or the stop', () => {
+    // 8 sales at 1.05 (0.84); the 9th bar closes 1.7 but fills at 1.5 (0.99); bar 11 closes 1.01 ≤ floor 1.025 → Sell All, all sold
+    const rows: [number, number][] = [[1, 1], ...Array.from({ length: 8 }, (): [number, number] => [1.05, 1.05]), [1.05, 1.7], [1.5, 1.01], [1.0, 1.0], [1.0, 1.0]];
     const t = sim(rows, [null, ...Array(8).fill(85), 85, null, null, null]);
     expect(kinds(t.legs)).toEqual([...Array(9).fill('sell'), 'sellAll']);
-    expect(t.legs.at(-1)).toMatchObject({ idx: 11, px: 1.45, frac: 0.1, why: 'capital' });
+    expect(t.legs.at(-1)).toMatchObject({ idx: 11, px: 1.0, frac: 0.1 });
     expect(total(t.legs)).toBeCloseTo(1, 12);
   });
   it('stop after 0 sales → everything sold (capital back 0.45)', () => {
@@ -58,11 +57,13 @@ describe('backtest: the last 10% is sold too when the capital is not back', () =
     expect(kinds(t.legs)).toEqual(['stop', 'moonbag']);
     expect(t.legs.map((l) => [l.idx, l.px, l.frac])).toEqual([[2, 0.48, 0.9], [2, 0.48, 0.1]]);
   });
-  it('"How trades ended": the 9th-sale Sell All counts as Sold 9/9, not as back to floor', () => {
-    const rows: [number, number][] = [[1, 1], ...Array.from({ length: 10 }, (): [number, number] => [1.05, 1.05]), [1.05, 1.05]];
-    const t = sim(rows, [null, ...Array(9).fill(85), null, null]);
-    const r = { results: [{ trades: [{ exits: t.legs, entryPx: 1, sl: 0.5 }] }] } as unknown as BacktestReport;
-    expect(exitBreakdown(r, 50).map((e) => [e.key, e.pct])).toEqual([['sellAll', 0], ['sold9', 100], ['stop', 0], ['eod', 0]]);
+  it('"How trades ended": Sold 10/10 (capital short, all sold by sales) and Sold 9/9 (capital back) apart (v0.6.0)', () => {
+    const ten = sim([[1, 1], ...Array.from({ length: 12 }, (): [number, number] => [1.05, 1.05])], [null, ...Array(10).fill(85), null, null]);
+    const nine = sim([[1, 1], ...Array.from({ length: 12 }, (): [number, number] => [1.7, 1.7])], [null, ...Array(10).fill(85), null, null]);
+    const r = { results: [{ trades: [ten, nine].map((t) => ({ exits: t.legs, entryPx: 1, sl: 0.5 })) }] } as unknown as BacktestReport;
+    expect(exitBreakdown(r, 50).map((e) => [e.key, e.label, e.pct])).toEqual([
+      ['sellAll', 'Sold at floor', 0], ['sold10', 'Sold 10/10', 50], ['sold9', 'Sold 9/9', 50], ['stop', 'Stop −50%', 0], ['eod', 'Still open', 0],
+    ]);
   });
 });
 
@@ -76,31 +77,31 @@ describe('live: Sell All / Stop Hit say whether to keep the last 10%', () => {
   it('floor exit with a first sale at +9% → Sell All, sell everything', () => {
     const cs = live([1, 1.1, 1.04, 1.05]);
     const s = exitStatus(cs, rsiAt(4, []), held([1.09]), 0.5);
-    expect(s.pending).toMatchObject({ kind: 'sellAll', t: cs[2].t, keepLast: false, why: 'floor' }); // 0.109 + 8 × 0.104 = 0.94
-    expect(exitEvents(cs, rsiAt(4, []), held([1.09]), 0.5)).toEqual([{ kind: 'sellAll', t: cs[2].t, keepLast: false, why: 'floor', capital: expect.closeTo(0.109 + 0.832, 9) }]);
+    expect(s.pending).toMatchObject({ kind: 'sellAll', t: cs[2].t, keepLast: false }); // 0.109 + 8 × 0.104 = 0.94
+    expect(exitEvents(cs, rsiAt(4, []), held([1.09]), 0.5)).toEqual([{ kind: 'sellAll', t: cs[2].t, keepLast: false, capital: expect.closeTo(0.109 + 0.832, 9) }]);
   });
   it('5 presses at 2× → capital back: Sell All keeps the last 10%', () => {
     const cs = live([1, 2, 1.4, 1.45]);
     expect(exitStatus(cs, rsiAt(4, []), held([2, 2, 2, 2, 2]), 0.5).pending).toMatchObject({ kind: 'sellAll', keepLast: true });
   });
-  it('8 presses at +5%, the next sale bar closes at +5% → Sell All (9th part + last 10%), not Sell 10%', () => {
+  it('8 presses at +5%, the next sale bar closes at +5% → Sell 10% (the 9th of 10), never a Sell All (v0.6.0)', () => {
     const cs = live([1, 1.05, 1.05, 1.05]);
     const eight = held(Array(8).fill(1.05));
-    expect(exitStatus(cs, rsiAt(4, [2]), eight, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[2].t, keepLast: false, why: 'ninth', rsi: 85 });
-    expect(exitEvents(cs, rsiAt(4, [2]), eight, 0.5).map((e) => [e.kind, e.why])).toEqual([['sellAll', 'ninth']]);
-    // with big earlier sales the 9th is a normal Sell 10% (the last 10% is kept)
-    expect(exitStatus(live([1, 1.35, 1.35, 1.35]), rsiAt(4, [2]), held(Array(8).fill(1.3)), 0.5).pending).toMatchObject({ kind: 'sell1' });
+    expect(exitStatus(cs, rsiAt(4, [2]), eight, 0.5).pending).toMatchObject({ kind: 'sell1', t: cs[2].t, rsi: 85, of: 10 });
+    expect(exitEvents(cs, rsiAt(4, [2]), eight, 0.5).map((e) => e.kind)).toEqual(['sell1']);
+    // with big earlier sales the 9th is the last of 9 (the last 10% is kept)
+    expect(exitStatus(live([1, 1.35, 1.35, 1.35]), rsiAt(4, [2]), held(Array(8).fill(1.3)), 0.5).pending).toMatchObject({ kind: 'sell1', of: 9 });
   });
   it('stop after 0 sales → Stop Hit, sell everything', () => {
     const cs = live([1, 0.5, 0.6, 0.6]);
     expect(exitStatus(cs, rsiAt(4, []), held([]), 0.5).pending).toMatchObject({ kind: 'stop', keepLast: false });
   });
-  it('9 presses and the capital is not back → Sell All due now (the last 10%); capital back → nothing, ever', () => {
+  it('9 presses and the capital is not back → nothing due now, the 10th waits (v0.6.0); capital back → nothing, ever', () => {
     const cs = live([1, 1.05, 1.05, 1.05]);
     const pressAt = T0 + B + 100; // during bar 1
     const short = held(Array(9).fill(1.05), pressAt); // 0.945
-    expect(exitStatus(cs, rsiAt(4, []), short, 0.5).pending).toMatchObject({ kind: 'sellAll', t: cs[1].t, keepLast: false, why: 'capital' });
-    expect(exitEvents(cs, rsiAt(4, []), short, 0.5).map((e) => [e.kind, e.t, e.why])).toEqual([['sellAll', cs[1].t, 'capital']]);
+    expect(exitStatus(cs, rsiAt(4, []), short, 0.5).pending).toBeNull();
+    expect(exitEvents(cs, rsiAt(4, []), short, 0.5)).toEqual([]);
     const back = held(Array(9).fill(1.2), pressAt); // 1.08
     expect(exitStatus(live([1, 1.2, 0.3, 0.3]), rsiAt(4, []), back, 0.5).pending).toBeNull(); // even a close under the stop
     expect(exitEvents(live([1, 1.2, 0.3, 0.3]), rsiAt(4, []), back, 0.5)).toEqual([]);
@@ -111,15 +112,11 @@ describe('what the owner sees', () => {
   const mc = { name: 'FIONA/SOL', chain: 'solana', supply: 1e9, unit: 'mcap' as const };
   const T = Date.UTC(2026, 11, 1, 11, 15) / 1000;
   it('Telegram: "Sell what\'s left, keep the last 10%" or "Sell everything"', () => {
-    expect(sellAllCard({ ...mc, barT: T, price: 0.00104, entry: 0.001, reason: { kind: 'floor', floor: 0.00105 }, keepLast: false }).html)
+    expect(sellAllCard({ ...mc, barT: T, price: 0.00104, entry: 0.001, floor: 0.00105, keepLast: false }).html)
       .toContain('Closed below floor $1.05M</blockquote>\nSell everything\n');
-    expect(sellAllCard({ ...mc, barT: T, price: 0.0014, entry: 0.001, reason: { kind: 'floor', floor: 0.0015 }, keepLast: true }).html)
+    expect(sellAllCard({ ...mc, barT: T, price: 0.0014, entry: 0.001, floor: 0.0015, keepLast: true }).html)
       .toContain("</blockquote>\nSell what's left, keep the last 10%\n");
     expect(stopCard({ ...mc, barT: T, price: 0.0005, entry: 0.001, stopFrac: 0.5, keepLast: false }).html).toContain('</blockquote>\nSell everything\n');
-    expect(sellAllCard({ ...mc, barT: T, price: 0.00105, entry: 0.001, reason: { kind: 'ninth', rsi: 83.2, capital: 0.9452 }, keepLast: false }).html)
-      .toBe('<b>Sell All  FIONA/SOL</b>\n<blockquote>MC <b>$1.05M</b>   +5%\nRSI 83\nCapital back 95%</blockquote>\nSell everything\nSolana   1 Dec, bar 18:15   #FIONA');
-    expect(sellAllCard({ ...mc, barT: T, price: 0.00105, entry: 0.001, reason: { kind: 'capital', capital: 0.9452 }, keepLast: false }).html)
-      .toContain('<blockquote>MC <b>$1.05M</b>   +5%\nCapital back 95%</blockquote>\nSell everything');
   });
   it('card and Holding: "Capital back 64%" once at least one part is sold', () => {
     expect(capitalLine({ entry: 1, sold: [] })).toBeNull();

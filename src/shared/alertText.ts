@@ -95,8 +95,6 @@ const exitInstruction = (keepLast: boolean) => (keepLast ? KEEP_LAST : 'Sell eve
 /** "Capital back 95%" (0 decimals) */
 export const capitalText = (capital: number) => `Capital back ${Math.round(capital * 100)}%`;
 
-/** why a Sell All: the floor, the 9th sale that would leave the capital short, or 9 sales made and the capital short */
-export type SellAllReason = { kind: 'floor'; floor: number } | { kind: 'ninth'; rsi: number; capital: number } | { kind: 'capital'; capital: number };
 
 // ---------- signals (sound + Open on Dexscreener) ----------
 
@@ -112,22 +110,24 @@ export function entryCard(a: CardBase & { barT: number; price: number; ch3d: num
   });
 }
 
-/** `sold` = Sold 10% presses so far (owner, 28 Nov); the price is the close of the RSI bar */
-export function sell1Card(a: CardBase & { barT: number; price: number; entry: number | null; rsi: number; sold: number }): Card {
-  const nth = Math.min(EXIT.maxSells, a.sold + 1);
+/**
+ * `sold` = Sold 10% presses so far (owner, 28 Nov); `of` = parts for sale with this sale counted (10 while the capital
+ * is short, 9 once it is back — v0.6.0); the price is the close of the RSI bar
+ */
+export function sell1Card(a: CardBase & { barT: number; price: number; entry: number | null; rsi: number; sold: number; of: number }): Card {
+  const nth = Math.min(a.of, a.sold + 1);
   return layout({
     action: 'Sell 10%', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `RSI ${a.rsi.toFixed(0)}`],
-    instruction: `${ordinal(nth)} sale of ${EXIT.maxSells} (sold ${a.sold} so far)`,
+    instruction: `${ordinal(nth)} sale of ${a.of} (sold ${a.sold} so far)`,
   });
 }
 
-export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; reason: SellAllReason; keepLast: boolean }): Card {
-  const r = a.reason;
-  const lines = r.kind === 'floor' ? [`Closed below floor ${val(r.floor, a)}`] : r.kind === 'ninth' ? [`RSI ${r.rsi.toFixed(0)}`, capitalText(r.capital)] : [capitalText(r.capital)];
+/** Sell All: a close at or below the floor */
+export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; floor: number; keepLast: boolean }): Card {
   return layout({
     action: 'Sell All', name: a.name, chain: a.chain, when: barWhen(a.barT),
-    quote: [valueLine(a.price, a.entry, a), ...lines],
+    quote: [valueLine(a.price, a.entry, a), `Closed below floor ${val(a.floor, a)}`],
     instruction: exitInstruction(a.keepLast),
   });
 }
@@ -190,10 +190,10 @@ export function enteredCard(a: CardBase & { at: number; entry: number; stopFrac:
   });
 }
 
-/** the n-th Sold 10% press at its price */
-export function soldCard(a: CardBase & { at: number; n: number; px: number | null; entry: number }): Card {
+/** the n-th Sold 10% press at its price; `of` = 10 while the capital is short, 9 once it is back (v0.6.0) */
+export function soldCard(a: CardBase & { at: number; n: number; of: number; px: number | null; entry: number }): Card {
   return layout({
-    action: `Sold ${a.n}/${EXIT.maxSells}`, name: a.name, chain: a.chain, when: pressWhen(a.at),
+    action: `Sold ${a.n}/${a.of}`, name: a.name, chain: a.chain, when: pressWhen(a.at),
     quote: [a.px != null && a.px > 0 ? valueLine(a.px, a.entry, a) : `${label(a)} <b>–</b>`],
   });
 }

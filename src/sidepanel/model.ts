@@ -1,7 +1,7 @@
 // What the side panel shows (side-panel spec §5), as plain data — pure, tested string by string.
 // The numbers come from the same helpers as the card and the alerts (tradeResult, fmtValue, stopPrice).
 import { avgSaleVsEntry, EX5_MIN_TRADES, MIN_TRADES, type BacktestReport } from '../core/backtest';
-import { capitalBack, EXIT, stopPrice, WARN_WORD } from '../core/exits';
+import { capitalBack, EXIT, salesOf, stopPrice, WARN_WORD } from '../core/exits';
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
@@ -47,6 +47,8 @@ export interface HoldCard {
   entry: string;
   stop: string;
   sold: number;
+  /** parts for sale: 10 while the capital is short, 9 once it is back (v0.6.0) */
+  of: number;
   url: string;
   /** "Stop reached, closes 18:30" while the forming bar is past a rule and none is due yet (v0.4.6) */
   warn: string | null;
@@ -57,7 +59,7 @@ export interface HoldCard {
 /** "Capital back 64%" from the Sold press prices (0 decimals); null before any sale */
 export function capitalLine(t: { entry: number; sold: readonly { t: number; px: number }[] }): string | null {
   if (!t.sold.length) return null;
-  return capitalText(capitalBack(t.entry, t.sold.slice(0, EXIT.maxSells).map((s) => s.px)));
+  return capitalText(capitalBack(t.entry, t.sold.slice(0, EXIT.parts).map((s) => s.px)));
 }
 
 /** the warning line of a held trade: only until its bar closes, and only when no rule is due already */
@@ -66,6 +68,12 @@ export function warnLine(s: HoldState | null, nowMs = Date.now()): string | null
   if (!w || s?.pending || !(w.closeT * 1000 > nowMs) || !WARN_WORD[w.kind]) return null;
   return `${WARN_WORD[w.kind]}, closes ${bkkClock(w.closeT)}`;
 }
+
+/** "Sold n/of": of = 10 while the capital is short, 9 once it is back (v0.6.0) */
+const soldOf = (t: { entry: number; sold: readonly { px: number }[] }) => {
+  const s = salesOf(t.entry, t.sold.map((x) => x.px));
+  return { sold: s.n, of: s.of };
+};
 
 /** Holding: one card per held trade, in the order of the trades */
 /** `cost` = the "Trading cost per buy or sell" setting / 100 (v0.5.1, same as the backtest) */
@@ -82,7 +90,7 @@ export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopF
       sign: res == null || res === 0 ? 0 : res > 0 ? 1 : -1,
       entry: v(t.entry),
       stop: v(stopPrice(t.entry, stopFrac)),
-      sold: Math.min(EXIT.maxSells, t.sold.length),
+      ...soldOf(t),
       url: pairLink(t.chain, t.pair),
       warn: warnLine(state, nowMs),
       capital: capitalLine(t),
@@ -193,7 +201,7 @@ export function runStopPct(r: BacktestReport, fallback: number): number {
 }
 
 export interface EndBar {
-  key: 'sellAll' | 'sold9' | 'stop' | 'eod';
+  key: 'sellAll' | 'sold10' | 'sold9' | 'stop' | 'eod';
   label: string;
   /** whole % of trades */
   pct: number;
@@ -202,24 +210,24 @@ export interface EndBar {
 
 /**
  * How trades ended: the final exit of each trade (its last leg before the moonbag) as % of trades —
- * Sold at floor (sellAll) · Sold 9/9 (the ninth sale) · Stop (stop and gap) · Still open (eod).
+ * Sold at floor (sellAll) · Sold 10/10 (all ten sold by sales, the capital never back) · Sold 9/9 (nine sales with
+ * the capital back, the last 10% kept) · Stop (stop and gap) · Still open (eod).
  */
 export function exitBreakdown(r: BacktestReport, stopPct: number): EndBar[] {
   const trades = r.results[0].trades;
-  const count = { sellAll: 0, sold9: 0, stop: 0, eod: 0 };
+  const count = { sellAll: 0, sold10: 0, sold9: 0, stop: 0, eod: 0 };
   for (const t of trades) {
     const last = [...t.exits].reverse().find((x) => x.reason !== 'moonbag');
     if (!last) continue;
-    // the 9th sale with the capital short, or the last 10% after 9 sales: all nine were sold
-    if (last.reason === 'sellAll' && (last.why === 'ninth' || last.why === 'capital')) count.sold9++;
-    else if (last.reason === 'sellAll') count.sellAll++;
-    else if (last.reason === 'sell') count.sold9++;
+    if (last.reason === 'sellAll') count.sellAll++;
+    else if (last.reason === 'sell') count[t.exits.filter((x) => x.reason === 'sell').length >= EXIT.parts ? 'sold10' : 'sold9']++;
     else if (last.reason === 'stop' || last.reason === 'gap') count.stop++;
     else if (last.reason === 'eod') count.eod++;
   }
   const p = (k: keyof typeof count) => (trades.length ? Math.round((count[k] / trades.length) * 100) : 0);
   return [
     { key: 'sellAll', label: 'Sold at floor', pct: p('sellAll'), tone: 'clay' },
+    { key: 'sold10', label: `Sold ${EXIT.parts}/${EXIT.parts}`, pct: p('sold10'), tone: 'moss' },
     { key: 'sold9', label: `Sold ${EXIT.maxSells}/${EXIT.maxSells}`, pct: p('sold9'), tone: 'moss' },
     { key: 'stop', label: `Stop −${stopPct}%`, pct: p('stop'), tone: 'clay' },
     { key: 'eod', label: 'Still open', pct: p('eod'), tone: 'muted' },

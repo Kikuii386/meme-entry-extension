@@ -229,9 +229,10 @@ describe('Backtest (spec §5)', () => {
 
   it('exit breakdown: the final exit of each trade (before the moonbag) as % of trades', () => {
     expect(exitBreakdown(report(sample), 50).map((e) => [e.label, e.pct, e.tone])).toEqual([
-      ['Sold at floor', 43, 'clay'], ['Sold 9/9', 29, 'moss'], ['Stop −50%', 29, 'clay'], ['Still open', 0, 'muted'],
+      ['Sold at floor', 43, 'clay'], ['Sold 10/10', 0, 'moss'], ['Sold 9/9', 29, 'moss'], ['Stop −50%', 29, 'clay'], ['Still open', 0, 'muted'],
     ]);
-    expect(exitBreakdown(report([trade(['sell', 'eod'])]), 40).map((e) => e.pct)).toEqual([0, 0, 0, 100]);
+    expect(exitBreakdown(report([trade(['sell', 'eod'])]), 40).map((e) => e.pct)).toEqual([0, 0, 0, 0, 100]);
+    expect(exitBreakdown(report([trade(Array(10).fill('sell'))]), 40).map((e) => e.pct)).toEqual([0, 100, 0, 0, 0]);
     expect(runStopPct(report(sample), 40)).toBe(50);
     expect(runStopPct(report([]), 40)).toBe(40);
   });

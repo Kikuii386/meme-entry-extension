@@ -112,7 +112,7 @@ describe('backup payload', () => {
     const t = buildTables({ ...b, closed: [closed('c1')] });
     expect(t.Holding[0]).toEqual(['Pair', 'Chain', 'Link', 'Entry', 'Entry MC', 'Entered', 'Sold', 'First sale', 'Floor', 'Sales']);
     expect(t.Holding[1]).toEqual([
-      'A/SOL', 'Solana', 'https://dexscreener.com/solana/PA', '1.00', '$1B', '2026-11-30 14:20', '2/9', '1.60', '1.30',
+      'A/SOL', 'Solana', 'https://dexscreener.com/solana/PA', '1.00', '$1B', '2026-11-30 14:20', '2/10', '1.60', '1.30',
       '2026-11-30 15:20 @ 1.60; 2026-11-30 16:20 @ 2.00',
     ]);
     expect(t.Closed).toEqual([['Pair', 'Chain', 'Link', 'Entry', 'Closed', 'Result %'], ['OLD/WETH', 'Base', 'https://dexscreener.com/base/0xc1', '0.00200', '2026-11-30 13:20', '+31.0%']]);

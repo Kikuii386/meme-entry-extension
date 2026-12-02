@@ -16,8 +16,8 @@ function cardBody(c: HoldCard): HTMLElement[] {
     h('div', { class: 'l2' },
       h('span', { class: 'facts num' }, h('span', { class: 'chain' }, c.chain), h('span', null, `Entry ${c.entry}`), h('span', null, `Stop ${c.stop}`),
         c.capital ? h('span', null, c.capital) : null),
-      h('span', { class: 'bar9', attrs: { 'aria-hidden': 'true' } }, Array.from({ length: EXIT.maxSells }, (_, i) => h('span', { class: i < c.sold ? 'on' : '' }))),
-      h('span', { class: 'sold num' }, `${c.sold}/${EXIT.maxSells}`)),
+      h('span', { class: `bar9${c.of > EXIT.maxSells ? ' of10' : ''}`, attrs: { 'aria-hidden': 'true' } }, Array.from({ length: c.of }, (_, i) => h('span', { class: i < c.sold ? 'on' : '' }))),
+      h('span', { class: 'sold num' }, `${c.sold}/${c.of}`)),
   ];
   // the forming bar is past the stop / floor / RSI 80 (v0.4.6): "Stop reached, closes 18:30" in ochre
   if (c.warn) out.push(h('div', { class: 'l3 ochre' }, c.warn));
