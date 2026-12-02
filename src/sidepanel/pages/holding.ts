@@ -33,7 +33,7 @@ export function holdingView(): View {
   const empty = h('p', { class: 'empty' }, 'No trades held');
   const root = h('div', { class: 'page' }, titleRow('My trades', h('span', { class: 'right num' }, up, down)), list, empty);
   const update = () => {
-    const m = holdingCards(S.state?.holdings ?? [], S.settings.displayUnit, S.settings.stopPct / 100);
+    const m = holdingCards(S.state?.holdings ?? [], S.settings.displayUnit, S.settings.stopPct / 100, S.settings.costPerLegPct / 100);
     text(up, `${m.up} up`);
     text(down, `${m.down} down`);
     syncList(list, m.cards, (c) => c.key,

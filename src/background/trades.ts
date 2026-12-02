@@ -9,7 +9,7 @@ import {
   RECENT_PREFIX, samePair, toCompact, type ClosedTrade, type PressResult, type UserTrade,
 } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
-import { KEYS, safeSet, syncSet } from './storage';
+import { KEYS, loadSettings, safeSet, syncSet } from './storage';
 
 export const TRADE_PREFIX = 'trade:';
 const area = () => chrome.storage.sync;
@@ -108,7 +108,7 @@ export function applyTrade(a: TradeAction, now = Date.now()): Promise<TradeOutco
         return { trade: await write(a.id, pressUndo(await getTrade(a.id))) };
       case 'close': {
         const t = await getTrade(a.id);
-        const c = pressClosed(t, a.px, now);
+        const c = pressClosed(t, a.px, now, (await loadSettings()).costPerLegPct / 100);
         if ('error' in c) throw new Error(c.error);
         const hist = await closedTrades();
         if (!hist.some((x) => x.id === c.id)) hist.push(c);

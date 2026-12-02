@@ -68,9 +68,10 @@ export function warnLine(s: HoldState | null, nowMs = Date.now()): string | null
 }
 
 /** Holding: one card per held trade, in the order of the trades */
-export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopFrac: number, nowMs = Date.now()): { cards: HoldCard[]; up: number; down: number } {
+/** `cost` = the "Trading cost per buy or sell" setting / 100 (v0.5.1, same as the backtest) */
+export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopFrac: number, cost: number, nowMs = Date.now()): { cards: HoldCard[]; up: number; down: number } {
   const cards = h.map(({ trade: t, state }): HoldCard => {
-    const res = state?.price ? tradeResult(t.entry, t.sold, state.price) : null;
+    const res = state?.price ? tradeResult(t.entry, t.sold, state.price, cost) : null;
     const v = (px: number) => fmtValue(px, t.supply, unit);
     return {
       key: t.id,
