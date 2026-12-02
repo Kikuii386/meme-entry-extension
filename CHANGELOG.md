@@ -3,6 +3,11 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.5.2] — 2026-12-02
+
+### เปลี่ยน — ป้าย
+- หน้า Backtest `How trades ended`: `Back to floor` → `Sold at floor` · ไม่เปลี่ยนกฎหรือตัวเลข
+
 ## [0.5.1] — 2026-12-02
 
 ### แก้ — ผลตอนปิดใช้ต้นทุนเดียวกับ backtest
