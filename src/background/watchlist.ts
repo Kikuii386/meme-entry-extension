@@ -18,7 +18,7 @@ import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWar
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
-  entryCard, floorReachedCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopReachedCard,
+  entryCard, entryReachedCard, floorReachedCard, noEntryCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
@@ -355,9 +355,9 @@ export async function scan(): Promise<void> {
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
       const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
       const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit);
-      const fresh = await mutate((items): Alert | null => {
+      const fresh = await mutate((items): Alert[] => {
         const x = items.find((i) => i.id === w.id);
-        if (!x) return null;
+        if (!x) return [];
         x.status = res.status;
         x.hot = res.hot;
         x.checked = Date.now();
@@ -365,11 +365,20 @@ export async function scan(): Promise<void> {
         x.buyBelow = res.buyBelow ?? null;
         x.deep = res.deep ?? false;
         x.thin = res.thin ?? false;
-        if (!res.setupKey || x.lastSetup === res.setupKey) return null; // de-dupe: one Drop signal per Bangkok day
-        x.lastSetup = res.setupKey;
-        return res.alert ?? null;
+        x.entryWarn = res.entryWarn ? { t: res.entryWarn.t, closeT: res.entryWarn.closeT } : null;
+        const out: Alert[] = [...(res.noEntry ?? [])];
+        if (res.setupKey && x.lastSetup !== res.setupKey && res.alert) {
+          x.lastSetup = res.setupKey; // de-dupe: one Drop signal per Bangkok day
+          out.push(res.alert);
+        }
+        // the forming bar reached Buy below: at most one warning per pair per Bangkok day (v0.7.0)
+        if (settings.earlyEntry && res.entryWarn && res.warnAlert && x.entryWarnDay !== res.entryWarn.day) {
+          x.entryWarnDay = res.entryWarn.day;
+          out.push(res.warnAlert);
+        }
+        return out;
       });
-      if (fresh) await emit(fresh);
+      for (const a of fresh) await emit(a);
     }
     await patchMeta({
       chartPtr: queue.length ? (meta.chartPtr + count) % queue.length : 0,
@@ -396,6 +405,11 @@ interface ChartCheck {
   deep?: boolean;
   /** more than 25% of the last 288 bars had no trades (v0.4.6) */
   thin?: boolean;
+  /** the forming bar reached Buy below (v0.7.0) and its "Entry reached" card */
+  entryWarn?: { t: number; closeT: number; day: number } | null;
+  warnAlert?: Alert;
+  /** silent "No entry" for warned bars that closed above Buy below */
+  noEntry?: Alert[];
 }
 
 /**
@@ -474,6 +488,10 @@ export async function scanHoldings(settings: Settings): Promise<number> {
 /**
  * Drop 15m on GeckoTerminal 15m of the same pool (v0.3 spec §2, §4). Notifies the day's signal once:
  * the first bar of the Asia/Bangkok day that met the condition, with its bar time.
+ * Early entry warning (v0.7.0, two steps): the forming bar reached Buy below → "Entry reached" (`pair|bar|entryWarn`,
+ * sent by the scan at most once per pair per Bangkok day, with Settings → Warn when price reaches Buy below); its
+ * close: a signal → the Entry card above; closed above Buy below and a warning went out for it → a silent
+ * "No entry" (`pair|bar|entryNo`).
  */
 export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, unit: DisplayUnit = 'mcap'): Promise<ChartCheck> {
   try {
@@ -496,18 +514,34 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
       deep: !ch.entry && d.tooDeep,
       thin: !ch.entry && !!ch.thin,
     };
-    if (!sig) return { status, hot: !!ch.entry, ...state };
     const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
+    const vo = { name, chain: w.chain, supply: supplyOf(pair) ?? w.supply, unit };
+    const ref = { chain: w.chain, pair: w.pair };
+    const ew = ch.entryWarning ?? null;
+    const warn = ew
+      ? {
+        entryWarn: { t: ew.t, closeT: ew.closeT, day: bkkDay(ew.t) },
+        warnAlert: cardAlert(`${w.pair}|${ew.t}|entryWarn`, entryReachedCard({ ...vo, barT: ew.t, closeT: ew.closeT, price: ew.price, buyBelow: ew.buyBelow, ch3d: ew.ch3d, ch24h: ew.ch24h }), ref, { button: true, barCloseT: ew.closeT }),
+      }
+      : { entryWarn: null };
+    const noEntry: Alert[] = [];
+    for (const b of ch.recent ?? []) {
+      if (b.signal || b.buyBelow == null || !(b.close > b.buyBelow) || !(await wasSent(`${w.pair}|${b.t}|entryWarn`))) continue;
+      noEntry.push(cardAlert(`${w.pair}|${b.t}|entryNo`, noEntryCard({ ...vo, barT: b.t, price: b.close, buyBelow: b.buyBelow }), ref, { silent: true, barCloseT: b.t + 900 }));
+    }
+    if (!sig) return { status, hot: !!ch.entry, ...state, ...warn, noEntry };
     const key = `drop@${bkkDay(sig.t)}`;
     return {
       status,
       hot: !!ch.entry,
       ...state,
+      ...warn,
+      noEntry,
       setupKey: key,
       alert: cardAlert(
         `${w.pair}|${sig.t}|entry`,
-        entryCard({ name, chain: w.chain, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, supply: supplyOf(pair) ?? w.supply, unit }),
-        { chain: w.chain, pair: w.pair },
+        entryCard({ ...vo, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac }),
+        ref,
         { button: true, barCloseT: sig.t + 900 },
       ),
     };

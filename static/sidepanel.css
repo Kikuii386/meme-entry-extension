@@ -150,6 +150,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px
 .w-right { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
 .w-top { font-weight: 600; }
 .w-top.muted, .w-top.clay { font-size: 13px; line-height: 20px; }
+.w-top.ochre { color: var(--ochre); } /* v0.7.0: near Buy below / "Reached, closes 12:15" */
 .w-sub { font-size: 13px; line-height: 20px; color: var(--muted); }
 /* Unwatch replaces the right column on hover and keyboard focus */
 .unwatch { position: absolute; top: 0; bottom: 0; right: 0; min-width: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--muted); font-size: 13px; line-height: 20px; opacity: 0; pointer-events: none; }

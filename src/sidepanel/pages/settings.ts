@@ -80,6 +80,11 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     void saveSettings({ earlyRsi: !S.settings.earlyRsi }).then(a.refresh);
     earlyRsi.set(S.settings.earlyRsi); // saveSettings updates S.settings before its first await
   });
+  // v0.7.0 (owner, 3 Dec): "Entry reached" when a watched coin's forming bar reaches Buy below; synced, on by default
+  const earlyEntry = switchRow('Warn when price reaches Buy below', 'The bar close decides', S.settings.earlyEntry, () => {
+    void saveSettings({ earlyEntry: !S.settings.earlyEntry }).then(a.refresh);
+    earlyEntry.set(S.settings.earlyEntry);
+  });
   const test = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void sendTest() } });
   const tgErr = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
   let sentTimer: ReturnType<typeof setTimeout> | null = null;
@@ -174,6 +179,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
       field('token', 'Bot token', token),
       field('chat', 'Group chat ID', chat, topic),
       sendHere.el,
+      earlyEntry.el,
       earlyRsi.el,
       h('div', { class: 'field' }, test, tgErr)),
     h('nav', { class: 'links' },
@@ -193,6 +199,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     topic.hidden = !S.tg?.threadId;
     sendHere.set(!!S.tg?.sendFromHere);
     earlyRsi.set(S.settings.earlyRsi);
+    earlyEntry.set(S.settings.earlyEntry);
     text(test, S.test === 'sending' ? 'Sending test message' : S.test === 'sent' ? 'Test message sent' : 'Send test message');
     setAttr(test, 'aria-busy', S.test === 'sending' ? 'true' : 'false');
     test.disabled = !S.tg?.ready;

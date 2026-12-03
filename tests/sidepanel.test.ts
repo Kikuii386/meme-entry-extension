@@ -134,12 +134,13 @@ describe('Watching (spec §5)', () => {
     w('OLD', { safe: 'fail', safeNote: 'อายุ pool' }),
     w('ROBIN', { chain: 'robinhood', sig: 'entry' }),
   ];
-  it('groups: Ready to buy · Waiting closest first, then 3d drop > 50% / incomplete / checking · No trade with the first short reason', () => {
+  it('groups: Ready to buy (Entry, then ≤ 5% above Buy below) · Waiting closest first, then 3d drop > 50% / incomplete / checking · No trade with the first short reason', () => {
     const g = watchGroups(list, 'mcap');
-    expect(g.ready.map((r) => [r.pair, r.chain, r.top.text, r.sub])).toEqual([['ENTRY/SOL', 'Solana', 'Entry', 'MC $731K'], ['ROBIN/SOL', 'Robinhood', 'Entry', 'MC $1M']]);
+    expect(g.ready.map((r) => [r.pair, r.chain, r.top.text, r.sub])).toEqual([
+      ['ENTRY/SOL', 'Solana', 'Entry', 'MC $731K'], ['ROBIN/SOL', 'Robinhood', 'Entry', 'MC $1M'], ['NEAR/SOL', 'Solana', '+4.2%', 'Buy below $960K'],
+    ]);
     expect(g.waiting.map((r) => [r.pair, r.top.text, r.sub])).toEqual([
-      ['NEAR/SOL', '−4.0%', 'Buy below $960K'],
-      ['FAR/SOL', '−20.0%', 'Buy below $800K'],
+      ['FAR/SOL', '+25.0%', 'Buy below $800K'],
       ['NEW/SOL', 'Checking', ''],
       ['DEEP/SOL', '3d drop > 50%', ''],
       ['BAD/SOL', 'Incomplete data', ''],
@@ -348,7 +349,7 @@ describe('Settings (spec §5)', () => {
   it('switches are role=switch with aria-checked; segmented controls are radiogroups', () => {
     const v = view();
     const sw = [...v.root.querySelectorAll('[role="switch"]')];
-    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Entry signals', 'Sell signals', 'Closed trades', 'Send from this computer', 'Early RSI alerts']);
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Entry signals', 'Sell signals', 'Closed trades', 'Send from this computer', 'Warn when price reaches Buy below', 'Early RSI alerts']);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'true' || s.getAttribute('aria-checked') === 'false')).toBe(true);
     const groups = [...v.root.querySelectorAll('[role="radiogroup"]')];
     expect(groups.map((g) => [g.getAttribute('aria-label'), [...g.querySelectorAll('[role="radio"]')].map((r) => `${r.textContent}:${r.getAttribute('aria-checked')}`)])).toEqual([

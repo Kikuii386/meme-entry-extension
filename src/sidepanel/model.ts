@@ -3,7 +3,7 @@
 import { avgSaleVsEntry, EX5_MIN_TRADES, MIN_TRADES, type BacktestReport } from '../core/backtest';
 import { capitalBack, EXIT, salesOf, stopPrice, WARN_WORD } from '../core/exits';
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
-import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
+import { bkkClock, NEAR_BUY, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { capitalText, chainName, pairLink } from '../shared/alertText';
 import type { HoldState, PopupState } from '../shared/messages';
@@ -117,8 +117,8 @@ export interface WGroups {
   no: WRow[];
 }
 
-/** distance from the price down to Buy below (negative = still above it) */
-const toBuy = (w: WatchItem) => (w.buyBelow && w.last ? w.buyBelow / w.last - 1 : null);
+/** distance of the price from Buy below: +3.2% = 3.2% above it, −1.1% = already below (v0.7.0) */
+const toBuy = (w: WatchItem) => (w.buyBelow && w.last ? w.last / w.buyBelow - 1 : null);
 const isNoTrade = (w: WatchItem) => w.safe === 'fail' || w.sig === 'no-trade';
 /** the first short reason (Pool < 4d, Liq < $5K…); notes saved before v0.4 hold Thai labels → "No trade" */
 export function noTradeReason(w: WatchItem): string {
@@ -128,22 +128,35 @@ export function noTradeReason(w: WatchItem): string {
 const mcShown = (w: WatchItem, unit: DisplayUnit) => unit === 'mcap' && w.supply != null && w.supply > 0 && !!w.last;
 
 /**
- * Watching groups: Ready to buy (Entry) · Waiting by the distance to Buy below, closest first, then the
- * coins that fell more than 50% in 3 days (entry floor, "3d drop > 50%") and those with incomplete data
- * or not checked yet (owner, 28 / 30 Nov) · No trade with its reason.
+ * Watching groups (owner, 28 / 30 Nov; v0.7.0 3 Dec):
+ *  - Ready to buy: Entry coins, then Waiting coins at most 5% above Buy below (NEAR_BUY; below it included), never
+ *    thin or too deep — closest to Buy below first. A live entry warning shows "Reached, closes 12:15".
+ *  - Waiting: the coins further than 5% above Buy below, closest first, then the coins that fell more than 50% in
+ *    3 days ("3d drop > 50%"), incomplete data / not checked yet, and thin pools last.
+ *  - No trade with its reason.
  */
-export function watchGroups(list: WatchItem[], unit: DisplayUnit): WGroups {
+export function watchGroups(list: WatchItem[], unit: DisplayUnit, nowMs = Date.now()): WGroups {
   const row = (w: WatchItem, top: Txt, sub: string): WRow => ({ id: w.id, pair: w.name, chain: chainFull(w.chain), top, sub, url: pairLink(w.chain, w.pair) });
   const live = list.filter((w) => !isNoTrade(w));
   const entry = live.filter((w) => w.sig === 'entry');
   const wait = live.filter((w) => w.sig === 'wait' && !w.deep && !w.thin && toBuy(w) != null).sort((a, b) => Math.abs(toBuy(a)!) - Math.abs(toBuy(b)!));
+  const near = wait.filter((w) => toBuy(w)! <= NEAR_BUY + 1e-12);
+  const far = wait.filter((w) => !near.includes(w));
   // thin pools (v0.4.6) go to the very end of Waiting
   const thin = live.filter((w) => !entry.includes(w) && !wait.includes(w) && w.sig === 'wait' && w.thin);
   const rest = live.filter((w) => !entry.includes(w) && !wait.includes(w) && !thin.includes(w));
+  const buyBelow = (w: WatchItem) => `Buy below ${fmtValue(w.buyBelow, w.supply, unit)}`;
+  const nearTop = (w: WatchItem): Txt => {
+    const e = w.entryWarn;
+    return e && e.closeT * 1000 > nowMs ? { text: `Reached, closes ${bkkClock(e.closeT)}`, tone: 'ochre' } : { text: fmtSignedPct(toBuy(w)), tone: 'ochre' };
+  };
   return {
-    ready: entry.map((w) => row(w, { text: 'Entry', tone: 'moss' }, w.last ? `${mcShown(w, unit) ? 'MC ' : ''}${fmtValue(w.last, w.supply, unit)}` : '–')),
+    ready: [
+      ...entry.map((w) => row(w, { text: 'Entry', tone: 'moss' }, w.last ? `${mcShown(w, unit) ? 'MC ' : ''}${fmtValue(w.last, w.supply, unit)}` : '–')),
+      ...near.map((w) => row(w, nearTop(w), buyBelow(w))),
+    ],
     waiting: [
-      ...wait.map((w) => row(w, { text: fmtSignedPct(toBuy(w)), tone: null }, `Buy below ${fmtValue(w.buyBelow, w.supply, unit)}`)),
+      ...far.map((w) => row(w, { text: fmtSignedPct(toBuy(w)), tone: null }, buyBelow(w))),
       ...rest.map((w) => row(w, { text: w.sig === 'wait' && w.deep ? TOO_DEEP_TEXT : w.checked ? 'Incomplete data' : 'Checking', tone: 'muted' }, '')),
       ...thin.map((w) => row(w, { text: THIN_TEXT, tone: 'muted' }, '')),
     ],
