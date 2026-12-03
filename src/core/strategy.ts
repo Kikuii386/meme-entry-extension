@@ -20,6 +20,14 @@ import type { Candle } from './types';
 // One signal per coin per calendar day in Asia/Bangkok (UTC+7, no DST): the first bar of the day
 // that meets the condition. The daily limit applies to alerts, signal arrows and the backtest;
 // the card shows Entry whenever the last closed bar meets the condition (owner, 28 Nov).
+//
+// Early entry warning (owner, 3 Dec, v0.7.0 — two steps, like the exit warnings): the FORMING bar f is judged as if
+// it were the signal bar. Buy below at f = min(c[f − 288] × 0.87, c[f − 96] × 0.91); warn when f.low ≤ Buy below,
+// f had trades, f.close ≥ c[f − 288] × 0.50 (not too deep), the pool is not thin as of f and the Bangkok day has no
+// signal yet. The close of f decides: a signal → the Entry alert as always; none → a silent "No entry".
+// Example: 3 days ago 1.00, 24h ago 0.95 → Buy below 0.8645. The 12:00 bar trades down to 0.86 and is at 0.88 now
+// → "Entry reached, decides at the 12:15 close". It closes 0.87 → No entry; it closes 0.86 → Entry (fill at the
+// 12:15 open).
 
 /** bars needed before the last closed bar can be judged: 288 back + that bar + the forming one */
 export const MIN_BARS = ENTRY.bars3d + 2;
@@ -71,6 +79,8 @@ export interface DropCheck {
 
 /** thin pool: more than `maxShare` of the last `bars` 15m bars had no trades (v0.4.6) */
 export const THIN = { bars: 288, maxShare: 0.25 } as const;
+/** Watching "Ready to buy": Waiting coins whose price is at most 5% above Buy below (owner, 3 Dec; no setting) */
+export const NEAR_BUY = 0.05;
 /** the Wait reason for a thin pool */
 export const THIN_TEXT = 'Thin trading';
 
@@ -139,6 +149,44 @@ export function daySignals(
   return out;
 }
 
+/** the forming bar reached Buy below (v0.7.0): its close at `closeT` decides */
+export interface EntryWarning {
+  /** open time of the forming bar */
+  t: number;
+  closeT: number;
+  /** price now (close of the forming bar) */
+  price: number;
+  /** Buy below as if the forming bar were the signal bar */
+  buyBelow: number;
+  ch3d: number;
+  ch24h: number;
+}
+
+/** the Bangkok day of bar i can have a signal: the data has its 00:00 bar with 288 bars before it (as daySignals) */
+function dayCanSignal(t: readonly number[], i: number, p: EntryParams = ENTRY): boolean {
+  const start = bkkDayStart(bkkDay(t[i]));
+  const k = i - Math.round((t[i] - start) / STRATEGY_TF_SEC);
+  return k >= p.bars3d && t[k] === start;
+}
+
+/**
+ * Early entry warning (owner, 3 Dec): the forming bar (the last candle) judged as if it were the signal bar —
+ * low ≤ its Buy below, real trades, not too deep, not thin, and no signal yet that Bangkok day. Null otherwise.
+ */
+export function entryWarning(cs: readonly Candle[], p: EntryParams = ENTRY): EntryWarning | null {
+  const f = cs.length - 1;
+  if (f < p.bars3d) return null;
+  const t = cs.map((x) => x.t), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
+  const d = dropAt(c, f, p);
+  const bar = cs[f];
+  if (!d || d.tooDeep || !(bar.v > 0) || isThin(v, f) || !dayCanSignal(t, f, p)) return null;
+  if (!(bar.l <= d.buyBelow * (1 + EPS))) return null;
+  const sigs = daySignals(t, c, f - 1, p, v);
+  const last = sigs[sigs.length - 1];
+  if (last != null && bkkDay(t[last]) === bkkDay(t[f])) return null;
+  return { t: bar.t, closeT: bar.t + STRATEGY_TF_SEC, price: bar.c, buyBelow: d.buyBelow, ch3d: d.ch3d, ch24h: d.ch24h };
+}
+
 export interface ChartAnalysis {
   insufficient?: true;
   bars: number;
@@ -166,6 +214,10 @@ export interface ChartAnalysis {
   rsi?: number | null;
   /** today's signal bar (Asia/Bangkok day of the last closed bar), if there was one */
   todaySignal?: { t: number; idx: number; close: number; ch3d: number; ch24h: number; buyBelow: number } | null;
+  /** the forming bar reached Buy below (v0.7.0) */
+  entryWarning?: EntryWarning | null;
+  /** the last 3 closed bars: close, Buy below, and whether it was its day's signal bar (the "No entry" check) */
+  recent?: { t: number; close: number; buyBelow: number | null; signal: boolean }[];
 }
 
 export interface AnalyzeOptions {
@@ -209,5 +261,7 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
     noTradeShare: noTradeShare(v, i),
     rsi: rsiArr(c, 14)[i],
     todaySignal,
+    entryWarning: entryWarning(cs),
+    recent: [i - 2, i - 1, i].filter((j) => j >= 0).map((j) => ({ t: t[j], close: c[j], buyBelow: dropAt(c, j)?.buyBelow ?? null, signal: sigs.includes(j) })),
   };
 }

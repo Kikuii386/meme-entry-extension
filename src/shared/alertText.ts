@@ -95,7 +95,6 @@ const exitInstruction = (keepLast: boolean) => (keepLast ? KEEP_LAST : 'Sell eve
 /** "Capital back 95%" (0 decimals) */
 export const capitalText = (capital: number) => `Capital back ${Math.round(capital * 100)}%`;
 
-
 // ---------- signals (sound + Open on Dexscreener) ----------
 
 export function entryCard(a: CardBase & { barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number }): Card {
@@ -169,7 +168,21 @@ export function rsiReachedCard(a: CardBase & { barT: number; closeT: number; pri
   });
 }
 
+/** the forming bar of a watched coin reached Buy below (owner, 3 Dec, v0.7.0): its close decides */
+export function entryReachedCard(a: CardBase & { barT: number; closeT: number; price: number; buyBelow: number; ch3d: number; ch24h: number }): Card {
+  return layout({
+    action: 'Entry reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    quote: [valueLine(a.price, null, a), `Buy below ${val(a.buyBelow, a)}`, `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`],
+    instruction: `Decides at the ${bkkClock(a.closeT)} close`,
+  });
+}
+
 // ---------- confirmations (silent, no button) ----------
+
+/** a bar that reached Buy below closed above it (v0.7.0): no signal */
+export function noEntryCard(a: CardBase & { barT: number; price: number; buyBelow: number }): Card {
+  return layout({ action: 'No entry', name: a.name, chain: a.chain, when: barWhen(a.barT), quote: [valueLine(a.price, null, a), `Buy below ${val(a.buyBelow, a)}`], instruction: 'Closed above Buy below' });
+}
 
 /** a warned bar closed without the rule holding: "Closed above stop / floor" */
 export function keepHoldingCard(a: CardBase & { kind: 'stop' | 'floor'; barT: number; price: number; entry: number }): Card {

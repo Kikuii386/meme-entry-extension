@@ -32,6 +32,8 @@ export interface Settings {
   chromeNotify: boolean;
   /** Telegram: warn when the forming bar's RSI reaches 80 (v0.4.6, off by default; stop / floor warnings are always on) */
   earlyRsi: boolean;
+  /** Telegram: warn when a watched coin's forming bar reaches Buy below (v0.7.0, on by default) */
+  earlyEntry: boolean;
   /** show values as market cap (default) or price — stored values stay USD prices */
   displayUnit: DisplayUnit;
   /** side panel colours (side-panel spec §3): follow the system (default) or fixed */
@@ -68,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   overlay: DEFAULT_OVERLAY,
   chromeNotify: false,
   earlyRsi: false,
+  earlyEntry: true,
   displayUnit: 'mcap',
   theme: 'system',
 };
@@ -93,6 +96,7 @@ export function normalizeSettings(raw: unknown): Settings {
     },
     chromeNotify: r.chromeNotify === true,
     earlyRsi: r.earlyRsi === true,
+    earlyEntry: r.earlyEntry !== false,
     displayUnit: r.displayUnit === 'price' ? 'price' : 'mcap',
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'system',
   };
