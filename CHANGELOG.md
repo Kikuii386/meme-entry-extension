@@ -3,6 +3,15 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.7.1] — 2026-12-03
+
+### แก้ — backup อัตโนมัติไม่เขียนทับ backup ดีด้วยข้อมูลที่น้อยกว่า (owner เสียข้อมูล 2 ธ.ค. 18:27)
+- เขียนอัตโนมัติหยุดและขึ้นในสถานะ Backup เมื่อ: เครื่องนี้ยังไม่เคยเขียนหรือ Restore (`Press Restore or Back up now first`) · backup ว่าง 0 / 0 / 0 (`Backup paused: nothing to back up`) · trades + closed + watching น้อยกว่าครึ่งของครั้งล่าสุด (`Backup paused: less data than the last backup (12 → 3). Press Back up now to replace it.`) · มากขึ้นไม่กันเลย
+- `Back up now` ที่ว่างหรือน้อยกว่าครึ่ง → ถามก่อน `Replace the backup (12 trades, 3 closed, 25 watching) with 0 trades, 0 closed, 0 watching?`
+- Restore ตั้งเวลาและจำนวนอ้างอิง → เขียนอัตโนมัติต่อได้หลัง Restore
+- เครื่องที่ตั้ง URL และ key แล้วแต่ยังไม่เคย backup: ปุ่ม `Restore from backup` ขึ้นก่อน
+- เครื่องที่เคยเขียนก่อน v0.7.1 ยังไม่มีจำนวนอ้างอิง: กันเฉพาะ backup ว่างจนกว่าจะเขียนสำเร็จครั้งแรก
+
 ## [0.7.0] — 2026-12-03
 
 ### เพิ่ม — เตือนจุดเข้าก่อนแท่งปิด (owner, 3 ธ.ค.; กฎเข้าและ backtest ไม่เปลี่ยน)
