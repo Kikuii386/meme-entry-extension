@@ -3,6 +3,19 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.7.0] — 2026-12-03
+
+### เพิ่ม — เตือนจุดเข้าก่อนแท่งปิด (owner, 3 ธ.ค.; กฎเข้าและ backtest ไม่เปลี่ยน)
+- แท่ง 15m ที่ยังไม่ปิดของเหรียญใน Watching ถูกคิดเหมือนเป็นแท่งสัญญาณ (Buy below จาก 288 / 96 แท่งก่อนหน้า): low ≤ Buy below, มีการเทรด, ไม่ลงเกิน 50% ใน 3 วัน, pool ไม่บาง, วันนั้นยังไม่มีสัญญาณ → Telegram `Entry reached` (MC, Buy below, 3d / 24h, `Decides at the 12:15 close`, ปุ่ม Dexscreener) ไม่เกิน 1 ครั้งต่อเหรียญต่อวัน
+- แท่งนั้นปิดเป็นสัญญาณ → การ์ด `Entry` ตามปกติ · ปิดเหนือ Buy below → `No entry` `Closed above Buy below` แบบเงียบ (เฉพาะแท่งที่เตือนไปแล้ว)
+- Settings → Telegram สวิตช์ `Warn when price reaches Buy below` (ซิงค์, เปิดไว้ก่อน)
+- ตัวอย่าง: 3 วันก่อน 1.00, 24 ชม.ก่อน 0.95 → Buy below 0.8645 · แท่ง 12:00 ลงไป 0.86 → `Entry reached` · ปิด 0.87 → `No entry` · ปิด 0.86 → `Entry` เข้าที่ราคาเปิดแท่ง 12:15
+
+### เปลี่ยน — Watching
+- `Ready to buy` = เหรียญ Entry + เหรียญที่ราคาสูงกว่า Buy below ไม่เกิน 5% (ต่ำกว่าก็นับ, ไม่รวม pool บาง / ลงเกิน 50%) เรียง Entry ก่อนแล้วตามระยะใกล้สุด · คอลัมน์ขวาสี ochre `+3.2%` / `−1.1%` และ `Buy below …` · ระหว่างแท่งเตือนยังไม่ปิด `Reached, closes 12:15`
+- ระยะถึง Buy below เปลี่ยนเครื่องหมาย: `+` = ราคาอยู่เหนือ Buy below (เดิม `−20.0%` = ต้องลงอีก 20%, ตอนนี้แสดง `+25.0%` = อยู่เหนือ 25%) ใช้แบบเดียวกันทั้ง Ready to buy และ Waiting
+- Waiting = ไกลกว่า 5% แล้ว `3d drop > 50%` / ข้อมูลไม่ครบ / `Thin trading` เหมือนเดิม
+
 ## [0.6.0] — 2026-12-02
 
 ### เปลี่ยนกฎ — ขายนับจาก 10 จนกว่าทุนคืน (owner, 2 ธ.ค., แทนกฎ "ครั้งที่ 9 → Sell All" ของ v0.5.0)
