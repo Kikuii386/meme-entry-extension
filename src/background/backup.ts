@@ -4,14 +4,18 @@
 //    topic (one alarm, re-armed by every change), plus once a day; skipped when the data hash equals the
 //    last one the sheet accepted
 //  - a failed write keeps everything as it is, shows the error and tries again on the next change / day
+//  - guard (v0.7.1, owner lost data on 2 Dec): an automatic write never goes out from a computer that has not written
+//    or restored a backup, never sends an empty backup, and never less than half of the last accepted one
+//    (trades + closed + watching) — it pauses with a message instead. "Back up now" asks the user first then.
 //  - restore: GET <url>?key=<key>, strict schema check, the user confirms, then a merge (never a wipe)
 // The key and the full URL are never logged or shown; errors are scrubbed of both.
 
 import { normalizeToggles, TOGGLES_KEY } from '../content/arrows';
 import { normalizeSettings } from '../core/settings';
 import {
-  backupHash, backupReady, backupSummary, buildBackup, maskKey, maskUrl, normalizeBackupConfig, normalizeBackupStatus,
-  parseBackup, parseBackupUrl, planRestore, requestBody, scrubBackup, type Backup, type BackupConfig, type BackupStatus,
+  backupCounts, backupHash, backupReady, backupSummary, buildBackup, maskKey, maskUrl, normalizeBackupConfig, normalizeBackupStatus,
+  parseBackup, parseBackupUrl, PAUSE_EMPTY, PAUSE_FRESH, pauseLess, planRestore, replaceQuestion, requestBody, scrubBackup, shrinks,
+  type Backup, type BackupConfig, type BackupStatus,
 } from '../shared/backup';
 import { RECENT_PREFIX, soldAlertKey, toCompact } from '../shared/trades';
 import { splitItem } from '../shared/watch';
@@ -60,15 +64,20 @@ export async function currentBackup(now = Date.now()): Promise<Backup> {
 }
 
 export interface BackupResult {
-  /** 'skipped' = automatic write with nothing new since the last one */
-  outcome: 'written' | 'skipped' | 'not-set' | 'not-sender';
+  /**
+   * 'skipped' = automatic write with nothing new since the last one · 'paused' = automatic write held back by the
+   * guard (the reason is in the status) · 'confirm' = Back up now would send less: ask the user (`message`) first
+   */
+  outcome: 'written' | 'skipped' | 'not-set' | 'not-sender' | 'paused' | 'confirm';
+  message?: string;
 }
 
 /**
- * One write. `manual` (Back up now) always writes, on any computer; automatic writes only happen on the
- * sending computer and only when the data changed. Throws a scrubbed error when the sheet refused.
+ * One write. `manual` (Back up now) writes on any computer, after a confirm when it would send an empty backup or
+ * less than half of the last one (`confirmed`); automatic writes only happen on the sending computer, only when the
+ * data changed and only when the guard lets them. Throws a scrubbed error when the sheet refused.
  */
-export async function runBackup(manual: boolean, now = Date.now()): Promise<BackupResult> {
+export async function runBackup(manual: boolean, now = Date.now(), opt: { confirmed?: boolean } = {}): Promise<BackupResult> {
   const cfg = await loadBackupConfig();
   if (!backupReady(cfg)) {
     if (manual) throw new Error('Set the backup URL and key first');
@@ -79,11 +88,22 @@ export async function runBackup(manual: boolean, now = Date.now()): Promise<Back
   const hash = backupHash(backup);
   const st = await backupStatus();
   if (!manual && st.lastHash === hash) return { outcome: 'skipped' };
+  const counts = backupCounts(backup);
+  const small = shrinks(counts, st.lastCounts);
+  if (!manual) {
+    const paused = st.lastOkAt == null ? PAUSE_FRESH : small === 'empty' ? PAUSE_EMPTY : small === 'less' && st.lastCounts ? pauseLess(st.lastCounts, counts) : null;
+    if (paused) {
+      if (st.paused !== paused) await setStatus({ paused });
+      return { outcome: 'paused', message: paused };
+    }
+  } else if (small && !opt.confirmed) {
+    return { outcome: 'confirm', message: replaceQuestion(st.lastCounts, counts) };
+  }
   try {
     const res = await withRetry(() => queue.run(() => postText(cfg.url, requestBody(cfg.key, backup)), manual ? 'high' : 'low'));
     const r = (res && typeof res === 'object' ? res : {}) as Record<string, unknown>;
     if (r.ok !== true) throw new Error(typeof r.error === 'string' && r.error ? `Sheet: ${r.error.slice(0, 160)}` : 'The sheet did not answer ok');
-    await setStatus({ lastOkAt: now, lastHash: hash });
+    await setStatus({ lastOkAt: now, lastHash: hash, lastCounts: counts, paused: null });
     return { outcome: 'written' };
   } catch (e) {
     const msg = scrubBackup(errMsg(e), cfg);
@@ -132,6 +152,10 @@ export async function ensureDailyBackup(): Promise<void> {
 
 export interface BackupView {
   set: boolean;
+  /** set, but this computer never wrote or restored a backup: Restore first (no automatic write until then) */
+  fresh: boolean;
+  /** why automatic backups are paused, if they are */
+  paused: string | null;
   /** masked, never the full URL / key */
   url: string;
   key: string;
@@ -146,8 +170,11 @@ export async function backupView(now = Date.now()): Promise<BackupView> {
   const cfg = await loadBackupConfig();
   const st = await backupStatus();
   const changed = st.lastOkAt != null && st.lastHash !== backupHash(await currentBackup(now));
+  const set = backupReady(cfg);
   return {
-    set: backupReady(cfg),
+    set,
+    fresh: set && st.lastOkAt == null,
+    paused: set ? (st.lastOkAt == null ? PAUSE_FRESH : st.paused) : null,
     url: maskUrl(cfg.url),
     key: maskKey(cfg.key),
     status: { lastOkAt: st.lastOkAt, lastError: st.lastError, lastErrorAt: st.lastErrorAt },
@@ -229,6 +256,9 @@ export async function applyRestore(savedAt: number, now = Date.now()): Promise<R
     await trimRecent();
   }
   if (plan.watchlist.length) await restoreWatch(plan.watchlist);
+
+  // the restored backup is the last good one: automatic backups resume, guarded against its counts (v0.7.1)
+  await setStatus({ lastOkAt: now, lastHash: null, lastCounts: backupCounts(b), paused: null });
 
   const tg = await loadTelegram();
   await syncSet({

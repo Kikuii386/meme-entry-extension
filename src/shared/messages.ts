@@ -53,7 +53,7 @@ export type Request =
   | { type: 'tg:test' }
   | { type: 'backup:get' }
   | { type: 'backup:save'; url?: string; key?: string }
-  | { type: 'backup:now' }
+  | { type: 'backup:now'; confirm?: boolean }
   | { type: 'backup:preview' }
   | { type: 'backup:restore'; savedAt: number }
   | { type: 'wl:bulkAdd'; text: string }

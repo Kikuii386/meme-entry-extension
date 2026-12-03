@@ -127,6 +127,11 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
   const bkYes = h('button', { type: 'button', class: 'fill', on: { click: () => void doRestore() } }, 'Restore');
   const bkNo = h('button', { type: 'button', class: 'ghost', on: { click: () => { S.bkConfirm = null; a.refresh(); } } }, 'Cancel');
   const bkConfirm = h('div', { class: 'bk-confirm', attrs: { role: 'group', 'aria-label': 'Restore from backup' } }, bkSummary, h('div', { class: 'row' }, bkNo, bkYes));
+  // v0.7.1: Back up now with an empty backup or less than half of the last one asks first
+  const bkReplaceText = h('p', { class: 'note' });
+  const bkReplaceYes = h('button', { type: 'button', class: 'fill', on: { click: () => { S.bkReplace = null; void backUpNow(true); } } }, 'Replace');
+  const bkReplaceNo = h('button', { type: 'button', class: 'ghost', on: { click: () => { S.bkReplace = null; a.refresh(); } } }, 'Cancel');
+  const bkReplace = h('div', { class: 'bk-confirm bk-replace', attrs: { role: 'group', 'aria-label': 'Replace the backup' } }, bkReplaceText, h('div', { class: 'row' }, bkReplaceNo, bkReplaceYes));
   async function busy(kind: typeof S.bkBusy, fn: () => Promise<void>): Promise<void> {
     if (S.bkBusy !== 'idle') return;
     S.bkBusy = kind;
@@ -141,9 +146,11 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     S.bkBusy = 'idle';
     a.refresh();
   }
-  const backUpNow = () => busy('saving', async () => {
-    const r = await send({ type: 'backup:now' });
+  const backUpNow = (confirm = false) => busy('saving', async () => {
+    S.bkReplace = null;
+    const r = await send({ type: 'backup:now', ...(confirm ? { confirm: true } : {}) });
     S.backup = r.view;
+    if (r.outcome === 'confirm') S.bkReplace = r.message ?? 'Replace the backup?';
   });
   const checkRestore = () => busy('checking', async () => {
     S.bkConfirm = null;
@@ -165,6 +172,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     });
   };
 
+  const bkBtns = h('div', { class: 'field bk-btns' }, bkNow, bkRestore, bkConfirm, bkReplace, bkMsg, bkErr);
   const root = h('div', { class: 'page settings' },
     titleRow('Settings'),
     section('Trading', field('stop', 'Stop loss', stop), field('cost', 'Trading cost per buy or sell', cost), h('div', { class: 'field' }, h('span', { class: 'f-label' }, 'Show values as'), unit.el)),
@@ -173,7 +181,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     section('Backup',
       field('bk-url', 'Backup URL', bkUrl),
       field('bk-key', 'Backup key', bkKey, bkLine),
-      h('div', { class: 'field bk-btns' }, bkNow, bkRestore, bkConfirm, bkMsg, bkErr),
+      bkBtns,
       browserName(navigator.userAgent) === 'Edge' ? h('p', { class: 'note bk-edge' }, 'Edge syncs with the Microsoft account, not Google') : null),
     section('Telegram',
       field('token', 'Bot token', token),
@@ -219,6 +227,12 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     setAttr(bkRestore, 'aria-busy', S.bkBusy === 'checking' || S.bkBusy === 'restoring' ? 'true' : 'false');
     bkNow.disabled = bkRestore.disabled = !b?.set || S.bkBusy !== 'idle';
     bkConfirm.hidden = !S.bkConfirm;
+    bkReplace.hidden = !S.bkReplace;
+    text(bkReplaceText, S.bkReplace ?? '');
+    bkReplaceYes.disabled = S.bkBusy !== 'idle';
+    // a computer that never wrote or restored a backup: Restore first (v0.7.1)
+    if (b?.fresh && bkBtns.firstChild !== bkRestore) bkBtns.insertBefore(bkRestore, bkNow);
+    else if (!b?.fresh && bkBtns.firstChild !== bkNow) bkBtns.insertBefore(bkNow, bkRestore);
     text(bkSummary, S.bkConfirm ? `Restore ${S.bkConfirm.summary}? Trades and Watching are added, settings are replaced.` : '');
     bkYes.disabled = S.bkBusy !== 'idle';
     text(bkMsg, S.bkMsg);
@@ -227,7 +241,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     bkErr.hidden = !S.bkError;
   };
   update();
-  return { root, update, destroy: () => { if (sentTimer) clearTimeout(sentTimer); S.bkConfirm = null; S.bkMsg = ''; } };
+  return { root, update, destroy: () => { if (sentTimer) clearTimeout(sentTimer); S.bkConfirm = null; S.bkReplace = null; S.bkMsg = ''; } };
 }
 
 /** About: the only place for long text (Thai, as before) */

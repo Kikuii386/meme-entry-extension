@@ -56,13 +56,50 @@ export interface BackupStatus {
   lastErrorAt: number | null;
   /** hash of the last payload the sheet accepted (skip a write when nothing changed) */
   lastHash: string | null;
+  /** what the last accepted (or restored) backup held — the guard against writing less data (v0.7.1) */
+  lastCounts: BackupCounts | null;
+  /** why automatic backups are paused (shown in Settings → Backup); null = not paused */
+  paused: string | null;
+}
+export interface BackupCounts {
+  trades: number;
+  closed: number;
+  watching: number;
 }
 export function normalizeBackupStatus(x: unknown): BackupStatus {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const s = (v: unknown) => (typeof v === 'string' ? v : null);
-  return { lastOkAt: n(r.lastOkAt), lastError: s(r.lastError), lastErrorAt: n(r.lastErrorAt), lastHash: s(r.lastHash) };
+  const c = (r.lastCounts && typeof r.lastCounts === 'object' ? r.lastCounts : null) as Record<string, unknown> | null;
+  const k = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+  return {
+    lastOkAt: n(r.lastOkAt), lastError: s(r.lastError), lastErrorAt: n(r.lastErrorAt), lastHash: s(r.lastHash),
+    lastCounts: c ? { trades: k(c.trades), closed: k(c.closed), watching: k(c.watching) } : null,
+    paused: s(r.paused),
+  };
 }
+
+export const backupCounts = (b: Pick<Backup, 'trades' | 'closed' | 'watchlist'>): BackupCounts => ({ trades: b.trades.length, closed: b.closed.length, watching: b.watchlist.length });
+const countTotal = (c: BackupCounts) => c.trades + c.closed + c.watching;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const countsText = (c: BackupCounts) => `${plural(c.trades, 'trade', 'trades')}, ${c.closed} closed, ${c.watching} watching`;
+
+/**
+ * The guard (owner, 3 Dec — an automatic write sent 0 trades, 0 closed, 0 watching over a good backup on 2 Dec):
+ * a backup is "smaller" when it is empty, or holds less than half of what the last accepted one held
+ * (trades + closed + watching). More data is never blocked.
+ */
+export function shrinks(now: BackupCounts, last: BackupCounts | null): 'empty' | 'less' | null {
+  if (countTotal(now) === 0) return 'empty';
+  if (last && countTotal(now) < countTotal(last) / 2) return 'less';
+  return null;
+}
+export const PAUSE_FRESH = 'Press Restore or Back up now first';
+export const PAUSE_EMPTY = 'Backup paused: nothing to back up';
+export const pauseLess = (last: BackupCounts, now: BackupCounts) =>
+  `Backup paused: less data than the last backup (${countTotal(last)} → ${countTotal(now)}). Press Back up now to replace it.`;
+export const replaceQuestion = (last: BackupCounts | null, now: BackupCounts) =>
+  `Replace the backup${last ? ` (${countsText(last)})` : ''} with ${countsText(now)}?`;
 
 // ---------- payload ----------
 

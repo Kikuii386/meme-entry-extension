@@ -48,7 +48,8 @@ afterEach(() => {
 });
 
 /** the owner's setup: backup set, Telegram with a token, this computer sends, one trade, one watched coin */
-async function setup(sender = true): Promise<void> {
+async function setup(sender = true, wroteBefore = false): Promise<void> {
+  if (wroteBefore) env.store.backupStatus = { lastOkAt: T0 - 86400_000, lastHash: 'old' };
   env.sync.backup = { url: URL_OK, key: KEY };
   env.sync.telegram = { token: TOKEN, chatId: '-1003186953408', threadId: 4 };
   env.sync.settings = normalizeSettings({ stopPct: 40 });
@@ -129,7 +130,7 @@ describe('backup payload', () => {
 
 describe('backup writer', () => {
   it('POSTs { key, backup, tables } as text/plain', async () => {
-    await setup();
+    await setup(true, true);
     expect(await runBackup(false, T0)).toEqual({ outcome: 'written' });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(URL_OK);
@@ -141,7 +142,7 @@ describe('backup writer', () => {
     expect(env.store.backupStatus).toMatchObject({ lastOkAt: T0 });
   });
   it('an automatic write is skipped when the hash equals the last good one; a change writes again', async () => {
-    await setup();
+    await setup(true, true);
     await runBackup(false, T0);
     expect(await runBackup(false, T0 + 60_000)).toEqual({ outcome: 'skipped' });
     expect(calls).toHaveLength(1);
@@ -166,12 +167,12 @@ describe('backup writer', () => {
     expect(calls).toHaveLength(0);
   });
   it('{ ok: false, error } keeps the data, stores the error (no key, no URL) and retries on the next change', async () => {
-    await setup();
+    await setup(true, true);
     answer = () => ({ ok: false, error: `Wrong key ${KEY}` });
     await expect(runBackup(false, T0)).rejects.toThrow(/Sheet: Wrong key/);
     const st = env.store.backupStatus as { lastError: string; lastHash: string | null; lastOkAt: number | null };
-    expect(st.lastOkAt ?? null).toBeNull();
-    expect(st.lastHash ?? null).toBeNull();
+    expect(st.lastOkAt).toBe(T0 - 86400_000); // unchanged
+    expect(st.lastHash).toBe('old');
     expect(st.lastError).not.toContain(KEY);
     expect(JSON.stringify(env.store.errorLog)).not.toContain(KEY);
     expect(env.sync['trade:a']).toBeTruthy();
@@ -180,9 +181,9 @@ describe('backup writer', () => {
     answer = () => ({ ok: true });
     expect(await runBackup(false, T0 + 60_000)).toEqual({ outcome: 'written' }); // same data, but never accepted → written
   });
-  it('status line: Not backed up yet · Last backup HH:MM · ochre when older than 7 days or changed since', async () => {
+  it('status line: Press Restore or Back up now first · Last backup HH:MM · ochre when older than 7 days or changed since', async () => {
     await setup();
-    expect(backupLine(await backupView(T0), T0)).toEqual({ text: 'Not backed up yet', tone: 'muted' });
+    expect(backupLine(await backupView(T0), T0)).toEqual({ text: 'Press Restore or Back up now first', tone: 'ochre' });
     await runBackup(true, T0);
     expect(backupLine(await backupView(T0 + 60_000), T0 + 60_000)).toMatchObject({ text: expect.stringMatching(/^Last backup \d\d:\d\d$/), tone: 'muted' });
     expect(backupLine(await backupView(T0 + 8 * 86400_000), T0 + 8 * 86400_000).tone).toBe('ochre');
@@ -199,6 +200,77 @@ describe('backup writer', () => {
     expect(touchesBackup({ telegram: { oldValue: { token: 'a', chatId: '-1' }, newValue: { token: 'b', chatId: '-1' } } }, 'sync')).toBe(false);
     expect(touchesBackup({ telegram: { oldValue: { chatId: '-1' }, newValue: { chatId: '-1', threadId: 4 } } }, 'sync')).toBe(true);
     expect(touchesBackup({ watchState: {}, holdState: {} }, 'local')).toBe(false);
+  });
+});
+
+describe('guard: an automatic backup never replaces a good one with less data (owner lost data, 2 Dec 18:27)', () => {
+  /** this computer already wrote a backup with these counts */
+  const accepted = (trades: number, closed: number, watching: number) => {
+    env.store.backupStatus = { lastOkAt: T0 - 3600_000, lastHash: 'old', lastCounts: { trades, closed, watching } };
+  };
+  const status = () => env.store.backupStatus as { paused: string | null; lastOkAt: number | null; lastCounts: unknown };
+  it('a computer that never wrote or restored a backup: no automatic write, "Press Restore or Back up now first"', async () => {
+    await setup();
+    expect(await runBackup(false, T0)).toMatchObject({ outcome: 'paused' });
+    expect(calls).toHaveLength(0);
+    expect(status().paused).toBe('Press Restore or Back up now first');
+    expect(backupLine(await backupView(T0), T0)).toEqual({ text: 'Press Restore or Back up now first', tone: 'ochre' });
+    expect((await backupView(T0)).fresh).toBe(true);
+  });
+  it('an empty automatic backup (0 trades, 0 closed, 0 watching) is skipped: "Backup paused: nothing to back up"', async () => {
+    env.sync.backup = { url: URL_OK, key: KEY };
+    env.store.sendFromHere = true;
+    accepted(12, 3, 25);
+    expect(await runBackup(false, T0)).toMatchObject({ outcome: 'paused' });
+    expect(calls).toHaveLength(0);
+    expect(status().paused).toBe('Backup paused: nothing to back up');
+  });
+  it('less than half of the last accepted backup (12 → 3) is skipped with the counts; 12 → 13 is written', async () => {
+    await setup(); // 1 trade + 0 closed + 1 watching = 2
+    env.sync['w:solana:PX'] = watchDef('PX'); // 3
+    accepted(4, 3, 5); // 12
+    expect(await runBackup(false, T0)).toMatchObject({ outcome: 'paused' });
+    expect(calls).toHaveLength(0);
+    expect(status().paused).toBe('Backup paused: less data than the last backup (12 → 3). Press Back up now to replace it.');
+    expect(backupLine(await backupView(T0), T0)).toEqual({ text: status().paused, tone: 'ochre' });
+    // half or more is written; more data is never blocked
+    accepted(1, 0, 1); // 2 → 3
+    expect(await runBackup(false, T0 + 1000)).toEqual({ outcome: 'written' });
+    expect(status()).toMatchObject({ paused: null, lastOkAt: T0 + 1000, lastCounts: { trades: 1, closed: 0, watching: 2 } });
+    accepted(4, 3, 5); // 12
+    for (let k = 0; k < 10; k++) env.sync[`w:solana:Q${k}`] = watchDef(`Q${k}`); // 13
+    expect(await runBackup(false, T0 + 2000)).toEqual({ outcome: 'written' });
+  });
+  it('Back up now with an empty backup asks to confirm first, then replaces it', async () => {
+    env.sync.backup = { url: URL_OK, key: KEY };
+    accepted(12, 3, 25);
+    expect(await runBackup(true, T0)).toEqual({ outcome: 'confirm', message: 'Replace the backup (12 trades, 3 closed, 25 watching) with 0 trades, 0 closed, 0 watching?' });
+    expect(calls).toHaveLength(0);
+    expect(await runBackup(true, T0, { confirmed: true })).toEqual({ outcome: 'written' });
+    expect(calls).toHaveLength(1);
+    expect(status().lastCounts).toEqual({ trades: 0, closed: 0, watching: 0 });
+  });
+  it('Back up now with less than half asks too; with as much or more it just writes', async () => {
+    await setup(); // 2
+    accepted(1, 0, 4); // 5 → 2 is less than half
+    expect(await runBackup(true, T0)).toEqual({ outcome: 'confirm', message: 'Replace the backup (1 trade, 0 closed, 4 watching) with 1 trade, 0 closed, 1 watching?' });
+    accepted(1, 0, 1);
+    expect(await runBackup(true, T0)).toEqual({ outcome: 'written' });
+    // a fresh computer: Back up now writes (it is the explicit choice)
+    env.store.backupStatus = {};
+    expect(await runBackup(true, T0 + 1000)).toEqual({ outcome: 'written' });
+  });
+  it('after Restore an automatic write goes through (lastOkAt and the counts come from the restored backup)', async () => {
+    await setup();
+    expect(await runBackup(false, T0)).toMatchObject({ outcome: 'paused' });
+    answer = (url) => (url.includes('?key=') ? { ok: true, backup: {
+      schema: 1, savedAt: T0 - 60_000, appVersion: '0.7.0', trades: [trade('b', 'PB')], closed: [closed('c1')], watchlist: [watchDef('PW')],
+      settings: normalizeSettings({}), arrowToggles: { entry: true, sell: true, closed: true }, telegram: { chatId: '-1', threadId: null },
+    } } : { ok: true });
+    await applyRestore(T0 - 60_000, T0);
+    expect(status()).toMatchObject({ lastOkAt: T0, paused: null, lastCounts: { trades: 1, closed: 1, watching: 1 } });
+    expect((await backupView(T0)).fresh).toBe(false);
+    expect(await runBackup(false, T0 + 1000)).toEqual({ outcome: 'written' }); // 2 trades, 1 closed, 1 watching
   });
 });
 

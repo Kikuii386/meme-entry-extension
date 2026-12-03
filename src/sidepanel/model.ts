@@ -278,6 +278,8 @@ export function backupLine(v: BackupView | null, now = Date.now()): { text: stri
   if (!v) return { text: '', tone: 'muted' };
   const s = v.status;
   if (s.lastError && s.lastErrorAt && (!s.lastOkAt || s.lastErrorAt > s.lastOkAt)) return { text: s.lastError, tone: 'clay' };
+  // automatic backups held back by the guard (v0.7.1): "Press Restore or Back up now first", "Backup paused: …"
+  if (v.paused) return { text: v.paused, tone: 'ochre' };
   if (!s.lastOkAt) return { text: 'Not backed up yet', tone: 'muted' };
   const d = new Date(s.lastOkAt);
   const sameDay = d.toDateString() === new Date(now).toDateString();

@@ -177,7 +177,7 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       await saveBackupConfig({ url: req.url, key: req.key });
       return backupView();
     case 'backup:now': {
-      const r = await runBackup(true);
+      const r = await runBackup(true, Date.now(), { confirmed: req.confirm === true });
       return { ...r, view: await backupView() };
     }
     case 'backup:preview':

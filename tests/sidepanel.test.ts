@@ -379,7 +379,7 @@ describe('Settings (spec §5)', () => {
     expect((err as HTMLElement).hidden).toBe(false);
   });
   it('Backup: masked URL / key, status line, Back up now and Restore with a confirm step', async () => {
-    const bv = { set: true, url: 'script.google.com/…/exec ••••x9Qa', key: '••••••••9f3a', status: { lastOkAt: null, lastError: null, lastErrorAt: null }, stale: false, changed: false };
+    const bv = { set: true, fresh: false, paused: null, url: 'script.google.com/…/exec ••••x9Qa', key: '••••••••9f3a', status: { lastOkAt: null, lastError: null, lastErrorAt: null }, stale: false, changed: false };
     S.backup = bv;
     S.bkBusy = 'idle';
     S.bkConfirm = null;
@@ -412,6 +412,36 @@ describe('Settings (spec §5)', () => {
     expect(sent.at(-1)).toEqual({ type: 'backup:restore', savedAt: 5 });
     expect(box.hidden).toBe(true);
     expect(v.root.textContent).toContain('Restored 2 trades, 1 closed, 4 watching. Enter the bot token again');
+    v.destroy?.();
+  });
+  it('Backup guard (v0.7.1): a fresh computer shows Restore first; Back up now with less data asks "Replace the backup …?" first', async () => {
+    const bv = { set: true, fresh: true, paused: 'Press Restore or Back up now first', url: 'u', key: 'k', status: { lastOkAt: null, lastError: null, lastErrorAt: null }, stale: false, changed: false };
+    S.backup = bv;
+    S.bkBusy = 'idle';
+    S.bkConfirm = null;
+    S.bkReplace = null;
+    const q = 'Replace the backup (12 trades, 3 closed, 25 watching) with 0 trades, 0 closed, 0 watching?';
+    (chrome.runtime as unknown as { sendMessage: (m: { type: string; confirm?: boolean }) => Promise<unknown> }).sendMessage = async (m) => {
+      sent.push(m);
+      if (m.type === 'backup:now') return { ok: true, data: m.confirm ? { outcome: 'written', view: { ...bv, fresh: false, paused: null } } : { outcome: 'confirm', message: q, view: bv } };
+      return { ok: true, data: bv };
+    };
+    const v = settingsView({ open() {}, refresh: () => v.update(), setTheme() {} });
+    v.update();
+    const btns = v.root.querySelector('.bk-btns')!;
+    expect([...btns.children].filter((b) => b.tagName === 'BUTTON').map((b) => b.textContent)).toEqual(['Restore from backup', 'Back up now']);
+    expect(v.root.querySelector('#bk-key')!.parentElement!.textContent).toContain('Press Restore or Back up now first');
+    const btn = (t: string) => [...v.root.querySelectorAll('button')].find((b) => b.textContent === t)!;
+    btn('Back up now').click();
+    await new Promise((r) => setTimeout(r, 0));
+    const box = v.root.querySelector<HTMLElement>('.bk-replace')!;
+    expect(box.hidden).toBe(false);
+    expect(box.textContent).toContain(q);
+    btn('Replace').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent.slice(-2)).toEqual([{ type: 'backup:now' }, { type: 'backup:now', confirm: true }]);
+    expect(box.hidden).toBe(true);
+    expect([...btns.children].filter((b) => b.tagName === 'BUTTON').map((b) => b.textContent)).toEqual(['Back up now', 'Restore from backup']);
     v.destroy?.();
   });
   it('stop loss input: "45%", "45", out of range clamped', () => {
