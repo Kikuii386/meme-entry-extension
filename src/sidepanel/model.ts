@@ -117,8 +117,8 @@ export interface WGroups {
   no: WRow[];
 }
 
-/** distance of the price from Buy below: +3.2% = 3.2% above it, −1.1% = already below (v0.7.0) */
-const toBuy = (w: WatchItem) => (w.buyBelow && w.last ? w.last / w.buyBelow - 1 : null);
+/** the move still needed to reach Buy below: −27.6% = must fall 27.6% more, 0 or + = already at or below it (v0.7.2, as v0.6.0) */
+const toBuy = (w: WatchItem) => (w.buyBelow && w.last ? w.buyBelow / w.last - 1 : null);
 const isNoTrade = (w: WatchItem) => w.safe === 'fail' || w.sig === 'no-trade';
 /** the first short reason (Pool < 4d, Liq < $5K…); notes saved before v0.4 hold Thai labels → "No trade" */
 export function noTradeReason(w: WatchItem): string {
@@ -128,11 +128,11 @@ export function noTradeReason(w: WatchItem): string {
 const mcShown = (w: WatchItem, unit: DisplayUnit) => unit === 'mcap' && w.supply != null && w.supply > 0 && !!w.last;
 
 /**
- * Watching groups (owner, 28 / 30 Nov; v0.7.0 3 Dec):
- *  - Ready to buy: Entry coins, then Waiting coins at most 5% above Buy below (NEAR_BUY; below it included), never
- *    thin or too deep — closest to Buy below first. A live entry warning shows "Reached, closes 12:15".
- *  - Waiting: the coins further than 5% above Buy below, closest first, then the coins that fell more than 50% in
- *    3 days ("3d drop > 50%"), incomplete data / not checked yet, and thin pools last.
+ * Watching groups (owner, 28 / 30 Nov; v0.7.0 3 Dec; v0.7.2):
+ *  - Ready to buy: Entry coins, then Waiting coins that must fall at most 5% to Buy below (toBuy ≥ −NEAR_BUY; at or
+ *    below it included), never thin or too deep — closest to Buy below first. A live entry warning shows "Reached, closes 12:15".
+ *  - Waiting: the coins that must fall more than 5% (toBuy < −5%), closest first, then the coins that fell more than
+ *    50% in 3 days ("3d drop > 50%"), incomplete data / not checked yet, and thin pools last.
  *  - No trade with its reason.
  */
 export function watchGroups(list: WatchItem[], unit: DisplayUnit, nowMs = Date.now()): WGroups {
@@ -140,7 +140,7 @@ export function watchGroups(list: WatchItem[], unit: DisplayUnit, nowMs = Date.n
   const live = list.filter((w) => !isNoTrade(w));
   const entry = live.filter((w) => w.sig === 'entry');
   const wait = live.filter((w) => w.sig === 'wait' && !w.deep && !w.thin && toBuy(w) != null).sort((a, b) => Math.abs(toBuy(a)!) - Math.abs(toBuy(b)!));
-  const near = wait.filter((w) => toBuy(w)! <= NEAR_BUY + 1e-12);
+  const near = wait.filter((w) => toBuy(w)! >= -NEAR_BUY - 1e-12);
   const far = wait.filter((w) => !near.includes(w));
   // thin pools (v0.4.6) go to the very end of Waiting
   const thin = live.filter((w) => !entry.includes(w) && !wait.includes(w) && w.sig === 'wait' && w.thin);

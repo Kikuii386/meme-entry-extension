@@ -86,7 +86,7 @@ describe('A. thin pools: > 25% of the last 288 bars without trades → no entry 
       ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.0009, deep: false, supply: 1e9, ...o,
     });
     const g = watchGroups([w('THIN', { thin: true }), w('NEAR', {}), w('DEEP', { deep: true })], 'mcap');
-    expect(g.waiting.map((r) => [r.pair, r.top.text])).toEqual([['NEAR/SOL', '+11.1%'], ['DEEP/SOL', '3d drop > 50%'], ['THIN/SOL', THIN_TEXT]]);
+    expect(g.waiting.map((r) => [r.pair, r.top.text])).toEqual([['NEAR/SOL', '−10.0%'], ['DEEP/SOL', '3d drop > 50%'], ['THIN/SOL', THIN_TEXT]]);
   });
   it('backtest: no trade from a thin stretch; note "Thin trading: N% of bars had no trades"', () => {
     const cs = swingSeries();
