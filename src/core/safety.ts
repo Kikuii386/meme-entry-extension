@@ -95,6 +95,7 @@ export function safetySummary(items: CheckItem[]): { safe: SafetyLevel; safeNote
   const unknown = items.filter((x) => x.status === 'warn' || x.status === 'unknown');
   // failed: the short English reasons (Pool < 4d, Liq < $5K…) — the side panel's No trade rows show them
   if (fails.length) return { safe: 'fail', safeNote: fails.map((f) => f.ui?.reason ?? f.label).join(', ') };
-  if (unknown.length) return { safe: 'warn', safeNote: unknown.map((w) => w.label).join(', ') };
+  // unknown: the English check names (Quote, Sells 24h…) — the Entry card's "Safety: … unknown" line (v0.7.3)
+  if (unknown.length) return { safe: 'warn', safeNote: unknown.map((w) => w.ui?.name ?? w.label).join(', ') };
   return { safe: 'pass', safeNote: 'ผ่านทุกข้อ' };
 }

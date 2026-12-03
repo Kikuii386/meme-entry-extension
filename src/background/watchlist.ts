@@ -10,7 +10,7 @@
 import { fmtPrice } from '../core/format';
 import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
-import type { Settings } from '../core/settings';
+import { DEFAULT_SETTINGS, type Settings } from '../core/settings';
 import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { liveSeries } from '../core/candles';
@@ -18,7 +18,7 @@ import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWar
 import type { HoldState } from '../shared/messages';
 import { rsiArr } from '../core/indicators';
 import {
-  entryCard, entryReachedCard, floorReachedCard, noEntryCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, sellAllCard, stopCard, stopReachedCard,
+  CANDLES_LINE, entryCard, entryReachedCard, floorReachedCard, noEntryCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
@@ -187,16 +187,50 @@ function makeItem(pair: DexPair): WatchItem {
     buyBelow: null,
     deep: false,
     supply: supplyOf(pair),
+    safeAt: Date.now(),
+    entryCheck: null,
   };
 }
 
 type AddOutcome = { kind: 'added' | 'dup' | 'full'; symbol: string };
 
+const SAFETY_FAIL_STATUS = '❌ ไม่ผ่านความปลอดภัย — ไม่สแกนกราฟ';
+/** the scan rechecks a coin whose safety is not known (not pass, not fail) at most this often (v0.7.3) */
+export const SAFETY_RECHECK_MS = 6 * 3600_000;
+const safetyKnown = (w: Pick<WatchItem, 'safe'>) => w.safe === 'pass' || w.safe === 'fail';
+
+type SafetyPatch = Pick<WatchItem, 'safe' | 'safeNote' | 'safeAt'>;
+/**
+ * The six filters again for a watched coin (v0.7.3, owner 3 Dec — CASHCAT): a check that was unknown at Add must not
+ * stay unknown. A failed read keeps the old answer (still unknown) but counts as a check for the 6 h spacing.
+ */
+async function recheckSafety(w: WatchItem, settings: Settings): Promise<SafetyPatch> {
+  const at = Date.now();
+  try {
+    const { safety } = await runSafety({ type: 'pair', chain: w.chain, addr: w.pair }, settings, 'low');
+    return { ...safetySummary(safety), safeAt: at };
+  } catch (e) {
+    void logError('watchlist: safety recheck', e, w.symbol);
+    return { safe: w.safe, safeNote: w.safeNote, safeAt: at };
+  }
+}
+function applySafety(x: WatchItem, p: SafetyPatch): void {
+  x.safe = p.safe;
+  x.safeNote = p.safeNote;
+  x.safeAt = p.safeAt;
+  if (p.safe === 'fail') {
+    x.status = SAFETY_FAIL_STATUS;
+    x.hot = false;
+    x.entryCheck = null;
+    x.entryWarn = null;
+  }
+}
+
 async function addOne(inp: ParsedInput, settings: Settings): Promise<AddOutcome> {
   const { ctx, safety } = await runSafety(inp, settings, 'low');
   const item = makeItem(ctx.pair);
   Object.assign(item, safetySummary(safety));
-  if (item.safe === 'fail') item.status = '❌ ไม่ผ่านความปลอดภัย — ไม่สแกนกราฟ';
+  if (item.safe === 'fail') item.status = SAFETY_FAIL_STATUS;
   return mutate((list): AddOutcome => {
     if (list.some((w) => w.id === item.id || (item.token && w.token === item.token))) return { kind: 'dup', symbol: item.symbol };
     if (list.length >= MAX_WL) return { kind: 'full', symbol: item.symbol };
@@ -345,6 +379,17 @@ export async function scan(): Promise<void> {
       }
     });
 
+    // 1b) safety not known yet (unknown at Add): recheck at most every 6 h per coin (v0.7.3)
+    for (const w of list) {
+      if (safetyKnown(w) || (w.safeAt != null && Date.now() - w.safeAt < SAFETY_RECHECK_MS)) continue;
+      const p = await recheckSafety(w, settings);
+      Object.assign(w, p);
+      await mutate((items) => {
+        const x = items.find((i) => i.id === w.id);
+        if (x) applySafety(x, p);
+      });
+    }
+
     // 2) chart signals: rotate through eligible coins, limited by the GeckoTerminal budget per cycle
     const queue = list.filter((w) => w.setup && w.safe !== 'fail');
     const meta = await getMeta();
@@ -354,10 +399,11 @@ export async function scan(): Promise<void> {
       const w = queue[(meta.chartPtr + k) % queue.length];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
       const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
-      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit);
+      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit, settings);
       const fresh = await mutate((items): Alert[] => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return [];
+        if (res.safety) applySafety(x, res.safety);
         x.status = res.status;
         x.hot = res.hot;
         x.checked = Date.now();
@@ -366,6 +412,7 @@ export async function scan(): Promise<void> {
         x.deep = res.deep ?? false;
         x.thin = res.thin ?? false;
         x.entryWarn = res.entryWarn ? { t: res.entryWarn.t, closeT: res.entryWarn.closeT } : null;
+        x.entryCheck = res.entryCheck ?? null;
         const out: Alert[] = [...(res.noEntry ?? [])];
         if (res.setupKey && x.lastSetup !== res.setupKey && res.alert) {
           x.lastSetup = res.setupKey; // de-dupe: one Drop signal per Bangkok day
@@ -410,6 +457,10 @@ interface ChartCheck {
   warnAlert?: Alert;
   /** silent "No entry" for warned bars that closed above Buy below */
   noEntry?: Alert[];
+  /** an Entry to look at first: safety still unknown / candle problems (v0.7.3) */
+  entryCheck?: WatchItem['entryCheck'];
+  /** the safety recheck made before an alert (v0.7.3) */
+  safety?: SafetyPatch;
 }
 
 /**
@@ -492,8 +543,17 @@ export async function scanHoldings(settings: Settings): Promise<number> {
  * sent by the scan at most once per pair per Bangkok day, with Settings → Warn when price reaches Buy below); its
  * close: a signal → the Entry card above; closed above Buy below and a warning went out for it → a silent
  * "No entry" (`pair|bar|entryNo`).
+ * Safety not known yet (v0.7.3): rechecked right before an Entry / Entry reached alert would go out; a fail → No trade
+ * and no alert; still unknown → the Entry with "Safety: … unknown, check before buying" (row "Entry, check safety").
+ * Candle problems: the same, with "Candles incomplete" ("Entry, check candles").
  */
-export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, unit: DisplayUnit = 'mcap'): Promise<ChartCheck> {
+export async function checkChart(
+  w: WatchItem,
+  pair?: DexPair,
+  stopFrac = 0.5,
+  unit: DisplayUnit = 'mcap',
+  settings: Settings = DEFAULT_SETTINGS,
+): Promise<ChartCheck> {
   try {
     const { value: cs, at } = await fetchCandles(w.chain, w.pair, '15m', 'low');
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
@@ -502,14 +562,24 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
     if (ch.stale) return { status: 'ไม่มีการเทรดช่วงหลัง', hot: false, sig: 'wait', buyBelow: ch.drop?.buyBelow ?? null };
     const d = ch.drop!;
     const sig = ch.todaySignal;
-    // ❔ in the filters or thin candles: still shown / notified, but never as a clean ✅ (fail-safe)
-    const cautions = [w.safe !== 'pass' ? 'ข้อมูลตัวกรองไม่ครบ' : '', ...(ch.dataWarnings ?? [])].filter(Boolean);
-    const icon = cautions.length ? '🟡' : '✅';
+    const ew = ch.entryWarning ?? null;
+    const key = sig ? `drop@${bkkDay(sig.t)}` : null;
+    // an Entry / Entry reached alert is about to go out and the filters are not known yet: check them again first
+    const willAlert = (key != null && w.lastSetup !== key) || (ew != null && settings.earlyEntry && w.entryWarnDay !== bkkDay(ew.t));
+    const safety = willAlert && !safetyKnown(w) ? await recheckSafety(w, settings) : undefined;
+    const safe = safety?.safe ?? w.safe;
+    if (safe === 'fail') return { status: SAFETY_FAIL_STATUS, hot: false, sig: 'no-trade', safety };
+    // filters still unknown or candle problems: still shown / notified, but never as a clean ✅ (fail-safe)
+    const candlesBad = (ch.dataWarnings ?? []).length > 0;
+    const checks = [safe !== 'pass' ? safetyLine(safety?.safeNote ?? w.safeNote) : '', candlesBad ? CANDLES_LINE : ''].filter(Boolean);
+    const icon = checks.length ? '🟡' : '✅';
     const status = ch.entry
       ? `${icon} Drop 15m · 3d ${fmtSignedPct(d.ch3d)} · 24h ${fmtSignedPct(d.ch24h)}`
       : ch.thin ? `รอ — ${THIN_TEXT}` : d.tooDeep ? `รอ — ${TOO_DEEP_TEXT}` : `รอ — Buy below ≈ ${fmtPrice(d.buyBelow)}`;
     const state = {
-      sig: (ch.entry ? (cautions.length ? 'incomplete' : 'entry') : 'wait') as WatchItem['sig'],
+      sig: (ch.entry ? 'entry' : 'wait') as WatchItem['sig'],
+      entryCheck: (ch.entry && checks.length ? (safe !== 'pass' ? 'safety' : 'candles') : null) as WatchItem['entryCheck'],
+      safety,
       buyBelow: d.buyBelow,
       deep: !ch.entry && d.tooDeep,
       thin: !ch.entry && !!ch.thin,
@@ -517,11 +587,10 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
     const name = pair ? `${pair.baseToken.symbol}/${pair.quoteToken?.symbol ?? '?'}` : w.symbol;
     const vo = { name, chain: w.chain, supply: supplyOf(pair) ?? w.supply, unit };
     const ref = { chain: w.chain, pair: w.pair };
-    const ew = ch.entryWarning ?? null;
     const warn = ew
       ? {
         entryWarn: { t: ew.t, closeT: ew.closeT, day: bkkDay(ew.t) },
-        warnAlert: cardAlert(`${w.pair}|${ew.t}|entryWarn`, entryReachedCard({ ...vo, barT: ew.t, closeT: ew.closeT, price: ew.price, buyBelow: ew.buyBelow, ch3d: ew.ch3d, ch24h: ew.ch24h }), ref, { button: true, barCloseT: ew.closeT }),
+        warnAlert: cardAlert(`${w.pair}|${ew.t}|entryWarn`, entryReachedCard({ ...vo, barT: ew.t, closeT: ew.closeT, price: ew.price, buyBelow: ew.buyBelow, ch3d: ew.ch3d, ch24h: ew.ch24h, checks }), ref, { button: true, barCloseT: ew.closeT }),
       }
       : { entryWarn: null };
     const noEntry: Alert[] = [];
@@ -529,8 +598,7 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
       if (b.signal || b.buyBelow == null || !(b.close > b.buyBelow) || !(await wasSent(`${w.pair}|${b.t}|entryWarn`))) continue;
       noEntry.push(cardAlert(`${w.pair}|${b.t}|entryNo`, noEntryCard({ ...vo, barT: b.t, price: b.close, buyBelow: b.buyBelow }), ref, { silent: true, barCloseT: b.t + 900 }));
     }
-    if (!sig) return { status, hot: !!ch.entry, ...state, ...warn, noEntry };
-    const key = `drop@${bkkDay(sig.t)}`;
+    if (!sig || !key) return { status, hot: !!ch.entry, ...state, ...warn, noEntry };
     return {
       status,
       hot: !!ch.entry,
@@ -540,7 +608,7 @@ export async function checkChart(w: WatchItem, pair?: DexPair, stopFrac = 0.5, u
       setupKey: key,
       alert: cardAlert(
         `${w.pair}|${sig.t}|entry`,
-        entryCard({ ...vo, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac }),
+        entryCard({ ...vo, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, checks }),
         ref,
         { button: true, barCloseT: sig.t + 900 },
       ),

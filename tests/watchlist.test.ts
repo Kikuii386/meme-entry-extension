@@ -108,18 +108,29 @@ describe('scan budget', () => {
 describe('watchlist fail-safe', () => {
   beforeEach(() => vi.resetModules());
 
-  it('a Drop shows ✅ only when the filters fully passed; otherwise 🟡 (incl. unknown)', async () => {
+  it('a Drop shows ✅ only when the filters fully passed; otherwise 🟡 (incl. unknown) — unknown is rechecked before the alert (v0.7.3)', async () => {
     installChromeMock();
     mockFetch({ price: '0.002', candles: liveCandles() });
     const wl = await import('../src/background/watchlist');
     const { normalizeItem } = await import('../src/shared/watch');
     const item = (safe: 'pass' | 'warn' | null) =>
       normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe, created: Date.now() - 5 * 86400_000 })!;
-    expect((await wl.checkChart(item('pass'))).status).toMatch(/^✅ Drop 15m/);
+    const ok = await wl.checkChart(item('pass'));
+    expect(ok.status).toMatch(/^✅ Drop 15m/);
+    expect(ok.safety).toBeUndefined(); // known: no recheck
     for (const safe of ['warn', null] as const) {
+      // an alert would go out → rechecked first; the fixture passes every filter → a plain ✅ Entry
       const r = await wl.checkChart(item(safe));
-      expect(r.status).toMatch(/^🟡 Drop 15m/);
-      expect(r.alert!.text).toMatch(/^Entry {2}JOB\b/); // the alert text itself carries no emoji
+      expect(r.safety?.safe).toBe('pass');
+      expect(r.status).toMatch(/^✅ Drop 15m/);
+      expect(r.alert!.text).not.toContain('Safety');
+      // the day's alert already went out → no recheck: still unknown → 🟡 and the card line
+      const again = await wl.checkChart({ ...item(safe), lastSetup: r.setupKey! });
+      expect(again.safety).toBeUndefined();
+      expect(again.status).toMatch(/^🟡 Drop 15m/);
+      expect(again.entryCheck).toBe('safety');
+      expect(again.alert!.text).toMatch(/^Entry {2}JOB\b/); // the alert text itself carries no emoji
+      expect(again.alert!.text).toContain('Safety: some checks unknown, check before buying');
     }
   });
 });

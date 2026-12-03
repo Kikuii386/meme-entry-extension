@@ -40,8 +40,13 @@ export interface WatchItem {
   entryWarn?: { t: number; closeT: number } | null;
   /** Bangkok day of the last "Entry reached" warning (at most one per pair per day) */
   entryWarnDay?: number | null;
+  /** ms when the safety filters were last checked (Add or recheck, v0.7.3) */
+  safeAt?: number | null;
+  /** an Entry that needs a look first (v0.7.3): safety still unknown, or candle problems */
+  entryCheck?: EntryCheck;
 }
 
+export type EntryCheck = 'safety' | 'candles' | null;
 export type WatchSig = 'entry' | 'wait' | 'no-trade' | 'incomplete' | null;
 const SIGS: WatchSig[] = ['entry', 'wait', 'no-trade', 'incomplete'];
 
@@ -124,6 +129,8 @@ export function normalizeItem(x: unknown): WatchItem | null {
     supply: pos(r.supply),
     entryWarn: warnOf(r.entryWarn),
     entryWarnDay: fin(r.entryWarnDay),
+    safeAt: fin(r.safeAt),
+    entryCheck: r.entryCheck === 'safety' || r.entryCheck === 'candles' ? r.entryCheck : null,
   };
 }
 
@@ -185,13 +192,13 @@ export function normalizeMeta(x: unknown): WlMeta {
 
 export const WATCH_PREFIX = 'w:';
 export type WatchDef = Pick<WatchItem, 'id' | 'chain' | 'pair' | 'token' | 'symbol' | 'name' | 'created' | 'setup' | 'addedAt'>;
-export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'deep' | 'thin' | 'supply' | 'entryWarn' | 'entryWarnDay'>;
+export type WatchState = Pick<WatchItem, 'last' | 'ch24' | 'safe' | 'safeNote' | 'status' | 'hot' | 'lastSetup' | 'checked' | 'sig' | 'buyBelow' | 'deep' | 'thin' | 'supply' | 'entryWarn' | 'entryWarnDay' | 'safeAt' | 'entryCheck'>;
 
 export function splitItem(w: WatchItem): { def: WatchDef; state: WatchState } {
-  const { id, chain, pair, token, symbol, name, created, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply, entryWarn, entryWarnDay } = w;
+  const { id, chain, pair, token, symbol, name, created, setup, addedAt, last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply, entryWarn, entryWarnDay, safeAt, entryCheck } = w;
   return {
     def: { id, chain, pair, token, symbol, name, created, setup, addedAt },
-    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply, entryWarn, entryWarnDay },
+    state: { last, ch24, safe, safeNote, status, hot, lastSetup, checked, sig, buyBelow, deep, thin, supply, entryWarn, entryWarnDay, safeAt, entryCheck },
   };
 }
 

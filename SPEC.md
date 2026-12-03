@@ -102,7 +102,7 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 > **แจ้งเตือนแทนที่ด้วย [docs/v0.3-spec.md](docs/v0.3-spec.md) §7** — Telegram (ข้อความตามตาราง §7, กันซ้ำ `pair + barTime + kind` 7 วัน, ส่งจากเครื่องที่เปิด `Send alerts from this computer` เท่านั้น), ไม้ Holding สแกนทุกรอบก่อน watchlist, Chrome notifications เป็นสวิตช์ (ปิดไว้ก่อน)
 
 - เพิ่มได้จากปุ่ม `Add to watchlist` ในตารางมุมกราฟ (ส่วนขยาย) หรือวางหลาย CA/ลิงก์ใน popup (คั่นด้วยบรรทัด/เว้นวรรค/จุลภาค, ตัดซ้ำ) — สูงสุด 50
-- ตอนเพิ่ม: รัน checklist ความปลอดภัย, เก็บผลสรุป; ตัวที่ ❌ ไม่สแกนกราฟ
+- ตอนเพิ่ม: รัน checklist ความปลอดภัย, เก็บผลสรุป; ตัวที่ ❌ ไม่สแกนกราฟ · ตัวที่ยังไม่รู้ผล (ไม่ผ่านไม่ตก) เช็คใหม่ก่อนส่ง `Entry` / `Entry reached` และในรอบสแกนไม่เกินทุก 6 ชม. ต่อเหรียญ (v0.7.3) · เช็คใหม่แล้วตก → No trade ไม่ส่งแจ้งเตือน
 - ทุกรอบ (1/2/5 นาที): ราคาทุกตัวผ่าน Dexscreener batch; สัญญาณกราฟวนทีละตัวผ่านคิว GeckoTerminal (รอบละ `floor(interval/6.5s) − 1` ตัว) แสดงให้ผู้ใช้เห็นว่าแต่ละตัวถูกเช็คทุกกี่นาที
 - แจ้งเตือน: เกิด setup ใหม่ (กันซ้ำด้วย `setupName@candleTime`) · ราคาถึงเป้า (above / below) **เอาออกแล้วใน v0.4.8** — ไม่มีเป้าราคาที่ไหนเลย
 - ปุ่ม "คัดลอกรายชื่อ CA" สำรองรายชื่อ
@@ -175,7 +175,7 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
   - Honeypot.is จำลองไม่สำเร็จ / ไม่มีผลภาษี → ❔
   - แท่งเทียนขาดช่วง > 25% → ❔ (🟡 อย่างดีที่สุด)
   - ไม่มี `txns` (Dexscreener ส่งเสมอ ถ้าหายแปลว่าข้อมูลเสีย) → ❔ · `priceChange` ที่ขาดบางช่วงถือว่าปกติ (Dexscreener ไม่ส่งช่วงที่ไม่มีเทรด)
-- Watchlist ใช้กฎเดียวกัน: สถานะ/แจ้งเตือน setup ขึ้น ✅ ได้เฉพาะเมื่อความปลอดภัยผ่านครบและข้อมูลกราฟครบ ไม่งั้นเป็น 🟡
+- Watchlist ใช้กฎเดียวกัน: สถานะ/แจ้งเตือน setup ขึ้น ✅ ได้เฉพาะเมื่อความปลอดภัยผ่านครบและข้อมูลกราฟครบ ไม่งั้นเป็น 🟡 — ตั้งแต่ v0.7.3 แสดงเป็น Entry ที่ต้องเช็คก่อน: side panel `Entry, check safety` / `Entry, check candles` (ochre ใน Ready to buy) และการ์ด Telegram มีบรรทัด `Safety: Sells 24h unknown, check before buying` / `Candles incomplete`
 
 ### ตรวจ response
 - ตรวจโครงสร้าง response ของทุก API ด้วย validator ที่เขียนเอง (`src/core/validate.ts`, ไม่เพิ่ม dependency) — schema อยู่ที่ `src/core/schemas.ts` ตรวจเฉพาะ field ที่โค้ดใช้
