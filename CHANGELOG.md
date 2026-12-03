@@ -3,6 +3,16 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.7.3] — 2026-12-03
+
+### แก้ — ตัวกรองของเหรียญใน Watching ถูกเช็คใหม่ (owner 3 ธ.ค., CASHCAT: Watching ขึ้น `Incomplete data` แต่การ์ดบน Dexscreener และ Telegram เป็น Entry)
+- เดิมเช็คตัวกรองครั้งเดียวตอน Add ถ้าตอนนั้นข้อไหนไม่รู้ผล ก็ค้างไม่รู้ผลตลอดไป
+- เหรียญที่ตัวกรองยังไม่รู้ผล (ไม่ผ่านไม่ตก) ถูกเช็คใหม่ก่อนส่ง `Entry` / `Entry reached` และในรอบสแกนไม่เกินทุก 6 ชม. ต่อเหรียญ (เหรียญเดิมที่ค้างอยู่ถูกเช็คในรอบแรกหลังอัปเดต)
+- เช็คใหม่แล้วผ่านครบ → `Entry` ปกติทุกที่ · ตก → ย้ายไป No trade ไม่ส่งแจ้งเตือน
+- ยังไม่รู้ผล → การ์ด Telegram มีบรรทัด `Safety: Sells 24h unknown, check before buying` (ชื่อข้อที่ไม่รู้ผล) · side panel ขึ้นใน Ready to buy เป็น `Entry, check safety` (ochre) แทน `Incomplete data` ใน Waiting
+- แท่งเทียนมีปัญหา: ส่งเหมือนเดิม แต่ใช้แถวและบรรทัดแบบเดียวกัน `Entry, check candles` / `Candles incomplete`
+- ตารางมุมกราฟบน Dexscreener ไม่เปลี่ยน (เช็คตัวกรองใหม่ทุกครั้งที่เปิดหน้าอยู่แล้ว)
+
 ## [0.7.2] — 2026-12-03
 
 ### แก้ — ระยะถึง Buy below ใน Watching กลับเป็นความหมายเดิม (v0.7.0 กลับเครื่องหมายผิด)

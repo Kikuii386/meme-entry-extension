@@ -129,7 +129,7 @@ const mcShown = (w: WatchItem, unit: DisplayUnit) => unit === 'mcap' && w.supply
 
 /**
  * Watching groups (owner, 28 / 30 Nov; v0.7.0 3 Dec; v0.7.2):
- *  - Ready to buy: Entry coins, then Waiting coins that must fall at most 5% to Buy below (toBuy ≥ −NEAR_BUY; at or
+ *  - Ready to buy: Entry coins ("Entry, check safety" / "Entry, check candles" in ochre after the plain ones, v0.7.3), then Waiting coins that must fall at most 5% to Buy below (toBuy ≥ −NEAR_BUY; at or
  *    below it included), never thin or too deep — closest to Buy below first. A live entry warning shows "Reached, closes 12:15".
  *  - Waiting: the coins that must fall more than 5% (toBuy < −5%), closest first, then the coins that fell more than
  *    50% in 3 days ("3d drop > 50%"), incomplete data / not checked yet, and thin pools last.
@@ -138,7 +138,8 @@ const mcShown = (w: WatchItem, unit: DisplayUnit) => unit === 'mcap' && w.supply
 export function watchGroups(list: WatchItem[], unit: DisplayUnit, nowMs = Date.now()): WGroups {
   const row = (w: WatchItem, top: Txt, sub: string): WRow => ({ id: w.id, pair: w.name, chain: chainFull(w.chain), top, sub, url: pairLink(w.chain, w.pair) });
   const live = list.filter((w) => !isNoTrade(w));
-  const entry = live.filter((w) => w.sig === 'entry');
+  // plain Entry first, then the ones to look at first (safety still unknown, candle problems — v0.7.3)
+  const entry = live.filter((w) => w.sig === 'entry').sort((a, b) => +!!a.entryCheck - +!!b.entryCheck);
   const wait = live.filter((w) => w.sig === 'wait' && !w.deep && !w.thin && toBuy(w) != null).sort((a, b) => Math.abs(toBuy(a)!) - Math.abs(toBuy(b)!));
   const near = wait.filter((w) => toBuy(w)! >= -NEAR_BUY - 1e-12);
   const far = wait.filter((w) => !near.includes(w));
@@ -146,13 +147,15 @@ export function watchGroups(list: WatchItem[], unit: DisplayUnit, nowMs = Date.n
   const thin = live.filter((w) => !entry.includes(w) && !wait.includes(w) && w.sig === 'wait' && w.thin);
   const rest = live.filter((w) => !entry.includes(w) && !wait.includes(w) && !thin.includes(w));
   const buyBelow = (w: WatchItem) => `Buy below ${fmtValue(w.buyBelow, w.supply, unit)}`;
+  const entryTop = (w: WatchItem): Txt =>
+    w.entryCheck ? { text: w.entryCheck === 'safety' ? 'Entry, check safety' : 'Entry, check candles', tone: 'ochre' } : { text: 'Entry', tone: 'moss' };
   const nearTop = (w: WatchItem): Txt => {
     const e = w.entryWarn;
     return e && e.closeT * 1000 > nowMs ? { text: `Reached, closes ${bkkClock(e.closeT)}`, tone: 'ochre' } : { text: fmtSignedPct(toBuy(w)), tone: 'ochre' };
   };
   return {
     ready: [
-      ...entry.map((w) => row(w, { text: 'Entry', tone: 'moss' }, w.last ? `${mcShown(w, unit) ? 'MC ' : ''}${fmtValue(w.last, w.supply, unit)}` : '–')),
+      ...entry.map((w) => row(w, entryTop(w), w.last ? `${mcShown(w, unit) ? 'MC ' : ''}${fmtValue(w.last, w.supply, unit)}` : '–')),
       ...near.map((w) => row(w, nearTop(w), buyBelow(w))),
     ],
     waiting: [

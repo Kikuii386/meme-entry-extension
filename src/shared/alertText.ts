@@ -97,7 +97,15 @@ export const capitalText = (capital: number) => `Capital back ${Math.round(capit
 
 // ---------- signals (sound + Open on Dexscreener) ----------
 
-export function entryCard(a: CardBase & { barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number }): Card {
+/** the Entry card's line when a filter is still unknown after the recheck (v0.7.3); `names` = safeNote (Quote, Sells 24h…) */
+export function safetyLine(names: string): string {
+  const n = names.trim();
+  return `Safety: ${n && !/[\u0E00-\u0E7F]/.test(n) ? n : 'some checks'} unknown, check before buying`;
+}
+export const CANDLES_LINE = 'Candles incomplete';
+
+/** `checks`: lines for what to look at before buying (safetyLine, CANDLES_LINE — v0.7.3) */
+export function entryCard(a: CardBase & { barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number; checks?: string[] }): Card {
   return layout({
     action: 'Entry', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [
@@ -106,6 +114,7 @@ export function entryCard(a: CardBase & { barT: number; price: number; ch3d: num
       `Buy below ${val(a.buyBelow, a)}`,
       `Stop ${val(stopPrice(a.price, a.stopFrac), a)} (${stopPct(a.stopFrac)})`,
     ],
+    instruction: a.checks?.length ? a.checks.map(escHtml).join('\n') : undefined,
   });
 }
 
@@ -169,11 +178,11 @@ export function rsiReachedCard(a: CardBase & { barT: number; closeT: number; pri
 }
 
 /** the forming bar of a watched coin reached Buy below (owner, 3 Dec, v0.7.0): its close decides */
-export function entryReachedCard(a: CardBase & { barT: number; closeT: number; price: number; buyBelow: number; ch3d: number; ch24h: number }): Card {
+export function entryReachedCard(a: CardBase & { barT: number; closeT: number; price: number; buyBelow: number; ch3d: number; ch24h: number; checks?: string[] }): Card {
   return layout({
     action: 'Entry reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, null, a), `Buy below ${val(a.buyBelow, a)}`, `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`],
-    instruction: `Decides at the ${bkkClock(a.closeT)} close`,
+    instruction: [...(a.checks ?? []).map(escHtml), `Decides at the ${bkkClock(a.closeT)} close`].join('\n'),
   });
 }
 
