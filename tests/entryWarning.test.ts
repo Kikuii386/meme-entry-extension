@@ -173,27 +173,27 @@ describe('scan: warning, then the close decides', () => {
   }, 20_000);
 });
 
-describe('Watching: Ready to buy = Entry + Waiting within 5% above Buy below', () => {
+describe('Watching: Ready to buy = Entry + Waiting that must fall at most 5% to Buy below (v0.7.2)', () => {
   const w = (id: string, o: Partial<WatchItem>): WatchItem => ({
     id, chain: 'solana', pair: `P${id}`, token: 't', symbol: id, name: `${id}/SOL`, created: 1, setup: true, last: 0.001,
     ch24: null, safe: 'pass', safeNote: '', status: '', hot: false, lastSetup: null, checked: 1, addedAt: 1, sig: 'wait', buyBelow: 0.001, deep: false, supply: 1e9, ...o,
   });
   it('NEAR_BUY is 5%', () => expect(NEAR_BUY).toBe(0.05));
-  it('+4.9% → Ready to buy, +5.1% → Waiting; below Buy below → Ready; Entry first, then closest first', () => {
+  it('toBuy = Buy below / last − 1: −4.9% → Ready to buy, −5.1% → Waiting; +1.0% (below Buy below) → Ready; Entry first, then closest first', () => {
     const g = watchGroups([
-      w('FAR', { last: 0.001051 }), // +5.1%
-      w('NEAR', { last: 0.001049 }), // +4.9%
-      w('UNDER', { last: 0.000989 }), // −1.1%
-      w('CLOSE', { last: 0.001032 }), // +3.2%
+      w('FAR', { buyBelow: 0.000949 }), // −5.1%: must fall 5.1% more
+      w('NEAR', { buyBelow: 0.000951 }), // −4.9%
+      w('UNDER', { buyBelow: 0.00101 }), // +1.0%: already below Buy below
+      w('CLOSE', { buyBelow: 0.000968 }), // −3.2%
       w('ENTRY', { sig: 'entry', last: 0.0009 }),
     ], 'mcap');
     expect(g.ready.map((r) => [r.pair, r.top.text, r.top.tone, r.sub])).toEqual([
       ['ENTRY/SOL', 'Entry', 'moss', 'MC $900K'],
-      ['UNDER/SOL', '−1.1%', 'ochre', 'Buy below $1M'],
-      ['CLOSE/SOL', '+3.2%', 'ochre', 'Buy below $1M'],
-      ['NEAR/SOL', '+4.9%', 'ochre', 'Buy below $1M'],
+      ['UNDER/SOL', '+1.0%', 'ochre', 'Buy below $1.01M'],
+      ['CLOSE/SOL', '−3.2%', 'ochre', 'Buy below $968K'],
+      ['NEAR/SOL', '−4.9%', 'ochre', 'Buy below $951K'],
     ]);
-    expect(g.waiting.map((r) => [r.pair, r.top.text])).toEqual([['FAR/SOL', '+5.1%']]);
+    expect(g.waiting.map((r) => [r.pair, r.top.text, r.sub])).toEqual([['FAR/SOL', '−5.1%', 'Buy below $949K']]);
   });
   it('thin at +1% stays in Waiting (Thin trading); too deep never Ready', () => {
     const g = watchGroups([w('THIN', { last: 0.00101, thin: true }), w('DEEP', { last: 0.00101, deep: true })], 'mcap');
@@ -205,6 +205,6 @@ describe('Watching: Ready to buy = Entry + Waiting within 5% above Buy below', (
     const now = (closeT - 300) * 1000;
     const g = watchGroups([w('HIT', { last: 0.00102, entryWarn: { t: closeT - 900, closeT } })], 'mcap', now);
     expect(g.ready[0].top).toEqual({ text: 'Reached, closes 12:15', tone: 'ochre' });
-    expect(watchGroups([w('HIT', { last: 0.00102, entryWarn: { t: closeT - 900, closeT } })], 'mcap', (closeT + 60) * 1000).ready[0].top.text).toBe('+2.0%');
+    expect(watchGroups([w('HIT', { last: 0.00102, entryWarn: { t: closeT - 900, closeT } })], 'mcap', (closeT + 60) * 1000).ready[0].top.text).toBe('−2.0%');
   });
 });

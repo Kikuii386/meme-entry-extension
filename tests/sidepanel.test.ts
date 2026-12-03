@@ -134,13 +134,13 @@ describe('Watching (spec §5)', () => {
     w('OLD', { safe: 'fail', safeNote: 'อายุ pool' }),
     w('ROBIN', { chain: 'robinhood', sig: 'entry' }),
   ];
-  it('groups: Ready to buy (Entry, then ≤ 5% above Buy below) · Waiting closest first, then 3d drop > 50% / incomplete / checking · No trade with the first short reason', () => {
+  it('groups: Ready to buy (Entry, then must fall ≤ 5% to Buy below) · Waiting closest first, then 3d drop > 50% / incomplete / checking · No trade with the first short reason', () => {
     const g = watchGroups(list, 'mcap');
     expect(g.ready.map((r) => [r.pair, r.chain, r.top.text, r.sub])).toEqual([
-      ['ENTRY/SOL', 'Solana', 'Entry', 'MC $731K'], ['ROBIN/SOL', 'Robinhood', 'Entry', 'MC $1M'], ['NEAR/SOL', 'Solana', '+4.2%', 'Buy below $960K'],
+      ['ENTRY/SOL', 'Solana', 'Entry', 'MC $731K'], ['ROBIN/SOL', 'Robinhood', 'Entry', 'MC $1M'], ['NEAR/SOL', 'Solana', '−4.0%', 'Buy below $960K'],
     ]);
     expect(g.waiting.map((r) => [r.pair, r.top.text, r.sub])).toEqual([
-      ['FAR/SOL', '+25.0%', 'Buy below $800K'],
+      ['FAR/SOL', '−20.0%', 'Buy below $800K'],
       ['NEW/SOL', 'Checking', ''],
       ['DEEP/SOL', '3d drop > 50%', ''],
       ['BAD/SOL', 'Incomplete data', ''],

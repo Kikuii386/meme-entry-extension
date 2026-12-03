@@ -79,7 +79,7 @@ export interface DropCheck {
 
 /** thin pool: more than `maxShare` of the last `bars` 15m bars had no trades (v0.4.6) */
 export const THIN = { bars: 288, maxShare: 0.25 } as const;
-/** Watching "Ready to buy": Waiting coins whose price is at most 5% above Buy below (owner, 3 Dec; no setting) */
+/** Watching "Ready to buy": Waiting coins that must fall at most 5% to reach Buy below (owner, 3 Dec; v0.7.2; no setting) */
 export const NEAR_BUY = 0.05;
 /** the Wait reason for a thin pool */
 export const THIN_TEXT = 'Thin trading';
