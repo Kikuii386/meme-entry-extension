@@ -164,7 +164,13 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 
 - Side panel → Settings → **Backup** (อยู่เหนือ Telegram): `Backup URL` (รับเฉพาะ `https://script.google.com/macros/s/<id>/exec`) และ `Backup key` · ทั้งสองอยู่ใน `storage.sync` แสดงแบบปิดบัง **ไม่ขึ้น log / วินิจฉัย** (กฎเดียวกับ bot token)
 - เขียนอัตโนมัติ**เฉพาะเครื่องที่เปิด `Send from this computer`** (เขียนเครื่องเดียว): 30 วินาทีหลังการเปลี่ยนไม้ที่ถือ / ไม้ที่ปิด / Watching / ตั้งค่า / สวิตช์ลูกศร / Chat ID หรือ Topic และวันละครั้ง · ข้อมูลไม่เปลี่ยนจากครั้งล่าสุดที่สำเร็จ = ไม่เขียน · `Back up now` กดได้ทุกเครื่อง
-- สถานะ: `Last backup HH:MM` / `Not backed up yet` (สีเทา) · สี ochre เมื่อเก่ากว่า 7 วันหรือข้อมูลเปลี่ยนหลังจากนั้น · ล้มเหลว = ข้อความ error สี clay แล้วลองใหม่รอบถัดไป (ข้อมูลในเครื่องไม่เปลี่ยน)
+- **กันข้อมูลหาย (v0.7.1, หลังเหตุ 2 ธ.ค. 18:27 ที่เขียน 0 ไม้ 0 ปิด 0 watching ทับ backup ดี):** การเขียนอัตโนมัติ**หยุด**และขึ้นข้อความในสถานะ Backup เมื่อ
+  - เครื่องนี้ยังไม่เคยเขียนหรือ Restore → `Press Restore or Back up now first` (ปุ่ม `Restore from backup` ขึ้นก่อน `Back up now`)
+  - backup ว่าง (0 trades, 0 closed, 0 watching) → `Backup paused: nothing to back up`
+  - trades + closed + watching น้อยกว่าครึ่งของ backup ล่าสุดที่เขียนสำเร็จ → `Backup paused: less data than the last backup (12 → 3). Press Back up now to replace it.` · ข้อมูลมากขึ้นไม่ถูกกันเลย
+  - `Back up now` ที่ว่าง / น้อยกว่าครึ่ง → ถามก่อน `Replace the backup (12 trades, 3 closed, 25 watching) with 0 trades, 0 closed, 0 watching?` (`Cancel` / `Replace`)
+  - Restore ตั้งเวลาและจำนวนของ backup ที่กู้คืนเป็นจุดอ้างอิง → เขียนอัตโนมัติต่อได้ · จำนวนล่าสุดเก็บในเครื่อง (`backupStatus`, local)
+- สถานะ: `Last backup HH:MM` (สีเทา) / ข้อความหยุดชั่วคราวด้านบน (สี ochre) · สี ochre เมื่อเก่ากว่า 7 วันหรือข้อมูลเปลี่ยนหลังจากนั้น · ล้มเหลว = ข้อความ error สี clay แล้วลองใหม่รอบถัดไป (ข้อมูลในเครื่องไม่เปลี่ยน)
 - `Restore from backup`: อ่าน backup → ตรวจรูปแบบ (ผิดตรงไหน = ไม่แตะข้อมูล บอกเหตุผล) → ถามยืนยัน (`12 trades, 3 closed, 25 watching, saved 30 Nov 14:20`) → **รวม** ไม่ลบของเดิม: ไม้ / ไม้ที่ปิดตาม id (มีแล้วข้าม), Watching ตามคู่ (ไม่เกิน 50), ตั้งค่า / สวิตช์ / Chat ID / Topic แทนที่ · bot token ไม่อยู่ใน backup → ขึ้น `Enter the bot token again` ถ้ายังว่าง · ไม้ที่กู้คืนไม่ส่งแจ้งเตือน Entered / Sold / Closed ซ้ำ
 - สัญญากับ Apps Script ของเจ้าของ:
   - เขียน: `POST <url>` body เป็น JSON ส่งแบบ `text/plain` = `{ key, backup, tables }` · ตอบ `{ "ok": true }` หรือ `{ "ok": false, "error": "…" }`

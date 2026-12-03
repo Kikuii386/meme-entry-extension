@@ -47,6 +47,8 @@ export const S = {
   bkBusy: 'idle' as 'idle' | 'saving' | 'checking' | 'restoring',
   /** the backup the user is asked to confirm before Restore */
   bkConfirm: null as { savedAt: number; summary: string } | null,
+  /** Back up now would send less than the last backup: the question to confirm (v0.7.1) */
+  bkReplace: null as string | null,
   bkMsg: '',
   bkError: '',
 };
