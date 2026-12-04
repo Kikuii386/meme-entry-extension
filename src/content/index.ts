@@ -3,12 +3,13 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
+import { toHeld } from '../shared/trades';
 import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult, type ShapeSpec } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
 import {
-  arrowShapes, cacheKey, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, mergeArrows, normalizeCache, normalizeToggles, sameCache, TOGGLES_KEY,
+  arrowShapes, cacheKey, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, heldMarks, mergeArrows, scaleHeld, normalizeCache, normalizeToggles, sameCache, TOGGLES_KEY,
   type ArrowCache, type ArrowToggles,
 } from './arrows';
 import { chartShapes, errorModel, tableModel, type Action, type State } from './model';
@@ -125,7 +126,11 @@ async function draw(full: FullResult, state: State): Promise<void> {
     const cache = await loadCache(key);
     const merged = mergeArrows(cache, computeArrows(cs15), Date.now() / 1000);
     if (!sameCache(cache, merged)) await chrome.storage.local.set({ [key]: merged }).catch(() => undefined);
-    arrows = arrowShapes(merged, toggles, { from: cs15[0].t, to: cs15[cs15.length - 2].t });
+    // the held trade's rule sales, in the chart unit, recomputed every draw (kind 2, v0.7.4)
+    const f = full.chartScale?.factor;
+    const t = full.trade;
+    const held = t && f && f > 0 ? heldMarks(cs15, scaleHeld(toHeld(t), f), full.stopFrac) : null;
+    arrows = arrowShapes(merged, toggles, { from: cs15[0].t, to: cs15[cs15.length - 2].t }, held);
   }
   const shapes = [
     ...chartShapes(full, state, settings.overlay, { barTimes, showClosed: toggles.closed, closedHere: full.closedHere }),

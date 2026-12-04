@@ -77,7 +77,7 @@ Next sell            RSI > 80   now 64
 Safety               Passed
                      Sold 10%
 ```
-When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell All` (`--down`) or `Stop Hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell All / Stop Hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
+With `Sell 10%` due, a row `RSI  82` (that bar's 15m RSI, 0 decimals) follows it. When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell All` (`--down`) or `Stop Hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell All / Stop Hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
 
 **No trade (2 rows, no button):** the first failing filter is the reason.
 ```
@@ -121,7 +121,8 @@ What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `
 | `horizontal_line` | Holding after a sale | `Floor`, `--muted` |
 | `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
 | `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |
-| `arrow_down` | `Sell signals` switch | `--up` at each closed 15m bar with RSI > 80 (not in the first 100 bars) |
+| `arrow_down` | `Sell signals` switch | `--muted` at each closed 15m bar with RSI ≥ 80 and trades (not in the first 100 bars); on a held pair none from the entry bar on |
+| `arrow_down` | Holding (always) | `--wait` at the high of each bar where the held trade's rules said `Sell 10%` (same as the card and Telegram), recomputed on every draw |
 
 Arrows stay put: closed bars only, tied to the chart bar's open time, cached per pair + chart unit + bar time + kind, drawn as a keyed diff (nothing is cleared and redrawn on an update; ours are cleared only on a symbol or chart-unit change). No signal arrows on a chart coarser than 15m.
 
