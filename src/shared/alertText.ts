@@ -1,16 +1,19 @@
 // Alert cards for Telegram — one format for every message (owner, v0.4.8):
-//   <b><Action>  <PAIR></b>                      line 1, never the chain
+//   <b><tier> <Action>  <PAIR></b>               line 1, never the chain
 //   <blockquote><MC|Price> <b>value</b>   ±N%    vs the Entered price when known (0 decimals)
 //   …the rule's own lines</blockquote>
 //   an instruction line (optional, plain)
 //   <Chain>   <30 Nov, bar 18:15 | 30 Nov 18:47, pressed>   #TAG
-// Signals and warnings ring and carry "Open on Dexscreener"; confirmations are silent without a button (alerts.ts).
+// Tiers (owner, 4 Dec, v0.8.1) — the title's first character says what the message asks for:
+//   🟥 act now, sell side · 🟩 act now, entry · 🟨 heads-up (the forming bar reached a rule) — sound + button
+//   ⚪ closed out, no action: the heads-up edited when its bar closes (closedOutCard), never a new message
+//   ☑️ the owner's own presses — silent, no button
 // Every value is escaped (& < >). Each builder also gives the plain text: what Chrome notifications show and
-// what is sent if Telegram ever refuses the HTML. No emoji, no middle dot. Values follow Settings → Show values
+// what is sent if Telegram ever refuses the HTML. The tier is the only emoji. Values follow Settings → Show values
 // as: market cap (3 significant digits, "$1.60M") when there is a supply, the price otherwise.
 
 import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
-import { EXIT, stopPrice } from '../core/exits';
+import { EXIT, stopPrice, WARN_WORD, type WarnKind } from '../core/exits';
 import { BKK_OFFSET_SEC, bkkClock } from '../core/strategy';
 
 const CHAIN_NAME: Record<string, string> = {
@@ -81,10 +84,15 @@ export interface CardBase extends ValueOpts {
 const vsEntry = (price: number, entry: number | null | undefined) =>
   entry != null && entry > 0 && price > 0 ? `   ${fmtSignedPct(price / entry - 1, 0)}` : '';
 
-/** the one layout: title, quote (first line = the value), optional instruction, footer */
-function layout(a: { action: string; name: string; chain: string; quote: string[]; instruction?: string; when: string }): Card {
+/** the title's first character (owner, 4 Dec, v0.8.1) */
+export const TIER = { sell: '🟥', entry: '🟩', heads: '🟨', closed: '⚪', mine: '☑️' } as const;
+export type Tier = keyof typeof TIER;
+
+/** the one layout: title (tier, action — struck through when it did not hold), quote (first line = the value), optional instruction, footer */
+function layout(a: { tier: Tier; action: string; strike?: boolean; name: string; chain: string; quote: string[]; instruction?: string; when: string }): Card {
   const footer = [escHtml(chainName(a.chain)), a.when, hashtag(a.name)].filter(Boolean).join('   ');
-  const lines = [`<b>${escHtml(a.action)}  ${escHtml(a.name)}</b>`, `<blockquote>${a.quote.join('\n')}</blockquote>`, a.instruction ?? '', footer];
+  const action = a.strike ? `<s>${escHtml(a.action)}</s>` : escHtml(a.action);
+  const lines = [`<b>${TIER[a.tier]} ${action}  ${escHtml(a.name)}</b>`, `<blockquote>${a.quote.join('\n')}</blockquote>`, a.instruction ?? '', footer];
   return card(lines.filter((x) => x !== '').join('\n'));
 }
 const valueLine = (price: number, entry: number | null | undefined, v: ValueOpts) => `${label(v)} <b>${val(price, v)}</b>${vsEntry(price, entry)}`;
@@ -107,7 +115,7 @@ export const CANDLES_LINE = 'Candles incomplete';
 /** `checks`: lines for what to look at before buying (safetyLine, CANDLES_LINE — v0.7.3) */
 export function entryCard(a: CardBase & { barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number; checks?: string[] }): Card {
   return layout({
-    action: 'Entry', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'entry', action: 'Entry now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [
       valueLine(a.price, null, a),
       `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`,
@@ -125,7 +133,7 @@ export function entryCard(a: CardBase & { barT: number; price: number; ch3d: num
 export function sell1Card(a: CardBase & { barT: number; price: number; entry: number | null; rsi: number; sold: number; of: number }): Card {
   const nth = Math.min(a.of, a.sold + 1);
   return layout({
-    action: 'Sell 10%', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'sell', action: 'Sell 10% now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `RSI ${a.rsi.toFixed(0)}`],
     instruction: `${ordinal(nth)} sale of ${a.of} (sold ${a.sold} so far)`,
   });
@@ -134,7 +142,7 @@ export function sell1Card(a: CardBase & { barT: number; price: number; entry: nu
 /** Sell All: a close at or below the floor */
 export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; floor: number; keepLast: boolean }): Card {
   return layout({
-    action: 'Sell All', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'sell', action: 'Sell all now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Closed below floor ${val(a.floor, a)}`],
     instruction: exitInstruction(a.keepLast),
   });
@@ -143,7 +151,7 @@ export function sellAllCard(a: CardBase & { barT: number; price: number; entry: 
 /** the stop is a 15m close at or below it (v0.4.6) */
 export function stopCard(a: CardBase & { barT: number; price: number; entry: number; stopFrac: number; keepLast: boolean }): Card {
   return layout({
-    action: 'Stop Hit', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'sell', action: 'Stop hit, sell now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Closed below stop ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`],
     instruction: exitInstruction(a.keepLast),
   });
@@ -155,7 +163,7 @@ const closes = (closeT: number, then: string) => `Bar closes ${bkkClock(closeT)}
 
 export function stopReachedCard(a: CardBase & { barT: number; closeT: number; price: number; entry: number; stopFrac: number }): Card {
   return layout({
-    action: 'Stop reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'heads', action: 'Stop reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Stop ${val(stopPrice(a.entry, a.stopFrac), a)}`],
     instruction: closes(a.closeT, 'Stop Hit if it closes below.'),
   });
@@ -163,7 +171,7 @@ export function stopReachedCard(a: CardBase & { barT: number; closeT: number; pr
 
 export function floorReachedCard(a: CardBase & { barT: number; closeT: number; price: number; entry: number; floor: number }): Card {
   return layout({
-    action: 'Floor reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'heads', action: 'Floor reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Floor ${val(a.floor, a)}`],
     instruction: closes(a.closeT, 'Sell All if it closes at or below.'),
   });
@@ -171,7 +179,7 @@ export function floorReachedCard(a: CardBase & { barT: number; closeT: number; p
 
 export function rsiReachedCard(a: CardBase & { barT: number; closeT: number; price: number; entry: number; rsi: number }): Card {
   return layout({
-    action: 'RSI 80 reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'heads', action: 'RSI 80 reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `RSI ${a.rsi.toFixed(0)}`],
     instruction: closes(a.closeT, `Sell 10% if it still closes at RSI ${EXIT.sellRsi} or more.`),
   });
@@ -180,34 +188,45 @@ export function rsiReachedCard(a: CardBase & { barT: number; closeT: number; pri
 /** the forming bar of a watched coin reached Buy below (owner, 3 Dec, v0.7.0): its close decides */
 export function entryReachedCard(a: CardBase & { barT: number; closeT: number; price: number; buyBelow: number; ch3d: number; ch24h: number; checks?: string[] }): Card {
   return layout({
-    action: 'Entry reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    tier: 'heads', action: 'Entry reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, null, a), `Buy below ${val(a.buyBelow, a)}`, `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`],
     instruction: [...(a.checks ?? []).map(escHtml), `Decides at the ${bkkClock(a.closeT)} close`].join('\n'),
   });
 }
 
-// ---------- confirmations (silent, no button) ----------
+// ---------- closed out: the heads-up edited when its bar closes (no action, no button) ----------
 
-/** a bar that reached Buy below closed above it (v0.7.0): no signal */
-export function noEntryCard(a: CardBase & { barT: number; price: number; buyBelow: number }): Card {
-  return layout({ action: 'No entry', name: a.name, chain: a.chain, when: barWhen(a.barT), quote: [valueLine(a.price, null, a), `Buy below ${val(a.buyBelow, a)}`], instruction: 'Closed above Buy below' });
+/** the heads-up a warned bar sent: stop / floor / RSI 80 (held trades) or Buy below (watched coins) */
+export type WarnedKind = WarnKind | 'entry';
+const WARNED_TITLE: Record<WarnedKind, string> = { ...WARN_WORD, entry: 'Entry reached' };
+const CONFIRMED: Record<WarnedKind, string> = {
+  stop: 'Closed below stop', floor: 'Closed at or below floor', rsi: '', entry: 'Closed below Buy below',
+};
+const NOT_HELD: Record<WarnedKind, string> = { stop: 'Closed above stop', floor: 'Closed above floor', rsi: '', entry: 'Closed above Buy below' };
+const NOT_HELD_LINE: Record<WarnedKind, string> = { stop: 'Keep holding.', floor: 'Keep holding.', rsi: 'No sale. Keep holding.', entry: 'No entry.' };
+
+/**
+ * ⚪ a warned bar closed (v0.8.1). `held` = the rule held (the 🟥 / 🟩 card goes out as its own message):
+ * "Closed at RSI 83 · confirmed". Not held: the heads-up struck through, "Closed at RSI 76 · MC …" and what to do
+ * ("No sale. Keep holding."); `otherRule` = another rule acted on the same bar (a stop warning closed as Sell All):
+ * no instruction line.
+ */
+export function closedOutCard(a: CardBase & { kind: WarnedKind; held: boolean; barT: number; price: number; entry: number | null; rsi?: number; otherRule?: boolean }): Card {
+  const r = a.rsi != null && Number.isFinite(a.rsi) ? a.rsi.toFixed(0) : '–';
+  const what = a.kind === 'rsi' ? `Closed at RSI ${r}` : (a.held ? CONFIRMED : NOT_HELD)[a.kind];
+  return layout({
+    tier: 'closed', action: WARNED_TITLE[a.kind], strike: !a.held, name: a.name, chain: a.chain, when: barWhen(a.barT),
+    quote: [a.held ? `${what} · confirmed` : `${what} · ${valueLine(a.price, a.entry, a)}`],
+    instruction: a.held || a.otherRule ? undefined : NOT_HELD_LINE[a.kind],
+  });
 }
 
-/** a warned bar closed without the rule holding: "Closed above stop / floor" */
-export function keepHoldingCard(a: CardBase & { kind: 'stop' | 'floor'; barT: number; price: number; entry: number }): Card {
-  return layout({ action: `Closed above ${a.kind}`, name: a.name, chain: a.chain, when: barWhen(a.barT), quote: [valueLine(a.price, a.entry, a)], instruction: 'Keep holding' });
-}
-
-/** a warned bar closed with RSI under 80: "RSI closed at 77" */
-export function rsiNoSaleCard(a: CardBase & { barT: number; price: number; entry: number; rsi: number }): Card {
-  const r = Number.isFinite(a.rsi) ? a.rsi.toFixed(0) : '–';
-  return layout({ action: `RSI closed at ${r}`, name: a.name, chain: a.chain, when: barWhen(a.barT), quote: [valueLine(a.price, a.entry, a)], instruction: 'No sale' });
-}
+// ---------- the owner's presses (silent, no button) ----------
 
 /** the Entered press (`at` = ms) */
 export function enteredCard(a: CardBase & { at: number; entry: number; stopFrac: number }): Card {
   return layout({
-    action: 'Entered', name: a.name, chain: a.chain, when: pressWhen(a.at),
+    tier: 'mine', action: 'You entered', name: a.name, chain: a.chain, when: pressWhen(a.at),
     quote: [valueLine(a.entry, null, a), `Stop ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`],
   });
 }
@@ -215,7 +234,15 @@ export function enteredCard(a: CardBase & { at: number; entry: number; stopFrac:
 /** the n-th Sold 10% press at its price; `of` = 10 while the capital is short, 9 once it is back (v0.6.0) */
 export function soldCard(a: CardBase & { at: number; n: number; of: number; px: number | null; entry: number }): Card {
   return layout({
-    action: `Sold ${a.n}/${a.of}`, name: a.name, chain: a.chain, when: pressWhen(a.at),
+    tier: 'mine', action: `You sold ${a.n}/${a.of}`, name: a.name, chain: a.chain, when: pressWhen(a.at),
+    quote: [a.px != null && a.px > 0 ? valueLine(a.px, a.entry, a) : `${label(a)} <b>–</b>`],
+  });
+}
+
+/** Undo of the n-th Sold 10% press (v0.8.1): the sale that was taken back, at its price; `at` = when it was seen (ms) */
+export function undoSoldCard(a: CardBase & { at: number; n: number; of: number; px: number | null; entry: number }): Card {
+  return layout({
+    tier: 'mine', action: `You undid sold ${a.n}/${a.of}`, name: a.name, chain: a.chain, when: pressWhen(a.at),
     quote: [a.px != null && a.px > 0 ? valueLine(a.px, a.entry, a) : `${label(a)} <b>–</b>`],
   });
 }
@@ -223,10 +250,28 @@ export function soldCard(a: CardBase & { at: number; n: number; of: number; px: 
 /** the Closed press with the trade's net result (one decimal) */
 export function closedCard(a: { name: string; chain: string; at: number; result: number | null }): Card {
   const r = a.result != null && Number.isFinite(a.result) ? fmtSignedPct(a.result) : '–';
-  return layout({ action: 'Closed', name: a.name, chain: a.chain, when: pressWhen(a.at), quote: [`Result <b>${r}</b>`] });
+  return layout({ tier: 'mine', action: 'You closed', name: a.name, chain: a.chain, when: pressWhen(a.at), quote: [`Result <b>${r}</b>`] });
 }
 
 /** Send test: who sends, and the topic when one is set */
 export function testCard(threadId?: number | null): Card {
   return card(`<b>Test  Dexie Entry</b>\n<blockquote>Alerts are sent from this computer${threadId ? `\nTopic ${threadId}` : ''}</blockquote>`);
+}
+
+/**
+ * Settings → Telegram → Send sample alerts (v0.8.1): one card of each tier for a made-up SAMPLE/SOL, footer "Sample"
+ * instead of the bar / press time. `closed` is what `heads` is edited to.
+ */
+export function sampleCards(): Record<'heads' | 'closed' | 'sell' | 'entry' | 'sold', Card> {
+  const v = { name: 'SAMPLE/SOL', chain: 'solana', supply: 1e9, unit: 'mcap' as const };
+  const barT = 1_764_838_800; // any bar: its time is replaced by "Sample"
+  const sample = (c: Card, when: string): Card => ({ html: c.html.replace(when, 'Sample'), text: c.text.replace(when, 'Sample') });
+  const bar = (c: Card) => sample(c, barWhen(barT));
+  return {
+    heads: bar(rsiReachedCard({ ...v, barT, closeT: barT + 900, price: 0.00155, entry: 0.00066, rsi: 81 })),
+    closed: bar(closedOutCard({ ...v, kind: 'rsi', held: false, barT, price: 0.00149, entry: 0.00066, rsi: 76 })),
+    sell: bar(sell1Card({ ...v, barT, price: 0.0016, entry: 0.00066, rsi: 83, sold: 0, of: 10 })),
+    entry: bar(entryCard({ ...v, barT, price: 0.00066, ch3d: -0.15, ch24h: -0.1, buyBelow: 0.0007, stopFrac: 0.5 })),
+    sold: sample(soldCard({ ...v, at: barT * 1000, n: 1, of: 10, px: 0.0016, entry: 0.00066 }), pressWhen(barT * 1000)),
+  };
 }

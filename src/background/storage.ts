@@ -36,6 +36,8 @@ export const KEYS = {
   alertSent: 'alertSent',
   /** rule alerts whose bar closed > 1 h before this (ms) are not sent: set on restore / install / Send switched on */
   alertQuietFrom: 'alertQuietFrom',
+  /** heads-up alert key → its Telegram message (chat, topic, id), so the bar's close can edit it (local, 14 days) */
+  tgMessages: 'telegramMessages',
   /** last Telegram send result, for diagnostics (no token) */
   tgStatus: 'telegramStatus',
   /** per open trade: the pending rule and the last price, from the scan (popup Holding tab) */

@@ -105,6 +105,26 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     a.refresh();
   }
 
+  // v0.8.1: one alert of each tier to the chat (🟨 edited to ⚪ after 10 s, 🟥, 🟩, ☑️) — any computer with the token
+  const samples = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void sendSamples() } });
+  let samplesTimer: ReturnType<typeof setTimeout> | null = null;
+  async function sendSamples(): Promise<void> {
+    if (S.samples !== 'idle' || !S.tg?.ready) return;
+    S.samples = 'sending';
+    S.tgError = '';
+    a.refresh();
+    try {
+      S.tg = await send({ type: 'tg:samples' });
+      S.samples = 'sent';
+      if (samplesTimer) clearTimeout(samplesTimer);
+      samplesTimer = setTimeout(() => { S.samples = 'idle'; a.refresh(); }, 2000);
+    } catch (e) {
+      S.samples = 'idle';
+      S.tgError = errText(e);
+    }
+    a.refresh();
+  }
+
   // ---- Backup (v0.4.2): URL and key masked like the bot token; Back up now / Restore with a confirm step ----
   const bkUrl = h('input', { type: 'text', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false', inputmode: 'url' } });
   const bkKey = h('input', { type: 'password', class: 'num', attrs: { autocomplete: 'off', spellcheck: 'false' } });
@@ -189,7 +209,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
       sendHere.el,
       earlyEntry.el,
       earlyRsi.el,
-      h('div', { class: 'field' }, test, tgErr)),
+      h('div', { class: 'field' }, test, samples, tgErr)),
     h('nav', { class: 'links' },
       h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('diag') } }, 'Diagnostics'),
       h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('about') } }, 'About')));
@@ -211,6 +231,9 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     text(test, S.test === 'sending' ? 'Sending test message' : S.test === 'sent' ? 'Test message sent' : 'Send test message');
     setAttr(test, 'aria-busy', S.test === 'sending' ? 'true' : 'false');
     test.disabled = !S.tg?.ready;
+    text(samples, S.samples === 'sending' ? 'Sending sample alerts' : S.samples === 'sent' ? 'Sample alerts sent' : 'Send sample alerts');
+    setAttr(samples, 'aria-busy', S.samples === 'sending' ? 'true' : 'false');
+    samples.disabled = !S.tg?.ready;
     text(tgErr, S.tgError);
     tgErr.hidden = !S.tgError;
 
@@ -248,6 +271,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
 export function aboutBody(): Child {
   return [
     h('p', null, 'Dexie Entry กรอง altcoin บน Dexscreener ด้วยข้อมูล Dexscreener (6 ข้อ), หาจุดเข้า Drop 15m (ไม่เข้าเมื่อลงเกิน 50% ใน 3 วัน หรือเมื่อซื้อขายบาง: แท่งไม่มีการเทรดเกิน 25% ใน 3 วัน) และบอกจุดขายตามกฎที่ตัดสินตอนแท่ง 15m ปิด (ขาย 10% เมื่อ RSI ≥ 80 และราคาปิดเหนือราคาเข้า — RSI แบบเดียวกับกราฟ นับเฉพาะแท่งที่มีการเทรด, ขายหมดเมื่อปิดที่ floor = ครึ่งหนึ่งของกำไรตอนขายครั้งแรก หรือต่ำกว่า, stop เมื่อปิดที่ stop หรือต่ำกว่า; ทุนยังไม่คืนขายได้ทั้ง 10 ส่วน ทุนคืนแล้ว 10% สุดท้ายเก็บไว้) พร้อมเตือนก่อนแท่งปิดเมื่อราคาแตะ stop / floor — สถานะไม้มาจากการกดปุ่มของคุณเท่านั้น'),
+    h('p', null, 'Telegram: สัญลักษณ์หน้าหัวข้อบอกว่าต้องทำอะไร — สี่เหลี่ยมแดง ขายเลย, สี่เหลี่ยมเขียว เข้าเลย, สี่เหลี่ยมเหลือง เตือนล่วงหน้า (แท่งยังไม่ปิด), วงกลมขาว จบแล้วไม่ต้องทำอะไร (ข้อความเตือนเดิมถูกแก้ตอนแท่งปิด ไม่ส่งใหม่), เครื่องหมายถูก ปุ่มที่คุณกดเอง (เงียบ) — ลองดูได้ที่ Settings → Telegram → Send sample alerts'),
     h('p', null, 'ข้อมูล: Dexscreener (ราคา/ตลาด), แท่งเทียนจากกราฟบนหน้าเหรียญหรือ GeckoTerminal 15m, ส่งแจ้งเตือนผ่าน Telegram Bot API เมื่อตั้งค่าไว้ — ไม่ต่อ wallet ไม่ส่งคำสั่งซื้อขาย'),
     h('p', { class: 'sec' }, 'ข้อจำกัด'),
     h('ul', null, LIMITATIONS.map((t) => h('li', null, t))),

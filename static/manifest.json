@@ -3,7 +3,7 @@
   "name": "__MSG_extName__",
   "short_name": "Dexie Entry",
   "description": "__MSG_extDescription__",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyKUnqGy1jDdutlRiTAub6acPHR5gxc2Y1ha2OJY2ULc8630MoxO5NmXIXi+j69f4N1EfDQZR6vXQCSoeaFRnRJIqQHk9Yk+DXYOqeV4gWjhRcPORqwmgXiGK0qICc/UKf2Eum+qn4bDszZpH4mtaHBGD9XBPGXyKzUITElqlGmJvqqSosXONVy6RBAbg58mhnEVzQwrFteimTQaXMFbcTHJd7rz2W6rV0ndPA+euxV5w13QbaHwXGzMcJDhj9aute+cwHpVYnFLQVBqdO0j5w1b1C3FIDfLCMpMZ6slrRCJlpSXN/xC2e+x7JZb5RgDStwKUNpTHeNrdrWkce02eNwIDAQAB",
   "default_locale": "th",
   "minimum_chrome_version": "120",

@@ -14,11 +14,11 @@ import { DEFAULT_SETTINGS, type Settings } from '../core/settings';
 import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { liveSeries } from '../core/candles';
-import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup } from '../core/exits';
+import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, type PendingKind, type WarnKind } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiTraded } from '../core/indicators';
 import {
-  CANDLES_LINE, entryCard, entryReachedCard, floorReachedCard, noEntryCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
+  CANDLES_LINE, closedOutCard, entryCard, entryReachedCard, floorReachedCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
@@ -427,11 +427,12 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
         x.thin = res.thin ?? false;
         x.entryWarn = res.entryWarn ? { t: res.entryWarn.t, closeT: res.entryWarn.closeT } : null;
         x.entryCheck = res.entryCheck ?? null;
-        const out: Alert[] = [...(res.noEntry ?? [])];
+        const out: Alert[] = [];
         if (res.setupKey && x.lastSetup !== res.setupKey && res.alert) {
           x.lastSetup = res.setupKey; // de-dupe: one Drop signal per Bangkok day
           out.push(res.alert);
         }
+        out.push(...(res.closedOut ?? [])); // after the 🟩 card: the heads-up it confirms is edited
         // the forming bar reached Buy below: at most one warning per pair per Bangkok day (v0.7.0)
         if (settings.earlyEntry && res.entryWarn && res.warnAlert && x.entryWarnDay !== res.entryWarn.day) {
           x.entryWarnDay = res.entryWarn.day;
@@ -498,19 +499,25 @@ interface ChartCheck {
   entryWarn?: { t: number; closeT: number; day: number } | null;
   warnAlert?: Alert;
   /** silent "No entry" for warned bars that closed above Buy below */
-  noEntry?: Alert[];
+  /** warned bars that closed: their Entry reached is edited to ⚪ (v0.8.1) */
+  closedOut?: Alert[];
   /** an Entry to look at first: safety still unknown / candle problems (v0.7.3) */
   entryCheck?: WatchItem['entryCheck'];
   /** the safety recheck made before an alert (v0.7.3) */
   safety?: SafetyPatch;
 }
 
+/** the act-now card a heads-up leads to, and back (v0.8.1: one outcome per bar) */
+const ACT_OF: Record<WarnKind, PendingKind> = { stop: 'stop', floor: 'sellAll', rsi: 'sell1' };
+const WARN_OF: Record<PendingKind, WarnKind> = { stop: 'stop', sellAll: 'floor', sell1: 'rsi' };
+
 /**
  * Every held trade, every scan (v0.3 spec §7: each 15m bar, ahead of the watchlist, high priority): the stop,
  * sell-all and Sell 1/10 rules on GeckoTerminal 15m of the same pool, in two steps (v0.4.6):
  *  1. the forming bar reached the stop / floor / RSI 80 → a warning, once per bar (`pair|bar|stopWarn`…)
- *  2. its close: the rule holds → Stop Hit / Sell All / Sell 10% (`pair|bar|stop`…); it does not and a warning
- *     went out for that bar → a silent "Closed above stop … keep holding" (`pair|bar|stopOk`…)
+ *  2. its close: the rule holds → Stop Hit / Sell All / Sell 10% (`pair|bar|stop`…) and the warning is edited to
+ *     ⚪ confirmed (`pair|bar|stopHeld`…); it does not → the warning is edited to ⚪ struck through, "Keep holding."
+ *     (`pair|bar|stopOk`…) — v0.8.1, decided once per bar
  * RSI warnings only with Settings → Early RSI alerts. Returns how many charts it read.
  */
 export async function scanHoldings(settings: Settings, fresh = false): Promise<number> {
@@ -535,6 +542,9 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
       holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
       const vo = { name: t.symbol, chain: t.chain, supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
+        // one outcome per bar (v0.8.1): a warned bar already closed out as "did not hold" never gets the act-now card,
+        // whatever a later read of the same bar says (new data, a rule update — ALON 17:45, 4 Dec)
+        if (await wasSent(`${t.pair}|${ev.t}|${WARN_OF[ev.kind]}Ok`)) continue;
         // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
         const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
         const c = ev.kind === 'sell1'
@@ -544,8 +554,9 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
             : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac, keepLast: ev.keepLast !== false });
         await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
       }
-      // a warned bar that closed without the rule holding → silent "keep holding" (the last few closed bars,
-      // in case a scan was missed)
+      // a warned bar that closed (the last few closed bars, in case a scan was missed): its heads-up is edited to ⚪,
+      // decided once per bar (v0.8.1) — its act-now card went out → "confirmed"; the rule did not hold → struck
+      // through, "Keep holding." (`…Ok`, which also stops a later act-now for that bar)
       for (let j = Math.max(0, cs.length - 4); j <= cs.length - 2; j++) {
         const b = cs[j];
         const ruleHeld = {
@@ -553,12 +564,18 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
           floor: st.floor != null && atOrBelow(b.c, st.floor),
           rsi: isSellBar(b, rsi[j], t.entry),
         };
+        const acted = async (k: WarnKind) => wasSent(`${t.pair}|${b.t}|${ACT_OF[k]}`);
         for (const k of ['stop', 'floor', 'rsi'] as const) {
-          if (ruleHeld[k] || !(await wasSent(`${t.pair}|${b.t}|${k}Warn`))) continue;
-          const ok = k === 'rsi'
-            ? rsiNoSaleCard({ ...vo, barT: b.t, price: b.c, entry: t.entry, rsi: rsi[j] ?? NaN })
-            : keepHoldingCard({ ...vo, kind: k, barT: b.t, price: b.c, entry: t.entry });
-          await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, ok, ref, { silent: true, barCloseT: b.t + 900 }));
+          const warnKey = `${t.pair}|${b.t}|${k}Warn`;
+          if (!(await wasSent(warnKey))) continue;
+          const o = { ...vo, kind: k, barT: b.t, price: b.c, entry: t.entry, rsi: rsi[j] ?? NaN };
+          if (await acted(k)) {
+            await emit(cardAlert(`${t.pair}|${b.t}|${k}Held`, closedOutCard({ ...o, held: true }), ref, { replaces: warnKey, fallback: false, barCloseT: b.t + 900 }));
+          } else if (!ruleHeld[k]) {
+            // a stop / Sell All went out for the same bar: no "Keep holding." (a Sell 10% on it still means holding the rest)
+            const otherRule = (await Promise.all((['stop', 'floor'] as const).filter((x) => x !== k).map(acted))).some(Boolean);
+            await emit(cardAlert(`${t.pair}|${b.t}|${k}Ok`, closedOutCard({ ...o, held: false, otherRule }), ref, { replaces: warnKey, barCloseT: b.t + 900 }));
+          }
         }
       }
       // the forming bar reached a rule: warn once per bar
@@ -568,7 +585,7 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
           : w.kind === 'floor'
             ? floorReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, floor: st.floor ?? t.entry })
             : rsiReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, rsi: w.rsi ?? EXIT.sellRsi });
-        await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true, barCloseT: w.closeT }));
+        await emit(cardAlert(`${t.pair}|${w.t}|${w.kind}Warn`, c, ref, { button: true, track: true, barCloseT: w.closeT }));
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
@@ -633,21 +650,31 @@ export async function checkChart(
     const warn = ew
       ? {
         entryWarn: { t: ew.t, closeT: ew.closeT, day: bkkDay(ew.t) },
-        warnAlert: cardAlert(`${w.pair}|${ew.t}|entryWarn`, entryReachedCard({ ...vo, barT: ew.t, closeT: ew.closeT, price: ew.price, buyBelow: ew.buyBelow, ch3d: ew.ch3d, ch24h: ew.ch24h, checks }), ref, { button: true, barCloseT: ew.closeT }),
+        warnAlert: cardAlert(`${w.pair}|${ew.t}|entryWarn`, entryReachedCard({ ...vo, barT: ew.t, closeT: ew.closeT, price: ew.price, buyBelow: ew.buyBelow, ch3d: ew.ch3d, ch24h: ew.ch24h, checks }), ref, { button: true, track: true, barCloseT: ew.closeT }),
       }
       : { entryWarn: null };
-    const noEntry: Alert[] = [];
+    // a warned bar that closed: its Entry reached is edited to ⚪ (v0.8.1, once per bar) — the day's signal → confirmed
+    // (the 🟩 Entry now card goes out on its own); closed above Buy below → struck through, "No entry." (`entryNo`)
+    const closedOut: Alert[] = [];
     for (const b of ch.recent ?? []) {
-      if (b.signal || b.buyBelow == null || !(b.close > b.buyBelow) || !(await wasSent(`${w.pair}|${b.t}|entryWarn`))) continue;
-      noEntry.push(cardAlert(`${w.pair}|${b.t}|entryNo`, noEntryCard({ ...vo, barT: b.t, price: b.close, buyBelow: b.buyBelow }), ref, { silent: true, barCloseT: b.t + 900 }));
+      const warnKey = `${w.pair}|${b.t}|entryWarn`;
+      if (!(await wasSent(warnKey))) continue;
+      const o = { ...vo, kind: 'entry' as const, barT: b.t, price: b.close, entry: null };
+      if (b.signal || (await wasSent(`${w.pair}|${b.t}|entry`))) {
+        closedOut.push(cardAlert(`${w.pair}|${b.t}|entryHeld`, closedOutCard({ ...o, held: true }), ref, { replaces: warnKey, fallback: false, barCloseT: b.t + 900 }));
+      } else if (b.buyBelow != null && b.close > b.buyBelow) {
+        closedOut.push(cardAlert(`${w.pair}|${b.t}|entryNo`, closedOutCard({ ...o, held: false }), ref, { replaces: warnKey, barCloseT: b.t + 900 }));
+      }
     }
-    if (!sig || !key) return { status, hot: !!ch.entry, ...state, ...warn, noEntry };
+    // one outcome per bar: a signal bar already closed out as "No entry" never gets the Entry now card
+    const decidedNo = sig != null && (await wasSent(`${w.pair}|${sig.t}|entryNo`));
+    if (!sig || !key || decidedNo) return { status, hot: !!ch.entry, ...state, ...warn, closedOut };
     return {
       status,
       hot: !!ch.entry,
       ...state,
       ...warn,
-      noEntry,
+      closedOut,
       setupKey: key,
       alert: cardAlert(
         `${w.pair}|${sig.t}|entry`,

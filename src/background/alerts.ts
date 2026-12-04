@@ -3,15 +3,17 @@
 //    other computers reach it through storage and are sent from there)
 //  - Chrome notifications, only when that switch is on (off by default)
 // Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
+// v0.8.1: a heads-up (`…Warn`) keeps where its Telegram message is; the close of its bar edits that message
+// (`replaces`) instead of sending a new one — a new silent message only when the edit fails or the chat changed.
 
-import { closedCard, enteredCard, pairLink, soldCard, type Card } from '../shared/alertText';
+import { closedCard, enteredCard, pairLink, soldCard, undoSoldCard, type Card } from '../shared/alertText';
 import { salesOf } from '../core/exits';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
 import { logError } from './errlog';
 import { KEYS, loadSettings, safeSet } from './storage';
-import { loadTelegram, sendsFromHere, sendTelegram, telegramReady } from './telegram';
+import { editTelegram, loadTelegram, sendsFromHere, sendTelegram, telegramReady, type SentRef } from './telegram';
 import { TRADE_PREFIX } from './trades';
 
 /** longer than the 1000 bars of 15m (~10.4 days) a held-trade scan looks back over, or old alerts come back (audit) */
@@ -30,13 +32,23 @@ export interface Alert {
   silent?: boolean;
   /** rule alerts: when their bar closes (unix s) — too old after a restore / new install / Send switched on → not sent */
   barCloseT?: number;
+  /** a heads-up: keep where its Telegram message is, so its bar's close can edit it */
+  track?: boolean;
+  /** the close of a warned bar: edit the message of this alert key (no Chrome notification) */
+  replaces?: string;
+  /** with `replaces`: send the card as a new silent message when the edit cannot be made (default true) */
+  fallback?: boolean;
 }
 
 /** an alert from a card */
-export const cardAlert = (key: string, c: Card, ref: PairRef | undefined, o: { button?: boolean; silent?: boolean; barCloseT?: number } = {}): Alert =>
+export const cardAlert = (
+  key: string, c: Card, ref: PairRef | undefined,
+  o: { button?: boolean; silent?: boolean; barCloseT?: number; track?: boolean; replaces?: string; fallback?: boolean } = {},
+): Alert =>
   ({
     key, text: c.text, html: c.html, ref, ...(o.button ? { button: true } : {}), ...(o.silent ? { silent: true } : {}),
-    ...(o.barCloseT != null ? { barCloseT: o.barCloseT } : {}),
+    ...(o.barCloseT != null ? { barCloseT: o.barCloseT } : {}), ...(o.track ? { track: true } : {}),
+    ...(o.replaces ? { replaces: o.replaces } : {}), ...(o.fallback === false ? { fallback: false } : {}),
   });
 
 /**
@@ -78,6 +90,26 @@ function claim(key: string, now: number): Promise<boolean> {
   });
 }
 
+/** where the heads-ups went (local, the sender only): alert key → message, kept 14 days like the sent keys */
+interface KeptRef extends SentRef {
+  at: number;
+}
+function keepRef(key: string, ref: SentRef, now: number): Promise<void> {
+  return locked(async () => {
+    const r = (await chrome.storage.local.get(KEYS.tgMessages))[KEYS.tgMessages];
+    const all = r && typeof r === 'object' ? (r as Record<string, KeptRef>) : {};
+    const out: Record<string, KeptRef> = {};
+    for (const [k, v] of Object.entries(all)) if (v && typeof v.at === 'number' && now - v.at < SENT_KEEP_MS) out[k] = v;
+    out[key] = { ...ref, at: now };
+    await safeSet({ [KEYS.tgMessages]: out });
+  });
+}
+async function keptRef(key: string): Promise<KeptRef | null> {
+  const r = (await chrome.storage.local.get(KEYS.tgMessages))[KEYS.tgMessages] as Record<string, KeptRef> | undefined;
+  const v = r?.[key];
+  return v && typeof v.messageId === 'number' && typeof v.chatId === 'string' ? v : null;
+}
+
 /** was this key already claimed (sent) on this computer? — the close of a warned bar looks it up */
 export async function wasSent(key: string): Promise<boolean> {
   const r = (await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent];
@@ -100,16 +132,33 @@ export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
   }
   const [title, ...rest] = a.text.split('\n');
   const settings = await loadSettings();
-  if (settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
+  // a closed-out heads-up asks for nothing: no Chrome notification
+  if (!a.replaces && settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
   if (await sendsFromHere()) {
     const cfg = await loadTelegram();
     if (telegramReady(cfg)) {
-      const msg = a.html ? { html: a.html, text: a.text } : a.text;
-      const opts = { buttonUrl: a.button && a.ref ? pairLink(a.ref.chain, a.ref.pair) : undefined, silent: a.silent };
-      await sendTelegram(msg, cfg, opts).catch(() => undefined); // logged (scrubbed) inside
+      const msg = a.html ? { html: a.html, text: a.text } : { html: escText(a.text), text: a.text };
+      if (a.replaces) await closeOut(a, msg, cfg);
+      else {
+        const opts = { buttonUrl: a.button && a.ref ? pairLink(a.ref.chain, a.ref.pair) : undefined, silent: a.silent };
+        const sent = await sendTelegram(a.html ? msg : a.text, cfg, opts).catch(() => null); // logged (scrubbed) inside
+        if (sent && a.track) await keepRef(a.key, sent, now);
+      }
     }
   }
   return true;
+}
+
+const escText = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** the heads-up's message edited in place; gone / too old / another chat → a new silent message without a button */
+async function closeOut(a: Alert, msg: Card, cfg: Awaited<ReturnType<typeof loadTelegram>>): Promise<void> {
+  const ref = await keptRef(a.replaces!);
+  if (ref && ref.chatId === cfg.chatId && (ref.threadId ?? null) === (cfg.threadId ?? null)) {
+    const ok = await editTelegram(ref, msg, cfg).then(() => true, () => false); // logged (scrubbed) inside
+    if (ok) return;
+  }
+  if (a.fallback !== false) await sendTelegram(msg, cfg, { silent: true }).catch(() => undefined);
 }
 
 // ---------- button presses, seen as storage changes (local now, synced later) ----------
@@ -132,6 +181,12 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
         const s = after.sold[n - 1];
         const { of } = salesOf(after.entry, after.sold.slice(0, n).map((x) => x.px));
         out.push(cardAlert(soldAlertKey(after, n, s?.t ?? 0), soldCard({ ...v, at: s?.t ?? Date.now(), n, of, px: s?.px ?? null, entry: after.entry }), ref, { silent: true }));
+      } else if (after.sold.length < before.sold.length) {
+        // Undo of a Sold 10% press (v0.8.1): one message per undone sale (its own time in the key)
+        const n = before.sold.length;
+        const s = before.sold[n - 1];
+        const { of } = salesOf(before.entry, before.sold.map((x) => x.px));
+        out.push(cardAlert(`${after.pair}|${after.id}|undo${n}|${s?.t ?? 0}`, undoSoldCard({ ...v, at: Date.now(), n, of, px: s?.px ?? null, entry: before.entry }), ref, { silent: true }));
       }
     }
     if (k === KEYS.history) {

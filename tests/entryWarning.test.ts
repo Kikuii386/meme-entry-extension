@@ -6,7 +6,7 @@
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/core/settings';
 import { analyzeChart, dropAt, entryWarning, NEAR_BUY } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
-import { entryReachedCard, noEntryCard } from '../src/shared/alertText';
+import { closedOutCard, entryReachedCard } from '../src/shared/alertText';
 import type { WatchItem } from '../src/shared/watch';
 import { watchGroups } from '../src/sidepanel/model';
 import { installChromeMock } from './chromeMock';
@@ -66,12 +66,12 @@ describe('cards', () => {
   const T = Date.UTC(2026, 11, 3, 5, 0) / 1000; // 12:00 Bangkok
   it('Entry reached: price, Buy below, 3d / 24h, decides at the close', () => {
     expect(entryReachedCard({ ...X, barT: T, closeT: T + 900, price: 0.00064, buyBelow: 0.00065, ch3d: -0.142, ch24h: -0.095 }).html).toBe(
-      '<b>Entry reached  FIONA/SOL</b>\n<blockquote>MC <b>$640K</b>\nBuy below $650K\n3d −14.2%   24h −9.5%</blockquote>\nDecides at the 12:15 close\nSolana   3 Dec, bar 12:00   #FIONA',
+      '<b>🟨 Entry reached  FIONA/SOL</b>\n<blockquote>MC <b>$640K</b>\nBuy below $650K\n3d −14.2%   24h −9.5%</blockquote>\nDecides at the 12:15 close\nSolana   3 Dec, bar 12:00   #FIONA',
     );
   });
-  it('No entry: closed above Buy below', () => {
-    expect(noEntryCard({ ...X, barT: T, price: 0.00066, buyBelow: 0.00065 }).html).toBe(
-      '<b>No entry  FIONA/SOL</b>\n<blockquote>MC <b>$660K</b>\nBuy below $650K</blockquote>\nClosed above Buy below\nSolana   3 Dec, bar 12:00   #FIONA',
+  it('No entry (v0.8.1: the Entry reached message edited to ⚪): closed above Buy below', () => {
+    expect(closedOutCard({ ...X, kind: 'entry', held: false, barT: T, price: 0.00066, entry: null }).html).toBe(
+      '<b>⚪ <s>Entry reached</s>  FIONA/SOL</b>\n<blockquote>Closed above Buy below · MC <b>$660K</b></blockquote>\nNo entry.\nSolana   3 Dec, bar 12:00   #FIONA',
     );
   });
 });
@@ -136,18 +136,18 @@ describe('scan: warning, then the close decides', () => {
   }
   const titles = (env: ReturnType<typeof installChromeMock>) => env.notifications.map((n) => n.title.split('  ')[0]);
 
-  it('warning, then a close above Buy below → silent No entry (no Entry); one warning per pair per day', async () => {
+  it('warning, then a close above Buy below → No entry decided (no Entry, no new notification); one warning per pair per day', async () => {
     const { next } = run(0.95);
     const { env, wl } = await setup();
     await wl.scan();
-    expect(titles(env)).toEqual(['Entry reached']);
+    expect(titles(env)).toEqual(['🟨 Entry reached']);
     const [w] = await wl.getList();
     expect(w.entryWarn).toMatchObject({ closeT: expect.any(Number) });
     await wl.scan(); // same bar: not twice
-    expect(titles(env)).toEqual(['Entry reached']);
+    expect(titles(env)).toEqual(['🟨 Entry reached']);
     await next();
     await wl.scan();
-    expect(titles(env)).toEqual(['Entry reached', 'No entry']);
+    expect(titles(env)).toEqual(['🟨 Entry reached']); // ⚪ is an edit of the Telegram message, no Chrome notification
     const sent = (await chrome.storage.local.get('alertSent')).alertSent as Record<string, number>;
     expect(Object.keys(sent).some((k) => k.endsWith('|entryNo'))).toBe(true);
   }, 20_000);
@@ -158,7 +158,7 @@ describe('scan: warning, then the close decides', () => {
     await wl.scan();
     await next();
     await wl.scan();
-    expect(titles(env)).toEqual(['Entry reached', 'Entry']);
+    expect(titles(env)).toEqual(['🟨 Entry reached', '🟩 Entry now']);
   }, 20_000);
 
   it('switched off → no warning (the Entry card still comes)', async () => {
@@ -169,7 +169,7 @@ describe('scan: warning, then the close decides', () => {
     expect(titles(env)).toEqual([]);
     await next();
     await wl.scan();
-    expect(titles(env)).toEqual(['Entry']);
+    expect(titles(env)).toEqual(['🟩 Entry now']);
   }, 20_000);
 });
 

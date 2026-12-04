@@ -2,12 +2,13 @@
 // v0.4.3 cards: parse_mode HTML (values escaped in alertText.ts), an "Open on Dexscreener" button on
 // signal alerts, press confirmations sent silently; if Telegram refuses the HTML ("can't parse
 // entities"), the same message is sent once more as plain text.
+// v0.8.1: sendMessage returns the message id; a heads-up is edited (editMessageText) when its bar closes.
 // The bot token is a secret: it is never written to the error log, the diagnostics or a report —
 // every error message is scrubbed of it before it is stored.
 
 import { KEYS, safeSet } from './storage';
 import { errMsg, postJSON, withRetry } from './http';
-import type { Card } from '../shared/alertText';
+import { sampleCards, type Card } from '../shared/alertText';
 import { logError } from './errlog';
 import { RateQueue } from './queue';
 
@@ -101,30 +102,93 @@ export function telegramBody(c: TelegramConfig, msg: string | Card, o: SendOpts 
   };
 }
 
-const htmlRefused = (e: unknown) => /can't parse entities/i.test(errMsg(e));
+/** where a sent message is: what an edit needs (kept per alert key, alerts.ts) */
+export interface SentRef {
+  messageId: number;
+  chatId: string;
+  threadId: number | null;
+}
 
-/**
- * Send one message (a card as HTML, or plain text). Throws a scrubbed error after the retries; the failure
- * is logged locally. HTML that Telegram cannot parse is re-sent once as the card's plain text.
- */
-export async function sendTelegram(msg: string | Card, cfg?: TelegramConfig, o: SendOpts = {}): Promise<void> {
-  const c = cfg ?? (await loadTelegram());
+/** Pure: the editMessageText body — the card replaces the text, the button is removed (an empty keyboard). */
+export function telegramEditBody(ref: SentRef, msg: Card, html = true): Record<string, unknown> {
+  return {
+    chat_id: ref.chatId,
+    message_id: ref.messageId,
+    text: html ? msg.html : msg.text,
+    ...(html ? { parse_mode: 'HTML' } : {}),
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: [] },
+  };
+}
+
+const htmlRefused = (e: unknown) => /can't parse entities/i.test(errMsg(e));
+/** the same text again is not an error for us */
+const notModified = (e: unknown) => /message is not modified/i.test(errMsg(e));
+const messageId = (r: unknown): number | null => {
+  const id = (r as { result?: { message_id?: unknown } } | null)?.result?.message_id;
+  return typeof id === 'number' && Number.isInteger(id) ? id : null;
+};
+
+/** one Bot API call (HTML, then once as plain text if Telegram refuses the HTML); errors are scrubbed, logged and thrown */
+async function call(c: TelegramConfig, method: string, body: (html: boolean) => Record<string, unknown>, plainOk: boolean): Promise<unknown> {
   if (!telegramReady(c)) throw new Error('ยังไม่ได้ตั้ง Bot token / Chat ID');
-  const url = `https://api.telegram.org/bot${c.token}/sendMessage`;
-  const post = (html: boolean) => withRetry(() => queue.run(() => postJSON(url, telegramBody(c, msg, o, html)), 'high'));
+  const url = `https://api.telegram.org/bot${c.token}/${method}`;
+  const post = (html: boolean) => withRetry(() => queue.run(() => postJSON(url, body(html)), 'high'));
   try {
+    let r: unknown;
     try {
-      await post(true);
+      r = await post(true);
     } catch (e) {
-      if (typeof msg === 'string' || !htmlRefused(e)) throw e;
+      if (!plainOk || !htmlRefused(e)) throw e;
       void logError('Telegram', scrub(`HTML refused, sent as plain text: ${errMsg(e)}`, c.token));
-      await post(false);
+      r = await post(false);
     }
     await setStatus({ lastOkAt: Date.now() });
+    return r;
   } catch (e) {
     const msg = scrub(errMsg(e), c.token);
     await setStatus({ lastError: msg, lastErrorAt: Date.now() }).catch(() => undefined);
     void logError('Telegram', msg);
     throw new Error(msg);
   }
+}
+
+/**
+ * Send one message (a card as HTML, or plain text). Throws a scrubbed error after the retries; the failure
+ * is logged locally. HTML that Telegram cannot parse is re-sent once as the card's plain text.
+ * Returns where the message is (null when Telegram did not say).
+ */
+export async function sendTelegram(msg: string | Card, cfg?: TelegramConfig, o: SendOpts = {}): Promise<SentRef | null> {
+  const c = cfg ?? (await loadTelegram());
+  const r = await call(c, 'sendMessage', (html) => telegramBody(c, msg, o, html), typeof msg !== 'string');
+  const id = messageId(r);
+  return id == null ? null : { messageId: id, chatId: c.chatId, threadId: c.threadId };
+}
+
+/** Replace a sent message with `msg` and remove its button (v0.8.1). Throws when Telegram refuses (gone, too old). */
+export async function editTelegram(ref: SentRef, msg: Card, cfg?: TelegramConfig): Promise<void> {
+  const c = cfg ?? (await loadTelegram());
+  try {
+    await call(c, 'editMessageText', (html) => telegramEditBody(ref, msg, html), true);
+  } catch (e) {
+    if (!notModified(e)) throw e;
+  }
+}
+
+export const SAMPLE_EDIT_AFTER_MS = 10_000;
+/**
+ * Settings → Telegram → Send sample alerts (v0.8.1), from any computer with the token: 🟨 heads-up, edited to ⚪
+ * after 10 s, then 🟥 Sell 10% now, 🟩 Entry now, ☑️ You sold 1/10 — 4 messages and 1 edit.
+ */
+export async function sendSamples(cfg?: TelegramConfig, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<void> {
+  const c = cfg ?? (await loadTelegram());
+  const s = sampleCards();
+  const buttonUrl = 'https://dexscreener.com/';
+  const heads = await sendTelegram(s.heads, c, { buttonUrl });
+  await sleep(SAMPLE_EDIT_AFTER_MS);
+  if (heads) await editTelegram(heads, s.closed, c).catch(() => sendTelegram(s.closed, c, { silent: true }));
+  else await sendTelegram(s.closed, c, { silent: true });
+  await sendTelegram(s.sell, c, { buttonUrl });
+  await sendTelegram(s.entry, c, { buttonUrl });
+  await sendTelegram(s.sold, c, { silent: true });
 }
