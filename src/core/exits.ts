@@ -2,8 +2,8 @@
 // While the capital is not back all 10 are for sale; once it is back, 9 — the last 10% is kept. Every exit is decided
 // at the 15m close:
 //   Sell 10%    a closed bar with RSI(14, Wilder) ≥ 80, close > entry and real trades (v > 0) — one sale per
-//               such bar, every part (the 10th too) is sold this way (RSI is computed on the filled series; a
-//               filled bar is never the signal)
+//               such bar, every part (the 10th too) is sold this way. RSI like the chart (v0.8.0): rsiTraded, on
+//               the bars with trades only — a filled bar (no trades) is never the signal and never moves RSI
 //   Floor       at least one part sold and a closed bar ≤ floor → Sell All
 //               floor = entry + (first sale − entry) / 2 — half of the first gain, never below entry;
 //               set once at the first sale and never moved by later sales (owner, 30 Nov)

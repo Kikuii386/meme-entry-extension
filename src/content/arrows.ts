@@ -18,7 +18,7 @@
 import { aggregate, resolutionSec } from '../core/chartData';
 import { sanitizeCandles } from '../core/candles';
 import { exitEvents, RSI_WARMUP_BARS, rsiSellBars, type HeldTrade } from '../core/exits';
-import { rsiArr } from '../core/indicators';
+import { rsiTraded } from '../core/indicators';
 import { ENTRY, STRATEGY_TF_SEC } from '../core/settings';
 import { daySignals } from '../core/strategy';
 import type { Candle } from '../core/types';
@@ -71,7 +71,7 @@ export function computeArrows(raw: readonly Candle[]): ArrowCache {
   if (lastClosed < 0) return out;
   const t = cs.map((x) => x.t), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
   for (const i of daySignals(t, c, lastClosed, ENTRY, v)) out.e[String(t[i])] = cs[i].l;
-  for (const i of rsiSellBars(rsiArr(c, 14), lastClosed, RSI_WARMUP_BARS, v)) out.s[String(t[i])] = cs[i].h;
+  for (const i of rsiSellBars(rsiTraded(cs), lastClosed, RSI_WARMUP_BARS, v)) out.s[String(t[i])] = cs[i].h;
   return out;
 }
 
@@ -91,7 +91,7 @@ export function heldMarks(raw: readonly Candle[], t: HeldTrade, stopFrac: number
   const sales: Record<string, number> = {};
   const from = barAt(cs.map((x) => x.t), t.entryT) ?? t.entryT;
   if (cs.length < 2) return { from, sales };
-  const rsi = rsiArr(cs.map((x) => x.c), 14);
+  const rsi = rsiTraded(cs);
   for (const ev of exitEvents(cs, rsi, t, stopFrac, RSI_WARMUP_BARS)) {
     const bar = ev.kind === 'sell1' ? cs.find((x) => x.t === ev.t) : undefined;
     if (bar) sales[String(ev.t)] = bar.h;

@@ -9,7 +9,7 @@ import { TOGGLE_ROWS } from '../src/content/overlay';
 import { MIN_TRADES, netReturn, runBacktest, type BtConfig } from '../src/core/backtest';
 import { decide } from '../src/core/decide';
 import { EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, salesOf, simulateExits, WARN_WORD } from '../src/core/exits';
-import { rsiArr } from '../src/core/indicators';
+import { rsiArr, rsiTraded } from '../src/core/indicators';
 import { pickPool } from '../src/core/pool';
 import { safetyChecks } from '../src/core/safety';
 import { DEFAULT_SETTINGS, ENTRY, normalizeSettings, STOP_PCT } from '../src/core/settings';
@@ -48,6 +48,37 @@ describe('rule: exit constants', () => {
     expect(normalizeSettings({ stopPct: 'x' }).stopPct).toBe(50);
     const keys = Object.keys(normalizeSettings({ strategy: { ladder: [], trailAtrMult: 3 }, tf: '5m' }));
     expect(keys.sort()).toEqual(['chromeNotify', 'costPerLegPct', 'displayUnit', 'earlyEntry', 'earlyRsi', 'latencyBars', 'overlay', 'scanIntervalMin', 'stopPct', 'theme']);
+  });
+});
+
+describe('rule: RSI(14) for the sale rule = RSI like the chart, on the bars with trades only (owner, 4 Dec, v0.8.0)', () => {
+  // 131 traded bars (+2 / −0.7 from 100, last close 184.5), 12 empty 15m slots, then a bar closing 187.5:
+  // chart RSI 76.68 (shown 77) → no sale; on the filled series (before v0.8.0) the same bar read 80.77 and sold
+  const closes = [100];
+  for (let i = 0; i < 130; i++) closes.push(closes[closes.length - 1] + (i % 2 ? -0.7 : 2));
+  const up = closes[130] + 3;
+  const B = 900;
+  const traded = [...closes, up, up].map((c, i) => ({ t: BKK_T0 + (i <= 130 ? i : i + 12) * B, o: c, h: c, l: c, c, v: 10 }));
+  const filled: { t: number; o: number; h: number; l: number; c: number; v: number }[] = [];
+  for (const x of traded) {
+    const p = filled[filled.length - 1];
+    if (p) for (let t = p.t + B; t < x.t; t += B) filled.push({ ...p, t, v: 0 });
+    filled.push(x);
+  }
+  const j = 131 + 12;
+  it('a gap then a move: RSI = RSI of the traded closes alone; filled bars carry the last traded RSI', () => {
+    const r = rsiTraded(filled);
+    expect(filled[j].c).toBe(up);
+    expect(r[j]).toBe(rsiArr(traded.map((x) => x.c), 14)[131]);
+    expect(r[j]!.toFixed(2)).toBe('76.68');
+    expect(rsiArr(filled.map((x) => x.c), 14)[j]!.toFixed(2)).toBe('80.77');
+    for (let i = j - 12; i < j; i++) expect([filled[i].v, r[i]]).toEqual([0, r[j - 13]]);
+  });
+  it('entry 100: the bar closing 187.5 at chart RSI 77 is not a sale (live and backtest)', () => {
+    const r = rsiTraded(filled);
+    expect(exitEvents(filled, r, { entry: 100, entryT: BKK_T0 + 60, soldT: [] }, 0.5).some((e) => e.t === filled[j].t)).toBe(false);
+    const bars = { o: filled.map((x) => x.o), c: filled.map((x) => x.c), v: filled.map((x) => x.v) };
+    expect(simulateExits(bars, r, j - 1, closes[130], 0.5, filled.length - 2).legs.some((l) => l.reason === 'sell')).toBe(false);
   });
 });
 

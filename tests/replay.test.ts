@@ -7,7 +7,7 @@ import { chart15m, computeArrows } from '../src/content/arrows';
 import { sanitizeCandles } from '../src/core/candles';
 import { candlesFromChart } from '../src/core/chartData';
 import { rsiSellBars } from '../src/core/exits';
-import { rsiArr } from '../src/core/indicators';
+import { rsiTraded } from '../src/core/indicators';
 import { analyzeChart, daySignals } from '../src/core/strategy';
 import type { DexPair } from '../src/core/types';
 import { B, backtestLog, CFG, liveEntries, liveTrade, loadFx } from './replay';
@@ -103,7 +103,7 @@ describe('chart path (sanitised) = GeckoTerminal path on the same bars', () => {
     // arrows from the chart's own bars vs the GT signals on the same window
     const s = sanitizeCandles(raw.slice(-1000), B).candles;
     const sig = daySignals(s.map((x) => x.t), s.map((x) => x.c), s.length - 2, undefined, s.map((x) => x.v)).map((i) => String(s[i].t));
-    const sells = rsiSellBars(rsiArr(s.map((x) => x.c), 14), s.length - 2, 100, s.map((x) => x.v)).map((i) => String(s[i].t));
+    const sells = rsiSellBars(rsiTraded(s), s.length - 2, 100, s.map((x) => x.v)).map((i) => String(s[i].t));
     const arrows = computeArrows(chart15m('15', mc.slice(-1000)) ?? []);
     expect(Object.keys(arrows.e)).toEqual(sig);
     expect(Object.keys(arrows.s)).toEqual(sells);

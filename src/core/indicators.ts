@@ -19,7 +19,7 @@ export function emaArr(src: number[], p: number): Series {
   return out;
 }
 
-/** Wilder RSI. */
+/** Wilder RSI on every value given. The rules read rsiTraded (RSI like the chart), never this directly. */
 export function rsiArr(c: number[], p = 14): Series {
   const out: Series = new Array(c.length).fill(null);
   if (c.length <= p) return out;
@@ -38,6 +38,30 @@ export function rsiArr(c: number[], p = 14): Series {
     g = (g * (p - 1) + Math.max(d, 0)) / p;
     l = (l * (p - 1) + Math.max(-d, 0)) / p;
     out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  }
+  return out;
+}
+
+/**
+ * RSI(14) like the chart (owner, 4 Dec, v0.8.0) — the only RSI the rules read (sale rule, live and backtest, card,
+ * Telegram, chart marks). Wilder RSI on the bars with trades only (v > 0), the bars the TradingView chart shows,
+ * mapped back to their bar times. A filled bar (v = 0, a 15m slot without trades added by sanitizeCandles /
+ * liveSeries) carries the RSI of the last traded bar before it; it is never a sale bar (isSellBar needs v > 0).
+ * Warm-up = p traded bars: the first RSI is on the (p + 1)th traded bar.
+ * Example: 131 traded bars, 12 empty slots, then a bar closing +3: chart RSI 77.05; on the filled series 81.05.
+ */
+export function rsiTraded(cs: readonly { c: number; v: number }[], p = 14): Series {
+  const idx: number[] = [];
+  cs.forEach((x, i) => {
+    if (x.v > 0) idx.push(i);
+  });
+  const sub = rsiArr(idx.map((i) => cs[i].c), p);
+  const out: Series = new Array(cs.length).fill(null);
+  let k = 0;
+  let last: number | null = null;
+  for (let i = 0; i < cs.length; i++) {
+    if (k < idx.length && idx[k] === i) last = sub[k++];
+    out[i] = last;
   }
   return out;
 }

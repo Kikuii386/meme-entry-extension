@@ -16,7 +16,7 @@ import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { liveSeries } from '../core/candles';
 import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup } from '../core/exits';
 import type { HoldState } from '../shared/messages';
-import { rsiArr } from '../core/indicators';
+import { rsiTraded } from '../core/indicators';
 import {
   CANDLES_LINE, entryCard, entryReachedCard, floorReachedCard, noEntryCard, keepHoldingCard, rsiNoSaleCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
@@ -526,7 +526,7 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
       const warmup = liveWarmup(value.length < GT_PAGE);
       const cs = liveSeries(value, 900, at / 1000); // a newest bar that closed before the read is a closed bar
       if (cs.length < 2) continue;
-      const rsi = rsiArr(cs.map((x) => x.c), 14);
+      const rsi = rsiTraded(cs);
       const ref = { chain: t.chain, pair: t.pair };
       // what the popup's Holding tab shows: the pending rule and the price for "if closed now"
       const held = toHeld(t);

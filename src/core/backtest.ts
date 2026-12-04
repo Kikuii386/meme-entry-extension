@@ -14,7 +14,7 @@
 
 import { sanitizeCandles } from './candles';
 import { simulateExits, type ExitReason, type Leg } from './exits';
-import { mean, rsiArr } from './indicators';
+import { mean, rsiTraded } from './indicators';
 import { ENTRY } from './settings';
 import { bkkDay, bkkDayStart, canSignal, daySignals, isThin, THIN } from './strategy';
 import type { Candle } from './types';
@@ -224,7 +224,7 @@ export function runBacktest(raw: Candle[], cfg: BtConfig): BacktestReport {
   const n = cs.length;
   const c = cfg.costPerLegFrac;
   const bars: Bars = { t: cs.map((x) => x.t), o: cs.map((x) => x.o), c: cs.map((x) => x.c), v: cs.map((x) => x.v) };
-  const rsi = rsiArr(bars.c, 14);
+  const rsi = rsiTraded(cs);
   const signals = daySignals(bars.t, bars.c, n - 2, ENTRY, bars.v);
   const main = tradesFor(bars, rsi, signals, cfg);
   const results: BtResult[] = [
