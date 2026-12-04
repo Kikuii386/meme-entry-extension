@@ -1,5 +1,5 @@
 import { extendToRead, sanitizeCandles, type CandleQuality } from './candles';
-import { atrArr, emaArr, rsiArr, vwapArr, type Series } from './indicators';
+import { atrArr, emaArr, rsiTraded, vwapArr, type Series } from './indicators';
 import { ENTRY, STRATEGY_TF_SEC, type EntryParams } from './settings';
 import type { Candle } from './types';
 
@@ -62,7 +62,7 @@ export interface Indicators {
 export function computeIndicators(cs: Candle[]): Indicators {
   const t = cs.map((x) => x.t), o = cs.map((x) => x.o), h = cs.map((x) => x.h);
   const l = cs.map((x) => x.l), c = cs.map((x) => x.c), v = cs.map((x) => x.v);
-  return { t, o, h, l, c, v, e9: emaArr(c, 9), e20: emaArr(c, 20), vw: vwapArr(h, l, c, v), rsi: rsiArr(c, 14), atr: atrArr(h, l, c, 14) };
+  return { t, o, h, l, c, v, e9: emaArr(c, 9), e20: emaArr(c, 20), vw: vwapArr(h, l, c, v), rsi: rsiTraded(cs), atr: atrArr(h, l, c, 14) };
 }
 
 export interface DropCheck {
@@ -259,7 +259,7 @@ export function analyzeChart(raw: Candle[], opt: AnalyzeOptions = {}): ChartAnal
     entry: drop.hit && canSignal(v, i),
     thin,
     noTradeShare: noTradeShare(v, i),
-    rsi: rsiArr(c, 14)[i],
+    rsi: rsiTraded(cs)[i],
     todaySignal,
     entryWarning: entryWarning(cs),
     recent: [i - 2, i - 1, i].filter((j) => j >= 0).map((j) => ({ t: t[j], close: c[j], buyBelow: dropAt(c, j)?.buyBelow ?? null, signal: sigs.includes(j) })),

@@ -6,7 +6,7 @@ import { BT_MAX_BARS, runBacktest, type BtConfig } from '../src/core/backtest';
 import { candlesFromGt } from '../src/core/candles';
 import { liveSeries, sanitizeCandles } from '../src/core/candles';
 import { exitEvents, exitStatus, floorPrice, liveWarmup, salesOf, type HeldTrade } from '../src/core/exits';
-import { rsiArr } from '../src/core/indicators';
+import { rsiTraded } from '../src/core/indicators';
 import { analyzeChart, bkkDay } from '../src/core/strategy';
 import type { Candle } from '../src/core/types';
 import { fixture } from './helpers';
@@ -94,7 +94,7 @@ export function liveTrade(
     const view = liveView(raw, now + READ, window);
     const cs = liveSeries(view, B, now + READ); // as scanHoldings
     if (cs.length < 2) continue;
-    const rsi = rsiArr(cs.map((x) => x.c), 14);
+    const rsi = rsiTraded(cs);
     const warmup = liveWarmup(view.length < 1000); // as scanHoldings: a full page is a cut window
     const evs = exitEvents(cs, rsi, held, stopFrac, warmup);
     let done = false;

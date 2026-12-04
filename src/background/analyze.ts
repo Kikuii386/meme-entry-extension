@@ -8,7 +8,7 @@ import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } fro
 import { analyzeChart, type ChartAnalysis } from '../core/strategy';
 import { liveSeries } from '../core/candles';
 import { exitStatus, liveWarmup, RSI_WARMUP_BARS, type ExitStatus } from '../core/exits';
-import { rsiArr } from '../core/indicators';
+import { rsiTraded } from '../core/indicators';
 import { toHeld, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
 import { fetchCandles, loadPoolContext } from './api';
@@ -126,7 +126,7 @@ export async function runFull(
     // data that starts at the pool's first bar needs no RSI warm-up; a cut window (GT page, loaded chart) does
     const created = ctx.pair.pairCreatedAt ? ctx.pair.pairCreatedAt / 1000 : null;
     const fromStart = created != null && clean[0].t <= created + RSI_WARMUP_BARS * 900; // the first trade may come later
-    exit = exitStatus(clean, rsiArr(clean.map((x) => x.c), 14), toHeld(held), stopFrac, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(fromStart) });
+    exit = exitStatus(clean, rsiTraded(clean), toHeld(held), stopFrac, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(fromStart) });
   }
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
