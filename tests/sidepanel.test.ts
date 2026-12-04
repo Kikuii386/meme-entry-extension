@@ -546,7 +546,7 @@ describe('shell (spec §4)', () => {
     expect(sh.root.querySelector('.tab[aria-selected="true"]')!.textContent).toBe('Watching 0');
     expect(sh.root.querySelector('.tg')!.textContent).toBe('Telegram off');
     expect(sh.root.querySelector('button.icon')!.getAttribute('aria-label')).toBe('Switch theme');
-    expect(sh.root.querySelector('footer')!.textContent).toMatch(/^Last scan \d{2}:\d{2}Stop 45%$/);
+    expect(sh.root.querySelector('footer')!.textContent).toMatch(/^Last scan \d{2}:\d{2}Scan nowStop 45%$/);
     S.tg = { ...S.tg, sendFromHere: true };
     sh.update();
     expect(sh.root.querySelector('.tg')!.textContent).toBe('Telegram on');

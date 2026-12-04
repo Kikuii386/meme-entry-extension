@@ -1,10 +1,7 @@
 // @vitest-environment happy-dom
 // Signal arrows stay where they are (v0.3 spec §6 "ลูกศรต้องอยู่กับที่"): closed bars only, tied to the
-// chart's own bar times, cached per pair + unit + bar time + kind, drawn as a diff.
-import {
-  arrowShapes, ARROW_CACHE_DAYS, barAt, cacheKey, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, mergeArrows, normalizeCache, normalizeToggles,
-  type ArrowCache,
-} from '../src/content/arrows';
+// chart's own bar times, drawn as a diff; since v0.7.5 recomputed from the chart's current bars on every draw.
+import { arrowShapes, barAt, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, normalizeToggles } from '../src/content/arrows';
 import { aggregate } from '../src/core/chartData';
 import { RSI_WARMUP_BARS } from '../src/core/exits';
 import { createAgent } from '../src/page/agent';
@@ -81,22 +78,6 @@ describe('arrow colors', () => {
   });
 });
 
-describe('the cache (rule 4)', () => {
-  it('per pair + chart unit', () => {
-    expect(cacheKey('AbC', 'mcap-usd')).toBe('arrows:abc:mcap-usd');
-  });
-  it('cached arrows are never recomputed; only new bar times are added; older than 30 days are dropped', () => {
-    const cache: ArrowCache = { e: { 1000: 5 }, s: {} };
-    const merged = mergeArrows(cache, { e: { 1000: 9, 2000: 6 }, s: { 3000: 7 } }, 3000);
-    expect(merged).toEqual({ e: { 1000: 5, 2000: 6 }, s: { 3000: 7 } });
-    const later = mergeArrows(merged, emptyCache(), 1000 + ARROW_CACHE_DAYS * 86400 + 1);
-    expect(later.e).toEqual({ 2000: 6 });
-  });
-  it('a stored cache is cleaned', () => {
-    expect(normalizeCache({ e: { 12: 3, x: 1, 13: -1 }, s: 'bad' })).toEqual({ e: { 12: 3 }, s: {} });
-  });
-});
-
 describe('rule 6: the arrows stay put — older bars ×3, TF away and back, 3 updates', () => {
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).tradingViewApi;
@@ -108,12 +89,13 @@ describe('rule 6: the arrows stay put — older bars ×3, TF away and back, 3 up
     Object.assign(window, { tradingViewApi: { activeChart: () => chart } });
     const agent = createAgent(window as Window & typeof globalThis);
     const all = swingSeries(3600);
-    let cache = emptyCache();
+    let marks = emptyCache();
     const keyed = new Map<string, string>(); // our key → entity id (read back from what the agent drew)
     const step = async (resolution: string, bars: number[][], nowSec: number) => {
       const cs = chart15m(resolution, bars);
-      if (cs) cache = mergeArrows(cache, computeArrows(cs), nowSec);
-      const shapes = arrowShapes(cache, ON, cs ? { from: cs[0].t, to: cs[cs.length - 2].t } : null);
+      marks = cs ? computeArrows(cs) : emptyCache(); // recomputed from this draw's bars (v0.7.5)
+      void nowSec;
+      const shapes = arrowShapes(marks, ON, cs ? { from: cs[0].t, to: cs[cs.length - 2].t } : null);
       await agent.handle({ op: 'sync', shapes });
       keyed.clear();
       for (const s of shapes) {
@@ -130,7 +112,6 @@ describe('rule 6: the arrows stay put — older bars ×3, TF away and back, 3 up
     const first = await step('15', view(), nowOf());
     expect(first.length).toBeGreaterThan(5);
     const start = snapshot();
-    const startCache = structuredClone(cache);
 
     for (let k = 0; k < 3; k++) {
       from -= 200; // scrolled back: older bars loaded
@@ -147,8 +128,6 @@ describe('rule 6: the arrows stay put — older bars ×3, TF away and back, 3 up
 
     const end = snapshot();
     for (const [key, v] of start) expect(end.get(key), key).toEqual(v);
-    // cached values were never rewritten
-    for (const kind of ['e', 's'] as const) for (const [t, px] of Object.entries(startCache[kind])) expect(cache[kind][t]).toBe(px);
     // the updates did not redraw anything that was already there (diff, not clear + redraw)
     for (const [key, id] of ids) expect(keyed.get(key)).toBe(id);
     agent.stop();

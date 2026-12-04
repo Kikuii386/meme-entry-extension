@@ -66,6 +66,8 @@ export interface WlMeta {
   chartPtr: number;
   lastScan: number | null;
   scanning: boolean;
+  /** ms when the running scan started (stuck check for Scan now, v0.7.5) */
+  scanStartedAt: number | null;
   scanStatus: string;
   bulk: BulkProgress | null;
 }
@@ -160,7 +162,7 @@ const isInput = (x: unknown): x is ParsedInput => {
   return !!r && typeof r.addr === 'string' && (r.type === 'token' || (r.type === 'pair' && typeof r.chain === 'string'));
 };
 
-export const DEFAULT_META: WlMeta = { chartPtr: 0, lastScan: null, scanning: false, scanStatus: '', bulk: null };
+export const DEFAULT_META: WlMeta = { chartPtr: 0, lastScan: null, scanning: false, scanStartedAt: null, scanStatus: '', bulk: null };
 
 export function normalizeMeta(x: unknown): WlMeta {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
@@ -170,6 +172,7 @@ export function normalizeMeta(x: unknown): WlMeta {
     chartPtr: n(r.chartPtr),
     lastScan: fin(r.lastScan),
     scanning: r.scanning === true,
+    scanStartedAt: fin(r.scanStartedAt),
     scanStatus: s(r.scanStatus),
     bulk: b
       ? {

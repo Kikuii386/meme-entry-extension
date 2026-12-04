@@ -2,14 +2,15 @@
 //  1. closed bars only
 //  2. tied to the bar's open time, taken from the chart's own bars (no guessed time offset)
 //  3. no simulation that carries a position: a day's entry depends only on that day and the 3 days before
-//  4. arrows already produced are cached per pair + chart unit + bar time + kind and never recomputed;
-//     more bars only add new arrows
+//  4. recomputed from the chart's current 15m bars on every draw (v0.7.5, owner 4 Dec): the old permanent cache kept
+//     marks computed once from other data (GeckoTerminal before the chart loaded, older rules) forever. No chart bars
+//     → no marks; never from GeckoTerminal bars.
 //  5. drawn as a diff (src/page/agent.ts): nothing is cleared and redrawn on an update
 // Sale marks, three kinds (owner, 4 Dec, v0.7.4):
-//  1. not held: RSI ≥ 80 bars with trades, muted, behind the Sell switch (cached, rule 4)
+//  1. not held: RSI ≥ 80 bars with trades, muted, behind the Sell switch
 //  2. held: the bars the held trade's exit rules said "Sell 10%" (exitEvents, the same as the card and Telegram), wait
-//     color, always shown, recomputed on every draw (they depend on the presses, so not cached)
-//  3. the Sold presses (pressArrows in model.ts), always shown
+//     color, always shown
+//  3. the owner's presses (pressArrows in model.ts, --text since v0.7.5), always shown
 //  On a held pair kind 1 stops at the entry bar.
 // Ratios (−13% / −9%) and RSI do not depend on the unit, so the chart's own values (price or market
 // cap) are used as they are, and the arrow prices are already in the chart's unit.
@@ -25,7 +26,7 @@ import type { ShapeSpec } from '../shared/pageProtocol';
 import { TOKENS } from './tokens';
 
 export type ArrowKind = 'e' | 's';
-/** bar open time (unix s) → price in the chart unit */
+/** signal marks of the current bars: bar open time (unix s) → price in the chart unit */
 export interface ArrowCache {
   e: Record<string, number>;
   s: Record<string, number>;
@@ -41,25 +42,11 @@ export interface ArrowToggles {
 /** all off by default (v0.3 spec §6) */
 export const DEFAULT_TOGGLES: ArrowToggles = { entry: false, sell: false, closed: false };
 export const TOGGLES_KEY = 'arrowToggles';
-/** cached arrows older than this are dropped (v0.3 spec §8) */
-export const ARROW_CACHE_DAYS = 30;
-
-export const cacheKey = (pair: string, unit: string) => `arrows:${pair.toLowerCase()}:${unit}`;
 export const emptyCache = (): ArrowCache => ({ e: {}, s: {} });
 
 export function normalizeToggles(x: unknown): ArrowToggles {
   const r = (x && typeof x === 'object' ? x : {}) as Partial<ArrowToggles>;
   return { entry: r.entry === true, sell: r.sell === true, closed: r.closed === true };
-}
-
-export function normalizeCache(x: unknown): ArrowCache {
-  const r = (x && typeof x === 'object' ? x : {}) as Partial<ArrowCache>;
-  const clean = (m: unknown) => {
-    const out: Record<string, number> = {};
-    if (m && typeof m === 'object') for (const [k, v] of Object.entries(m)) if (/^\d+$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
-    return out;
-  };
-  return { e: clean(r.e), s: clean(r.s) };
 }
 
 /** The chart's bars as 15m candles in the chart unit, or null when the chart is coarser than 15m (no signal arrows then). */
@@ -120,36 +107,22 @@ export const scaleHeld = (t: HeldTrade, f: number): HeldTrade => ({
   ...(t.firstSalePx != null ? { firstSalePx: t.firstSalePx * f } : {}),
 });
 
-/** Rule 4: cached arrows stay exactly as they are; only bar times not seen yet are added. Old ones are pruned. */
-export function mergeArrows(cache: ArrowCache, fresh: ArrowCache, nowSec: number): ArrowCache {
-  const cutoff = nowSec - ARROW_CACHE_DAYS * 86400;
-  const out = emptyCache();
-  for (const kind of ['e', 's'] as const) {
-    for (const [k, v] of Object.entries(cache[kind])) if (Number(k) >= cutoff) out[kind][k] = v;
-    for (const [k, v] of Object.entries(fresh[kind])) if (Number(k) >= cutoff && !(k in out[kind])) out[kind][k] = v;
-  }
-  return out;
-}
-
-export const sameCache = (a: ArrowCache, b: ArrowCache) =>
-  (['e', 's'] as const).every((k) => Object.keys(a[k]).length === Object.keys(b[k]).length && Object.entries(a[k]).every(([t, v]) => b[k][t] === v));
-
 /**
  * Shapes for the switched-on arrows and the held trade's rule sales, limited to the bar range the chart has loaded
  * (keys are stable: `e:<time>` / `s:<time>` / `r:<time>`). Nothing at all on a chart coarser than 15m.
  */
-export function arrowShapes(cache: ArrowCache, toggles: ArrowToggles, range: { from: number; to: number } | null, held: HeldMarks | null = null): ShapeSpec[] {
+export function arrowShapes(marks: ArrowCache, toggles: ArrowToggles, range: { from: number; to: number } | null, held: HeldMarks | null = null): ShapeSpec[] {
   if (!range) return [];
   const out: ShapeSpec[] = [];
   const inRange = (t: number) => t >= range.from && t <= range.to;
   if (toggles.entry) {
-    for (const [k, px] of Object.entries(cache.e)) {
+    for (const [k, px] of Object.entries(marks.e)) {
       const t = Number(k);
       if (inRange(t)) out.push({ key: `e:${k}`, shape: 'arrow_up', time: t, price: px, overrides: { arrowColor: TOKENS.up, color: TOKENS.up, showLabel: false } });
     }
   }
   if (toggles.sell) {
-    for (const [k, px] of Object.entries(cache.s)) {
+    for (const [k, px] of Object.entries(marks.s)) {
       const t = Number(k);
       // held pair: from the entry bar on only the trade's own marks (kinds 2 and 3)
       if (inRange(t) && !(held && t >= held.from)) out.push({ key: `s:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false } });
@@ -172,4 +145,19 @@ export function barAt(times: readonly number[], tSec: number): number | null {
     else hi = mid - 1;
   }
   return times[lo];
+}
+
+/**
+ * Every mark to draw, from the chart's own bars of this draw only (v0.7.5): signal marks behind their switches and the
+ * held trade's rule sales (`held.trade` in the chart unit). No bars or a chart coarser than 15m → nothing.
+ */
+export function chartMarks(
+  payload: { resolution: string; bars: readonly number[][] } | null,
+  toggles: ArrowToggles,
+  held: { trade: HeldTrade; stopFrac: number } | null = null,
+): ShapeSpec[] {
+  const cs = payload ? chart15m(payload.resolution, payload.bars) : null;
+  if (!cs || cs.length < 2) return [];
+  const own = held ? heldMarks(cs, held.trade, held.stopFrac) : null;
+  return arrowShapes(computeArrows(cs), toggles, { from: cs[0].t, to: cs[cs.length - 2].t }, own);
 }

@@ -334,12 +334,13 @@ function pressArrows(
   at: (ms: number) => number | null,
 ): ShapeSpec[] {
   const out: ShapeSpec[] = [];
-  const mute = { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false };
+  // the owner's own presses: --text, apart from the grey RSI marks and the orange rule sales (v0.7.5)
+  const own = { arrowColor: TOKENS.text, color: TOKENS.text, showLabel: false };
   const tIn = at(t.entryT);
-  if (tIn != null) out.push({ key: `${prefix}:in`, shape: 'arrow_up', time: tIn, price: t.entry * f, overrides: mute });
+  if (tIn != null) out.push({ key: `${prefix}:in`, shape: 'arrow_up', time: tIn, price: t.entry * f, overrides: own });
   t.sold.forEach((x, k) => {
     const ts = at(x.t);
-    if (ts != null) out.push({ key: `${prefix}:s${k + 1}`, shape: 'arrow_down', time: ts, price: x.px * f, overrides: mute });
+    if (ts != null) out.push({ key: `${prefix}:s${k + 1}`, shape: 'arrow_down', time: ts, price: x.px * f, overrides: own });
   });
   if (closed) {
     const tc = at(closed.closedT);
