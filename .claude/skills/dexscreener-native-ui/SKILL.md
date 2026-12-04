@@ -119,12 +119,12 @@ What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `
 | `horizontal_line` | Wait | `Buy below`, `--wait`, dashed |
 | `horizontal_line` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
 | `horizontal_line` | Holding after a sale | `Floor`, `--muted` |
-| `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
+| `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | `--text`: arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
 | `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |
 | `arrow_down` | `Sell signals` switch | `--muted` at each closed 15m bar with RSI ≥ 80 and trades (not in the first 100 bars); on a held pair none from the entry bar on |
 | `arrow_down` | Holding (always) | `--wait` at the high of each bar where the held trade's rules said `Sell 10%` (same as the card and Telegram), recomputed on every draw |
 
-Arrows stay put: closed bars only, tied to the chart bar's open time, cached per pair + chart unit + bar time + kind, drawn as a keyed diff (nothing is cleared and redrawn on an update; ours are cleared only on a symbol or chart-unit change). No signal arrows on a chart coarser than 15m.
+Arrows stay put: closed bars only, tied to the chart bar's open time, recomputed from the chart's own loaded bars on every draw (never from GeckoTerminal; no chart bars, no arrows), drawn as a keyed diff (nothing is cleared and redrawn on an update; ours are cleared only on a symbol or chart-unit change). No signal arrows on a chart coarser than 15m.
 
 - **Never touch the user's drawings**: remove or change only entity ids we created; never `removeAllShapes`. Ours that vanish (the user pressed Remove drawings) are drawn again on the next update.
 - Give each `createShape` call a 3 s timeout. If drawing fails, report it in the expanded table (`Chart lines unavailable`) and carry on; the table and verdict must still work.

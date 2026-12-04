@@ -14,7 +14,7 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, migrateCostDefault, runMigrations } from './storage';
 import {
-  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, syncAlarm, updateItem,
+  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, scanNow, syncAlarm, updateItem,
 } from './watchlist';
 import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { MAX_WL } from '../shared/watch';
@@ -23,7 +23,7 @@ import { onStorageChange, quietOldAlerts, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
-import { loadSettings, pruneArrowCaches, syncSet } from './storage';
+import { clearArrowCaches, loadSettings, syncSet } from './storage';
 import {
   applyRestore, autoBackup, BACKUP_DAILY, BACKUP_SOON, backupStatus, backupView, ensureDailyBackup, loadBackupConfig, previewRestore,
   runBackup, saveBackupConfig, scheduleBackup, touchesBackup,
@@ -45,7 +45,7 @@ const ready: Promise<void> = (async () => {
   } catch (e) {
     void logError('startup', e);
   }
-  await pruneArrowCaches().catch((e) => void logError('startup', e));
+  await clearArrowCaches().catch((e) => void logError('startup', e));
   // trades closed on other computers while this one was off
   await mergeRecentIntoHistory().catch((e) => void logError('startup', e));
   // the old default trading cost 1.5% → 0.5%, once (owner, 2 Dec)
@@ -74,7 +74,8 @@ async function popupState(): Promise<PopupState> {
   const r = await chrome.storage.local.get([KEYS.holdState, KEYS.wlMeta]);
   const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
   const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
-  return { holdings, list: await getList(), lastScan: normalizeMeta(r[KEYS.wlMeta]).lastScan };
+  const meta = normalizeMeta(r[KEYS.wlMeta]);
+  return { holdings, list: await getList(), lastScan: meta.lastScan, scanning: meta.scanning };
 }
 
 /** what the popup may see of the Telegram setup — the token only masked */
@@ -195,8 +196,7 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     case 'backtest:run':
       return backtestPair(req.ref, req.save !== false, sender?.tab?.id);
     case 'wl:scanNow':
-      void scan();
-      return { started: true };
+      return scanNow();
     case 'diag:get':
       return diagnostics();
     case 'diag:clear':

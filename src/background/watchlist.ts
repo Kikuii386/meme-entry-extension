@@ -53,7 +53,7 @@ export async function getList(): Promise<WatchItem[]> {
   const st = (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
   return joinItems(defs, st && typeof st === 'object' ? (st as Record<string, unknown>) : {});
 }
-async function getMeta(): Promise<WlMeta> {
+export async function getMeta(): Promise<WlMeta> {
   const r = await chrome.storage.local.get(KEYS.wlMeta);
   return normalizeMeta(r[KEYS.wlMeta]);
 }
@@ -342,19 +342,33 @@ export const clearList = () => mutate((list) => void list.splice(0, list.length)
 // ---------- scan ----------
 
 let scanning = false;
+let scanStartedAt = 0;
+/** a replaced (stuck) scan must not clear the flag or the status of the one that replaced it */
+let scanGen = 0;
+let running: Promise<void> | null = null;
 
-export async function scan(): Promise<void> {
-  if (scanning) return; // this worker is already scanning (a killed worker's flag is cleared at start-up)
+/** `fresh`: candles skip the cache for this run (Scan now) */
+export function scan(opt: { fresh?: boolean } = {}): Promise<void> {
+  if (scanning) return running ?? Promise.resolve(); // this worker is already scanning (a killed worker's flag is cleared at start-up)
   scanning = true;
+  scanStartedAt = Date.now();
+  const gen = ++scanGen;
+  running = runScan(gen, !!opt.fresh);
+  return running;
+}
+
+async function runScan(gen: number, freshCandles: boolean): Promise<void> {
+  const mine = () => gen === scanGen;
   try {
+    await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังเช็คไม้ที่ถือ…' });
     const settings = await loadSettings();
     const list = await getList();
-    const held = await scanHoldings(settings);
+    const held = await scanHoldings(settings, freshCandles);
     if (!list.length) {
-      if (held) await patchMeta({ lastScan: Date.now() });
+      if (mine()) await patchMeta({ ...(held ? { lastScan: Date.now() } : {}), scanning: false, scanStatus: '' });
       return;
     }
-    await patchMeta({ scanning: true, scanStatus: 'กำลังดึงราคา…' });
+    await patchMeta({ scanStatus: 'กำลังดึงราคา…' });
 
     // 1) prices for every coin via Dexscreener batch (≤ 30 per call, grouped by chain)
     const pairData = new Map<string, DexPair>();
@@ -399,7 +413,7 @@ export async function scan(): Promise<void> {
       const w = queue[(meta.chartPtr + k) % queue.length];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
       const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
-      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit, settings);
+      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit, settings, freshCandles);
       const fresh = await mutate((items): Alert[] => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return [];
@@ -427,18 +441,46 @@ export async function scan(): Promise<void> {
       });
       for (const a of fresh) await emit(a);
     }
-    await patchMeta({
-      chartPtr: queue.length ? (meta.chartPtr + count) % queue.length : 0,
-      lastScan: Date.now(),
-      scanning: false,
-      scanStatus: '',
-    });
+    if (mine()) {
+      await patchMeta({
+        chartPtr: queue.length ? (meta.chartPtr + count) % queue.length : 0,
+        lastScan: Date.now(),
+        scanning: false,
+        scanStatus: '',
+      });
+    }
   } catch (e) {
     void logError('scan', e);
-    await patchMeta({ scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` }).catch(() => undefined);
+    if (mine()) await patchMeta({ scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` }).catch(() => undefined);
   } finally {
-    scanning = false;
+    if (mine()) {
+      scanning = false;
+      running = null;
+    }
   }
+}
+
+/** resolves when the running scan (if any) is done */
+export const scanDone = (): Promise<void> => running ?? Promise.resolve();
+
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Side panel "Scan now" (owner, 4 Dec, v0.7.5): recreate a missing alarm, then scan at once with fresh candles (held
+ * trades first, as every scan). A scan already running longer than 3 × the scan interval is stuck: logged and
+ * replaced; a younger one is left to finish (`started: false`).
+ */
+export async function scanNow(): Promise<{ started: boolean }> {
+  const settings = await loadSettings();
+  await syncAlarm(undefined, settings);
+  if (scanning) {
+    if (Date.now() - scanStartedAt <= 3 * settings.scanIntervalMin * 60_000) return { started: false };
+    void logError('scan', `scan stuck since ${hhmm(scanStartedAt)}`);
+    scanning = false;
+    running = null;
+  }
+  void scan({ fresh: true });
+  return { started: true };
 }
 
 interface ChartCheck {
@@ -471,14 +513,14 @@ interface ChartCheck {
  *     went out for that bar → a silent "Closed above stop … keep holding" (`pair|bar|stopOk`…)
  * RSI warnings only with Settings → Early RSI alerts. Returns how many charts it read.
  */
-export async function scanHoldings(settings: Settings): Promise<number> {
+export async function scanHoldings(settings: Settings, fresh = false): Promise<number> {
   const trades = await openTrades();
   const stopFrac = settings.stopPct / 100;
   const holdState: Record<string, HoldState> = {};
   let n = 0;
   for (const t of trades) {
     try {
-      const { value, at } = await fetchCandles(t.chain, t.pair, '15m', 'high');
+      const { value, at } = await fetchCandles(t.chain, t.pair, '15m', 'high', fresh);
       n++;
       // fewer bars than a full page = the pool's whole history; a full page is a cut window (RSI warm-up)
       const warmup = liveWarmup(value.length < GT_PAGE);
@@ -553,9 +595,10 @@ export async function checkChart(
   stopFrac = 0.5,
   unit: DisplayUnit = 'mcap',
   settings: Settings = DEFAULT_SETTINGS,
+  fresh = false,
 ): Promise<ChartCheck> {
   try {
-    const { value: cs, at } = await fetchCandles(w.chain, w.pair, '15m', 'low');
+    const { value: cs, at } = await fetchCandles(w.chain, w.pair, '15m', 'low', fresh);
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
     const ch = analyzeChart(cs, { dataAt: at / 1000 });
     if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };

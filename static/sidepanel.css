@@ -76,6 +76,10 @@ main.fixed .page { flex: 1; min-height: 0; }
 .title .right b { font-weight: 600; }
 
 footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--muted); }
+footer .scan { display: flex; gap: 12px; align-items: baseline; }
+footer .scan-now { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+footer .scan-now:hover:not(:disabled) { color: var(--text); }
+footer .scan-now:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
 
 .empty, .note { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
 .moss { color: var(--moss); }

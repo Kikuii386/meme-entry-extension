@@ -1,7 +1,8 @@
 // The frame of every page (side-panel spec §4): header (wordmark, Telegram on / off, theme button),
-// four tabs with counts, the scrolling `main`, and the footer (Last scan · Stop n%). Built once;
+// four tabs with counts, the scrolling `main`, and the footer (Last scan · Scan now · Stop n%). Built once;
 // update() only changes text and states.
 import { h, setAttr } from '../shared/dom';
+import { send } from '../shared/messages';
 import { lastScanText } from './model';
 import { S, TABS, type Tab } from './store';
 import { icon, ICON, text } from './ui';
@@ -26,6 +27,9 @@ export function tabLabel(t: Tab): string {
 /** Telegram counts as on when it is set up and this computer sends */
 export const telegramOn = () => !!S.tg?.ready && !!S.tg.sendFromHere;
 
+/** Scan now stays off this long after a press (GeckoTerminal limits, v0.7.5) */
+export const SCAN_NOW_PAUSE_MS = 30_000;
+
 export interface Shell {
   root: HTMLElement;
   main: HTMLElement;
@@ -38,6 +42,20 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
   const tabs = TABS.map((t) => h('button', { type: 'button', class: 'tab', attrs: { role: 'tab' }, on: { click: () => a.pick(t) } }));
   const main = h('main', { attrs: { id: 'main' } });
   const scan = h('span');
+  let pausedUntil = 0;
+  const scanNow = h('button', {
+    type: 'button',
+    class: 'scan-now',
+    on: {
+      click: () => {
+        if (Date.now() < pausedUntil) return;
+        pausedUntil = Date.now() + SCAN_NOW_PAUSE_MS;
+        update();
+        setTimeout(() => update(), SCAN_NOW_PAUSE_MS);
+        void send({ type: 'wl:scanNow' }).catch(() => undefined);
+      },
+    },
+  }, 'Scan now');
   const stop = h('span');
   const root = h('div', { class: 'app' },
     h('header', { class: 'top' },
@@ -47,7 +65,7 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
         h('button', { type: 'button', class: 'icon', attrs: { 'aria-label': 'Switch theme' }, on: { click: () => a.flipTheme() } }, icon(ICON.moon)))),
     h('nav', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Pages' } }, tabs),
     main,
-    h('footer', null, scan, stop));
+    h('footer', null, h('span', { class: 'scan' }, scan, scanNow), stop));
   const update = () => {
     const on = telegramOn();
     tgDot.classList.toggle('on', on);
@@ -58,7 +76,8 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
       tabs[i].classList.toggle('on', sel);
       setAttr(tabs[i], 'aria-selected', sel ? 'true' : 'false');
     });
-    text(scan, lastScanText(S.state?.lastScan ?? null));
+    text(scan, S.state?.scanning ? 'Scanning…' : lastScanText(S.state?.lastScan ?? null));
+    scanNow.disabled = Date.now() < pausedUntil;
     text(stop, `Stop ${S.settings.stopPct}%`);
   };
   update();

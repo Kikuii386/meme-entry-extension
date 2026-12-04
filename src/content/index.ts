@@ -4,13 +4,13 @@ import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
 import { toHeld } from '../shared/trades';
-import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult, type ShapeSpec } from '../shared/pageProtocol';
+import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
 import { claimInstance, contextAlive } from './guard';
 import {
-  arrowShapes, cacheKey, chart15m, computeArrows, DEFAULT_TOGGLES, emptyCache, heldMarks, mergeArrows, scaleHeld, normalizeCache, normalizeToggles, sameCache, TOGGLES_KEY,
-  type ArrowCache, type ArrowToggles,
+  chartMarks, DEFAULT_TOGGLES, scaleHeld, normalizeToggles, TOGGLES_KEY,
+  type ArrowToggles,
 } from './arrows';
 import { chartShapes, errorModel, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
@@ -82,14 +82,6 @@ async function readChart(my: number, deadline: number): Promise<{ anchor: HTMLIF
   }
 }
 
-async function loadCache(key: string): Promise<ArrowCache> {
-  try {
-    return normalizeCache((await chrome.storage.local.get(key))[key]);
-  } catch {
-    return emptyCache();
-  }
-}
-
 /** pair + chart unit our drawings belong to; a change clears all of ours (v0.3 spec §6 rule 5) */
 let drawnScope: string | null = null;
 
@@ -101,8 +93,8 @@ function clearOurs(): void {
 
 /**
  * Everything we draw, as one keyed set the page script diffs against what is on the chart
- * (v0.3 spec §6): lines for the state, the user's trades, and the switched-on signal arrows from
- * the cache (rule 4). Our shapes are removed only by their own ids; the user's drawings are never touched.
+ * (v0.3 spec §6): lines for the state, the user's trades, and the marks recomputed from the chart's current bars
+ * (v0.7.5). Our shapes are removed only by their own ids; the user's drawings are never touched.
  */
 async function draw(full: FullResult, state: State): Promise<void> {
   const unit = full.chartScale?.unit ?? null;
@@ -119,19 +111,11 @@ async function draw(full: FullResult, state: State): Promise<void> {
   }
   const bars = lastPayload?.bars ?? [];
   const barTimes = bars.map((b) => b[0]);
-  let arrows: ShapeSpec[] = [];
-  const cs15 = lastPayload ? chart15m(lastPayload.resolution, bars) : null; // null: chart coarser than 15m → no signal arrows
-  if (cs15 && cs15.length > 1) {
-    const key = cacheKey(pairAddr, unit);
-    const cache = await loadCache(key);
-    const merged = mergeArrows(cache, computeArrows(cs15), Date.now() / 1000);
-    if (!sameCache(cache, merged)) await chrome.storage.local.set({ [key]: merged }).catch(() => undefined);
-    // the held trade's rule sales, in the chart unit, recomputed every draw (kind 2, v0.7.4)
-    const f = full.chartScale?.factor;
-    const t = full.trade;
-    const held = t && f && f > 0 ? heldMarks(cs15, scaleHeld(toHeld(t), f), full.stopFrac) : null;
-    arrows = arrowShapes(merged, toggles, { from: cs15[0].t, to: cs15[cs15.length - 2].t }, held);
-  }
+  // marks from the chart's own bars of this draw only (v0.7.5); the held trade's prices in the chart unit
+  const f = full.chartScale?.factor;
+  const t = full.trade;
+  const held = t && f && f > 0 ? { trade: scaleHeld(toHeld(t), f), stopFrac: full.stopFrac } : null;
+  const arrows = chartMarks(lastPayload, toggles, held);
   const shapes = [
     ...chartShapes(full, state, settings.overlay, { barTimes, showClosed: toggles.closed, closedHere: full.closedHere }),
     ...arrows,

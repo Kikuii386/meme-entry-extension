@@ -32,6 +32,8 @@ export interface PopupState {
   holdings: { trade: UserTrade; state: HoldState | null }[];
   list: WatchItem[];
   lastScan: number | null;
+  /** a scan is running (footer "Scanning…", v0.7.5) */
+  scanning?: boolean;
 }
 
 export interface PairRef {

@@ -84,16 +84,13 @@ export async function safeSet(items: Record<string, unknown>): Promise<void> {
   }
 }
 
-/** signal-arrow caches (`arrows:<pair>:<unit>`, written by the content script) of pairs not seen for 30 days */
-export async function pruneArrowCaches(nowSec = Date.now() / 1000): Promise<number> {
+/**
+ * The old signal-arrow caches (`arrows:<pair>:<unit>`, written by the content script up to v0.7.4): marks are recomputed
+ * from the chart on every draw since v0.7.5, so every stored one goes (nothing writes them any more).
+ */
+export async function clearArrowCaches(): Promise<number> {
   const all = (await chrome.storage.local.get(null)) as Record<string, unknown>;
-  const cutoff = nowSec - 30 * 86400;
-  const old = Object.entries(all).filter(([k, v]) => {
-    if (!k.startsWith('arrows:')) return false;
-    const c = (v && typeof v === 'object' ? v : {}) as { e?: Record<string, number>; s?: Record<string, number> };
-    const times = [...Object.keys(c.e ?? {}), ...Object.keys(c.s ?? {})].map(Number).filter(Number.isFinite);
-    return !times.length || Math.max(...times) < cutoff;
-  }).map(([k]) => k);
+  const old = Object.keys(all).filter((k) => k.startsWith('arrows:'));
   if (old.length) await chrome.storage.local.remove(old);
   return old.length;
 }

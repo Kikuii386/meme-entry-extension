@@ -49,7 +49,7 @@ CSS custom properties on `:root[data-theme="light"]` and `:root[data-theme="dark
 - Header (24 px sides, 24 top, 16 bottom): wordmark `Dexie Entry`; right side `Telegram on` (moss dot) when Telegram is set up and Send from this computer is on, otherwise `Telegram off` (muted dot); 44 × 44 theme button with `aria-label="Switch theme"`.
 - Tabs: `Holding {n}`, `Watching {n}`, `Backtest`, `Settings`. Each `flex: 1 1 auto`, padding 10 × 8, 12/20 weight 600, radius 999, gap 2 px, row border-bottom `--line`. Active: `--clay-soft` background, `--ink`; others `--muted`. Last tab remembered in `chrome.storage.local` (`popupTab`, keep the key).
 - `main` scrolls (`flex: 1; min-height: 0; overflow-y: auto`); page title row is sticky at the top of `main` with `--s100` background.
-- Footer: `Last scan HH:MM` left, `Stop {n}%` right, 13/20 muted, border-top.
+- Footer: `Last scan HH:MM` left with a small text button `Scan now` next to it (v0.7.5: scans at once, held trades first, fresh candles; off for 30 s after a press; `Scanning…` replaces the time while a scan runs), `Stop {n}%` right, 13/20 muted, border-top.
 
 ## 5. Pages
 
