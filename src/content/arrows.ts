@@ -5,12 +5,18 @@
 //  4. arrows already produced are cached per pair + chart unit + bar time + kind and never recomputed;
 //     more bars only add new arrows
 //  5. drawn as a diff (src/page/agent.ts): nothing is cleared and redrawn on an update
+// Sale marks, three kinds (owner, 4 Dec, v0.7.4):
+//  1. not held: RSI ≥ 80 bars with trades, muted, behind the Sell switch (cached, rule 4)
+//  2. held: the bars the held trade's exit rules said "Sell 10%" (exitEvents, the same as the card and Telegram), wait
+//     color, always shown, recomputed on every draw (they depend on the presses, so not cached)
+//  3. the Sold presses (pressArrows in model.ts), always shown
+//  On a held pair kind 1 stops at the entry bar.
 // Ratios (−13% / −9%) and RSI do not depend on the unit, so the chart's own values (price or market
 // cap) are used as they are, and the arrow prices are already in the chart's unit.
 
 import { aggregate, resolutionSec } from '../core/chartData';
 import { sanitizeCandles } from '../core/candles';
-import { RSI_WARMUP_BARS, rsiSellBars } from '../core/exits';
+import { exitEvents, RSI_WARMUP_BARS, rsiSellBars, type HeldTrade } from '../core/exits';
 import { rsiArr } from '../core/indicators';
 import { ENTRY, STRATEGY_TF_SEC } from '../core/settings';
 import { daySignals } from '../core/strategy';
@@ -82,6 +88,38 @@ export function computeArrows(raw: readonly Candle[]): ArrowCache {
   return out;
 }
 
+/** the held trade's rule sales: bar open time → bar high (chart unit), and the entry bar (kind 1 stops there) */
+export interface HeldMarks {
+  from: number;
+  sales: Record<string, number>;
+}
+
+/**
+ * Kind 2: the "Sell 10%" bars of a held trade — `exitEvents` on the same 15m series as the arrows (RSI ≥ 80, trades,
+ * close above entry, after the entry press, before a Stop Hit / Sell All, none once /9 or /10 is sold). `t` is in the
+ * chart's unit (entry and sale prices × the chart factor); RSI and the bar times do not depend on the unit.
+ */
+export function heldMarks(raw: readonly Candle[], t: HeldTrade, stopFrac: number): HeldMarks {
+  const { candles: cs } = sanitizeCandles(raw, STRATEGY_TF_SEC, Math.max(2000, raw.length * 2));
+  const sales: Record<string, number> = {};
+  const from = barAt(cs.map((x) => x.t), t.entryT) ?? t.entryT;
+  if (cs.length < 2) return { from, sales };
+  const rsi = rsiArr(cs.map((x) => x.c), 14);
+  for (const ev of exitEvents(cs, rsi, t, stopFrac, RSI_WARMUP_BARS)) {
+    const bar = ev.kind === 'sell1' ? cs.find((x) => x.t === ev.t) : undefined;
+    if (bar) sales[String(ev.t)] = bar.h;
+  }
+  return { from, sales };
+}
+
+/** a held trade's prices in the chart unit (× the chart factor); times stay as they are */
+export const scaleHeld = (t: HeldTrade, f: number): HeldTrade => ({
+  ...t,
+  entry: t.entry * f,
+  ...(t.soldPx ? { soldPx: t.soldPx.map((p) => p * f) } : {}),
+  ...(t.firstSalePx != null ? { firstSalePx: t.firstSalePx * f } : {}),
+});
+
 /** Rule 4: cached arrows stay exactly as they are; only bar times not seen yet are added. Old ones are pruned. */
 export function mergeArrows(cache: ArrowCache, fresh: ArrowCache, nowSec: number): ArrowCache {
   const cutoff = nowSec - ARROW_CACHE_DAYS * 86400;
@@ -97,10 +135,10 @@ export const sameCache = (a: ArrowCache, b: ArrowCache) =>
   (['e', 's'] as const).every((k) => Object.keys(a[k]).length === Object.keys(b[k]).length && Object.entries(a[k]).every(([t, v]) => b[k][t] === v));
 
 /**
- * Shapes for the switched-on arrows, limited to the bar range the chart has loaded (keys are stable:
- * `e:<time>` / `s:<time>`). Nothing at all on a chart coarser than 15m.
+ * Shapes for the switched-on arrows and the held trade's rule sales, limited to the bar range the chart has loaded
+ * (keys are stable: `e:<time>` / `s:<time>` / `r:<time>`). Nothing at all on a chart coarser than 15m.
  */
-export function arrowShapes(cache: ArrowCache, toggles: ArrowToggles, range: { from: number; to: number } | null): ShapeSpec[] {
+export function arrowShapes(cache: ArrowCache, toggles: ArrowToggles, range: { from: number; to: number } | null, held: HeldMarks | null = null): ShapeSpec[] {
   if (!range) return [];
   const out: ShapeSpec[] = [];
   const inRange = (t: number) => t >= range.from && t <= range.to;
@@ -113,8 +151,13 @@ export function arrowShapes(cache: ArrowCache, toggles: ArrowToggles, range: { f
   if (toggles.sell) {
     for (const [k, px] of Object.entries(cache.s)) {
       const t = Number(k);
-      if (inRange(t)) out.push({ key: `s:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.wait, color: TOKENS.wait, showLabel: false } });
+      // held pair: from the entry bar on only the trade's own marks (kinds 2 and 3)
+      if (inRange(t) && !(held && t >= held.from)) out.push({ key: `s:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.muted, color: TOKENS.muted, showLabel: false } });
     }
+  }
+  for (const [k, px] of Object.entries(held?.sales ?? {})) {
+    const t = Number(k);
+    if (inRange(t)) out.push({ key: `r:${k}`, shape: 'arrow_down', time: t, price: px, overrides: { arrowColor: TOKENS.wait, color: TOKENS.wait, showLabel: false } });
   }
   return out.sort((a, b) => a.time - b.time || a.key.localeCompare(b.key));
 }

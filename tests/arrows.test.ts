@@ -74,10 +74,10 @@ describe('arrow computation', () => {
 });
 
 describe('arrow colors', () => {
-  it('entry arrows use --up, sell arrows use --wait', () => {
+  it('entry arrows use --up, RSI sell marks (not held) use --muted (v0.7.4; the held rule sales use --wait)', () => {
     const shapes = arrowShapes({ e: { 1000: 1 }, s: { 2000: 2 } }, ON, { from: 0, to: 3000 });
     expect(shapes.find((s) => s.key === 'e:1000')!.overrides).toMatchObject({ arrowColor: TOKENS.up, color: TOKENS.up });
-    expect(shapes.find((s) => s.key === 's:2000')!.overrides).toMatchObject({ arrowColor: TOKENS.wait, color: TOKENS.wait });
+    expect(shapes.find((s) => s.key === 's:2000')!.overrides).toMatchObject({ arrowColor: TOKENS.muted, color: TOKENS.muted });
   });
 });
 

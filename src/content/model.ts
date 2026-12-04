@@ -184,7 +184,10 @@ function holdingModel(r: FullResult): TableModel {
     : w
       ? { label: WARN_WORD[w.kind], value: `Sold ${sold}/${of}`, labelTone: 'wait', extra: `closes ${bkkClock(w.closeT)}`, extraTone: 'wait' }
       : { label: VERDICT.holding.word, value: `Sold ${sold}/${of}` };
-  const rows: Row[] = [head, { label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt)];
+  const rows: Row[] = [head];
+  // Sell 10% due: the RSI of that bar, the extension's own 15m RSI (owner, 4 Dec)
+  if (p?.kind === 'sell1' && p.rsi != null && Number.isFinite(p.rsi)) rows.push({ label: 'RSI', value: p.rsi.toFixed(0) });
+  rows.push({ label: entryLabel(mc), value: fmt(t.entry) }, stopRow(t.entry, r.stopFrac, fmt));
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   // owner, 2 Dec: the last 10% is kept only when the capital is back
   if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capital * 100)}%` });
