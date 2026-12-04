@@ -73,16 +73,16 @@ describe('watchlist (background)', () => {
     setNotifier(wl.notify);
     await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
     await wl.scan();
-    const notes = env.notifications.filter((n) => n.title.startsWith('Entry'));
+    const notes = env.notifications.filter((n) => n.title.startsWith('🟩 Entry now'));
     expect(notes).toHaveLength(1);
-    expect(notes[0].title).toBe('Entry  JOB/SOL'); // the chain is in the footer (v0.4.8)
+    expect(notes[0].title).toBe('🟩 Entry now  JOB/SOL'); // the chain is in the footer (v0.4.8)
     // the card body: market cap by default, the signal bar date / time (Asia/Bangkok) and the hashtag
     expect(notes[0].message).toMatch(/^MC \$[\d.]+[KMB]?\n3d −[\d.]+% {3}24h −[\d.]+%\nBuy below \$[\d.]+[KMB]?\nStop \$[\d.]+[KMB]? \(−50%\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d{2}:\d{2} {3}#JOB$/);
     const [after] = await wl.getList();
     expect(after.hot).toBe(true);
     expect(after.lastSetup).toMatch(/^drop@\d+$/);
     await wl.scan(); // same day → nothing new
-    expect(env.notifications.filter((n) => n.title.startsWith('Entry'))).toHaveLength(1);
+    expect(env.notifications.filter((n) => n.title.startsWith('🟩 Entry now'))).toHaveLength(1);
   }, 20_000);
 
   it('no Chrome notification while that switch is off (the default)', async () => {
@@ -129,7 +129,7 @@ describe('watchlist fail-safe', () => {
       expect(again.safety).toBeUndefined();
       expect(again.status).toMatch(/^🟡 Drop 15m/);
       expect(again.entryCheck).toBe('safety');
-      expect(again.alert!.text).toMatch(/^Entry {2}JOB\b/); // the alert text itself carries no emoji
+      expect(again.alert!.text).toMatch(/^🟩 Entry now {2}JOB\b/); // the tier, not the Watching 🟡
       expect(again.alert!.text).toContain('Safety: some checks unknown, check before buying');
     }
   });

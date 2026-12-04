@@ -53,6 +53,7 @@ export type Request =
   | { type: 'tg:get' }
   | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
   | { type: 'tg:test' }
+  | { type: 'tg:samples' }
   | { type: 'backup:get' }
   | { type: 'backup:save'; url?: string; key?: string }
   | { type: 'backup:now'; confirm?: boolean }
@@ -92,7 +93,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
-  R extends 'tg:get' | 'tg:save' | 'tg:test' ? TelegramView :
+  R extends 'tg:get' | 'tg:save' | 'tg:test' | 'tg:samples' ? TelegramView :
   R extends 'backup:get' | 'backup:save' ? BackupView :
   R extends 'backup:now' ? BackupResult & { view: BackupView } :
   R extends 'backup:preview' ? { savedAt: number; summary: string } :

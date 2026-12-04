@@ -40,6 +40,8 @@ export const S = {
   /** message under the Watching form */
   addMsg: '',
   test: 'idle' as 'idle' | 'sending' | 'sent',
+  /** Settings → Telegram → Send sample alerts (v0.8.1) */
+  samples: 'idle' as 'idle' | 'sending' | 'sent',
   tgError: '',
   diagMsg: '',
   /** Settings → Backup (masked URL / key, last result) */

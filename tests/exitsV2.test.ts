@@ -143,32 +143,33 @@ describe('E. two-step alerts for held trades', () => {
     for (let k = 0; k < 30; k++) await vi.advanceTimersByTimeAsync(1000);
     return p;
   }
-  const titles = () => sent.map((s) => s.text.split('\n')[0].replace(/<\/?b>/g, '').split('  ')[0]);
+  const titles = () => sent.map((s) => s.text.split('\n')[0].replace(/<\/?[bs]>/g, '').split('  ')[0]);
+  // this Telegram mock returns no message_id: the close of a warned bar cannot edit, so the ⚪ card comes as a new silent message (v0.8.1 fallback)
 
   it('warning then close below → warning + Stop Hit; two scans in one bar → one warning', async () => {
     bars = series(now, [{ o: 0.6, l: 0.48, c: 0.55 }]); // forming bar wicks under 0.50
     await scan();
     bars = series(now, [{ o: 0.6, l: 0.47, c: 0.52 }]); // same bar, later scan
     await scan();
-    expect(titles()).toEqual(['Stop reached']);
+    expect(titles()).toEqual(['🟨 Stop reached']);
     expect(sent[0]).toMatchObject({ silent: false, button: true });
-    expect(sent[0].text).toMatch(/^<b>Stop reached {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.550<\/b> {3}−45%\nStop 0\.500<\/blockquote>\nBar closes \d\d:\d\d\. Stop Hit if it closes below\.\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
+    expect(sent[0].text).toMatch(/^<b>🟨 Stop reached {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.550<\/b> {3}−45%\nStop 0\.500<\/blockquote>\nBar closes \d\d:\d\d\. Stop Hit if it closes below\.\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     // the bar closes at 0.45 → Stop Hit (a new forming bar follows)
     bars = series(now + B, [{ o: 0.6, l: 0.44, c: 0.45 }, { o: 0.45, l: 0.44, c: 0.46 }]);
     await scan();
-    expect(titles()).toEqual(['Stop reached', 'Stop Hit']);
+    expect(titles()).toEqual(['🟨 Stop reached', '🟥 Stop hit, sell now']); // confirmed: no ⚪ fallback message
     expect(sent[1].text).toContain('Closed below stop 0.500 (−50%)');
     expect(sent[1]).toMatchObject({ silent: false, button: true });
   });
 
-  it('warning then close above → warning + silent "Closed above stop … keep holding"', async () => {
+  it('warning then close above → warning + silent ⚪ "Keep holding." (the edit fallback)', async () => {
     bars = series(now, [{ o: 0.6, l: 0.48, c: 0.55 }]);
     await scan();
     bars = series(now + B, [{ o: 0.6, l: 0.48, c: 0.62 }, { o: 0.62, l: 0.6, c: 0.63 }]);
     await scan();
-    expect(titles()).toEqual(['Stop reached', 'Closed above stop']);
+    expect(titles()).toEqual(['🟨 Stop reached', '⚪ Stop reached']);
     expect(sent[1]).toMatchObject({ silent: true, button: false });
-    expect(sent[1].text).toMatch(/^<b>Closed above stop {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>0\.620<\/b> {3}−38%<\/blockquote>\nKeep holding\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
+    expect(sent[1].text).toMatch(/^<b>⚪ <s>Stop reached<\/s> {2}RINGS\/SOL<\/b>\n<blockquote>Closed above stop · Price <b>0\.620<\/b> {3}−38%<\/blockquote>\nKeep holding\.\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     await scan(); // nothing new on the next scan
     expect(sent).toHaveLength(2);
   });
@@ -182,16 +183,16 @@ describe('E. two-step alerts for held trades', () => {
     const up = (x: Partial<Candle>) => ({ o: 1.4, h: 1.42, l: 1.38, c: 1.4, ...x });
     bars = series(now, [up({}), up({}), up({}), up({}), up({}), up({ l: 1.28, c: 1.35 })]);
     await scan();
-    const notSales = () => titles().filter((t) => t !== 'Sell 10%'); // the jump to 1.40 also gave RSI sale bars
-    const warn = sent.find((x) => x.text.startsWith('<b>Floor reached'))!;
-    expect(notSales()).toEqual(['Floor reached']);
+    const notSales = () => titles().filter((t) => t !== '🟥 Sell 10% now'); // the jump to 1.40 also gave RSI sale bars
+    const warn = sent.find((x) => x.text.startsWith('<b>🟨 Floor reached'))!;
+    expect(notSales()).toEqual(['🟨 Floor reached']);
     expect(warn.text).toContain('Floor 1.30</blockquote>\nBar closes');
     expect(warn.text).toContain('Sell All if it closes at or below.');
     bars = series(now + B, [up({}), up({}), up({}), up({}), up({}), up({ l: 1.28, c: 1.36 }), up({})]);
     await scan();
-    expect(notSales()).toEqual(['Floor reached', 'Closed above floor']);
+    expect(notSales()).toEqual(['🟨 Floor reached', '⚪ Floor reached']);
     expect(sent.at(-1)!.silent).toBe(true);
-    expect(sent.at(-1)!.text).toContain('<b>Closed above floor  RINGS/SOL</b>\n<blockquote>Price <b>1.36</b>   +36%</blockquote>\nKeep holding\nSolana   ');
+    expect(sent.at(-1)!.text).toContain('<b>⚪ <s>Floor reached</s>  RINGS/SOL</b>\n<blockquote>Closed above floor · Price <b>1.36</b>   +36%</blockquote>\nKeep holding.\nSolana   ');
   });
 
   it('RSI warnings are off by default; on → "RSI 80 reached", and a close under 80 is a silent "no sale"', async () => {
@@ -204,11 +205,11 @@ describe('E. two-step alerts for held trades', () => {
     };
     bars = climb(now, 1.01);
     await scan();
-    expect(titles()).not.toContain('RSI 80 reached'); // default: off
-    expect(titles().every((t) => t === 'Sell 10%')).toBe(true); // closed bars still sell as before
+    expect(titles()).not.toContain('🟨 RSI 80 reached'); // default: off
+    expect(titles().every((t) => t === '🟥 Sell 10% now')).toBe(true); // closed bars still sell as before
     const before = sent.length;
     await scan({ earlyRsi: true });
-    expect(titles().slice(before)).toEqual(['RSI 80 reached']);
+    expect(titles().slice(before)).toEqual(['🟨 RSI 80 reached']);
     expect(sent[before].text).toContain('Sell 10% if it still closes at RSI 80 or more.');
     // that bar closes far lower (RSI drops under 80) → silent "RSI closed at …, no sale"
     const next = climb(now + B, 1);
@@ -216,7 +217,7 @@ describe('E. two-step alerts for held trades', () => {
     bars = next;
     await scan({ earlyRsi: true });
     const last = sent.at(-1)!;
-    expect(last.text).toMatch(/^<b>RSI closed at \d+ {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]\d+%<\/blockquote>\nNo sale\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
+    expect(last.text).toMatch(/^<b>⚪ <s>RSI 80 reached<\/s> {2}RINGS\/SOL<\/b>\n<blockquote>Closed at RSI \d+ · Price <b>[\d.]+<\/b> {3}[+−]\d+%<\/blockquote>\nNo sale\. Keep holding\.\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     expect(last.silent).toBe(true);
   });
 

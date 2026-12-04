@@ -20,7 +20,7 @@ import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTr
 import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, quietOldAlerts, setNotifier } from './alerts';
-import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
+import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendSamples, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
 import { clearArrowCaches, loadSettings, syncSet } from './storage';
@@ -171,6 +171,9 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     }
     case 'tg:test':
       await sendTelegram(testCard((await loadTelegram()).threadId));
+      return telegramView();
+    case 'tg:samples':
+      await sendSamples();
       return telegramView();
     case 'backup:get':
       return backupView();

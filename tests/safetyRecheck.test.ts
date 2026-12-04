@@ -63,7 +63,7 @@ describe('safety recheck for watched coins (v0.7.3)', () => {
     expect(w.safe).toBe('pass');
     expect(w.sig).toBe('entry');
     expect(w.entryCheck ?? null).toBeNull();
-    expect(titles(env)).toEqual(['Entry']);
+    expect(titles(env)).toEqual(['🟩 Entry now']);
     expect(env.notifications[0].message).not.toMatch(/Safety|check/);
     expect(watchGroups([w], 'mcap').ready[0].top).toEqual({ text: 'Entry', tone: 'moss' });
   }, 20_000);
@@ -78,7 +78,7 @@ describe('safety recheck for watched coins (v0.7.3)', () => {
     const g = watchGroups([w], 'mcap');
     expect(g.ready.map((r) => r.top)).toEqual([{ text: 'Entry, check safety', tone: 'ochre' }]);
     expect(g.waiting).toEqual([]);
-    expect(titles(env)).toEqual(['Entry']);
+    expect(titles(env)).toEqual(['🟩 Entry now']);
     const r = await wl.checkChart(w);
     expect(r.alert!.text).toContain('Safety: Sells 24h unknown, check before buying');
   }, 20_000);

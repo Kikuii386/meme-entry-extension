@@ -3,6 +3,33 @@
 รูปแบบตาม [Keep a Changelog](https://keepachangelog.com/) · เวอร์ชันตาม [SemVer](https://semver.org/)
 ออกเวอร์ชันด้วย `npm run release -- x.y.z` แล้ว push tag — GitHub Actions สร้าง Release พร้อมไฟล์ติดตั้ง (ดู README → ออกเวอร์ชัน)
 
+## [0.8.1] — 2026-12-04
+
+### เปลี่ยน — Telegram ดูปุ๊บรู้ว่าต้องทำอะไร (owner 4 ธ.ค.; กฎไม่เปลี่ยน)
+- ตัวแรกของหัวข้อ:
+  - 🟥 ทำเลย ฝั่งขาย (มีเสียง + ปุ่ม): `Sell 10% now` · `Sell all now` · `Stop hit, sell now`
+  - 🟩 ทำเลย เข้า (มีเสียง + ปุ่ม): `Entry now`
+  - 🟨 เตือนล่วงหน้า (มีเสียง + ปุ่ม): `RSI 80 reached` · `Floor reached` · `Stop reached` · `Entry reached`
+  - ⚪ จบแล้ว ไม่ต้องทำอะไร (ไม่ส่งข้อความใหม่)
+  - ☑️ ที่คุณกดเอง (เงียบ ไม่มีปุ่ม): `You entered` · `You sold 1/10` · `You closed` · ใหม่ `You undid sold 1/10`
+- เนื้อหา, quote และท้ายข้อความเหมือนเดิม
+
+### เปลี่ยน — แท่งที่เตือนแล้ว = ข้อความเดียว
+- ตอนแท่งปิด ข้อความ 🟨 เดิมถูกแก้ ไม่ส่งข้อความที่สอง:
+  - กฎไม่เข้า → `⚪ ~~RSI 80 reached~~ ALON/SOL` · `Closed at RSI 76 · MC $1.55M +134%` · `No sale. Keep holding.` (stop / floor: `Keep holding.` · จุดเข้า: `No entry.`) · ปุ่มถูกลบ
+  - กฎเข้า → `⚪ RSI 80 reached` · `Closed at RSI 83 · confirmed` แล้วการ์ด 🟥 / 🟩 มาเป็นข้อความใหม่มีเสียง
+  - แก้ไม่ได้ (ข้อความหาย, เก่าเกิน, เปลี่ยน chat) → ส่ง ⚪ เป็นข้อความใหม่แบบเงียบ
+- แทนข้อความเงียบเดิม `Closed above stop … Keep holding`, `RSI closed at 77 … No sale`, `No entry`
+- ⚪ ไม่ขึ้น Chrome notification
+
+### แก้ — ผลของแท่งตัดสินครั้งเดียว (ALON แท่ง 17:45, 4 ธ.ค.)
+- เดิมได้ทั้ง `Sell 10%` และ `No sale` ของแท่งเดียวกัน: แท่งนั้นถูกคำนวณใหม่หลังอัปเดต v0.8.0 แล้ว RSI ต่ำกว่า 80
+- ตอนนี้ผลของแท่งถูกเก็บไว้กับ key: ส่ง `Sell 10% now` แล้วจะไม่มี "No sale" ตามมา และกลับกัน
+
+### เพิ่ม — Settings → Telegram `Send sample alerts`
+- ส่งตัวอย่างไป chat / topic ที่ตั้งไว้: 🟨 → 10 วินาทีแก้เป็น ⚪ → 🟥 `Sell 10% now` → 🟩 `Entry now` → ☑️ `You sold 1/10`
+- ท้ายข้อความเป็น `Sample` แทนเวลาแท่ง · ใช้ได้ทุกเครื่องที่มี token (ไม่ต้องเปิด `Send from this computer`)
+
 ## [0.8.0] — 2026-12-04
 
 ### เปลี่ยนกฎ — RSI เหมือนกราฟ (owner 4 ธ.ค.)
