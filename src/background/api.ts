@@ -26,10 +26,16 @@ export const cache = new TtlCache();
 const DEX = 'https://api.dexscreener.com';
 const enc = encodeURIComponent;
 
+// requests that really went out, by kind (cache hits are not counted) — the scan reports them per cycle (v0.8.2)
+const counts = { candles: 0, candlesFull: 0, pairs: 0, tokens: 0 };
+export type RequestCounts = Readonly<typeof counts>;
+export const requestCounts = (): RequestCounts => ({ ...counts });
+type Kind = 'candles' | 'pairs' | 'tokens';
+
 /** queue → retry (5xx / network / timeout / 429, max 3) → validate. Failures are logged locally. */
-async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority): Promise<T> {
+async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority, kind?: Kind): Promise<T> {
   try {
-    const json = await withRetry(() => q.run(() => getJSON(url), priority));
+    const json = await withRetry(() => q.run(() => { if (kind) counts[kind]++; return getJSON(url); }, priority));
     return parse(source, schema, json);
   } catch (e) {
     void logError(source, e, url.replace(/^https:\/\//, ''));
@@ -39,14 +45,14 @@ async function request<T>(q: RateQueue, source: string, url: string, schema: Sch
 
 const dexSchema = dexPairsResponse((path, msg) => void logError('Dexscreener', `ข้าม pair ที่รูปแบบผิด: ${path} ${msg}`));
 
-function dexGet(path: string, priority: Priority): Promise<Fresh<DexPair[]>> {
+function dexGet(path: string, priority: Priority, kind: Kind): Promise<Fresh<DexPair[]>> {
   return cache.get(`dex:${path}`, TTL.pair, () =>
-    request(queues.dex, 'Dexscreener', `${DEX}${path}`, dexSchema, priority).then((j) => j.pairs ?? []),
+    request(queues.dex, 'Dexscreener', `${DEX}${path}`, dexSchema, priority, kind).then((j) => j.pairs ?? []),
   );
 }
 
 export function fetchTokenPairs(token: string, priority: Priority = 'high'): Promise<Fresh<DexPair[]>> {
-  return dexGet(`/latest/dex/tokens/${enc(token)}`, priority);
+  return dexGet(`/latest/dex/tokens/${enc(token)}`, priority, 'tokens');
 }
 
 /** Up to 30 pairs per call (SPEC §3). */
@@ -55,7 +61,7 @@ export async function fetchPairs(chain: string, pairAddrs: string[], priority: P
   let at = Date.now();
   for (let s = 0; s < pairAddrs.length; s += 30) {
     const chunk = pairAddrs.slice(s, s + 30).map(enc).join(',');
-    const r = await dexGet(`/latest/dex/pairs/${enc(chain)}/${chunk}`, priority);
+    const r = await dexGet(`/latest/dex/pairs/${enc(chain)}/${chunk}`, priority, 'pairs');
     out.push(...r.value);
     at = Math.min(at, r.at);
   }
@@ -87,21 +93,88 @@ export async function loadPoolContext(inp: ParsedInput, priority: Priority = 'hi
   return { ...ctx, fetchedAt: at };
 }
 
-/** 1000 most recent candles from GeckoTerminal (the API's maximum: ~10 days of 15m — the entry needs 3 days
- *  back plus today), oldest first. TTL follows the timeframe; `fresh` skips the cache (Scan now, v0.7.5). */
+/** GeckoTerminal's page size */
+export const GT_PAGE = 1000;
+/** bars a cycle asks for once a pool's bars are stored (v0.8.2) */
+export const GT_INCR = 30;
+/** stored bars older than this are replaced by a full page */
+export const CANDLES_FULL_EVERY_MS = 86_400_000;
+const STORE_PREFIX = 'gtc:';
+const STORE_KEEP_MS = 3 * 86_400_000;
+
+/** a pool's stored bars: `full` = when its last full page came, `at` = last read, `b` = [t, o, h, l, c, v] oldest first */
+interface Stored {
+  full: number;
+  at: number;
+  b: number[][];
+}
+
+const gtUrl = (net: string, pool: string, tf: (typeof TFS)[TfKey], limit: number) =>
+  `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=${limit}&currency=usd`;
+
+async function readStored(key: string): Promise<{ full: number; bars: Candle[] } | null> {
+  try {
+    const s = (await chrome.storage.local.get(key))[key] as Stored | undefined;
+    if (!s || !Array.isArray(s.b) || !Number.isFinite(s.full)) return null;
+    const bars = s.b.filter((r) => Array.isArray(r) && r.length === 6 && r.every(Number.isFinite)).map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
+    return bars.length ? { full: s.full, bars } : null;
+  } catch {
+    return null;
+  }
+}
+async function writeStored(key: string, full: number, bars: Candle[]): Promise<void> {
+  try {
+    const s: Stored = { full, at: Date.now(), b: bars.map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]) };
+    await chrome.storage.local.set({ [key]: s });
+  } catch {
+    /* a full store just means the next read is a full page */
+  }
+}
+
+/** drop stored bars of pools nobody read for 3 days (a coin removed from Watching) */
+export async function pruneStoredCandles(now = Date.now()): Promise<number> {
+  const all = (await chrome.storage.local.get(null)) as Record<string, Stored>;
+  const old = Object.entries(all).filter(([k, v]) => k.startsWith(STORE_PREFIX) && !(now - (v?.at ?? 0) < STORE_KEEP_MS)).map(([k]) => k);
+  if (old.length) await chrome.storage.local.remove(old);
+  return old.length;
+}
+
+/**
+ * Candles from GeckoTerminal, oldest first (v0.8.2 incremental). The first read of a pool is a full page (1000 bars,
+ * ~10 days of 15m — the entry needs 3 days back plus today) and is kept in chrome.storage.local; the next reads ask
+ * for the newest GT_INCR bars and merge them by bar time (the forming bar is replaced). A full page again when nothing
+ * is stored, the stored page is older than 1 day, or the stored bars do not reach the new ones (a gap: more than
+ * GT_INCR bars missed, or a short page that does not overlap). The result equals a full read. TTL follows the
+ * timeframe; `fresh` skips the in-memory cache (Scan now, v0.7.5).
+ */
 export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high', fresh = false): Promise<Fresh<Candle[]>> {
   const net = CHAIN_TO_GT[chain] || chain;
   const tf = TFS[tfKey];
-  const url = `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=1000&currency=usd`;
   const key = `gt:${net}:${pool}:${tfKey}`;
   if (fresh) cache.delete(key);
-  return cache.get(key, TTL.candles(tf.sec), () =>
-    request(queues.gt, 'GeckoTerminal', url, gtOhlcvResponse, priority).then(candlesFromGt),
-  );
+  return cache.get(key, TTL.candles(tf.sec), async () => {
+    const stored = await readStored(STORE_PREFIX + key);
+    const get = (limit: number) => request(queues.gt, 'GeckoTerminal', gtUrl(net, pool, tf, limit), gtOhlcvResponse, priority, 'candles').then(candlesFromGt);
+    const full = async () => {
+      counts.candlesFull++;
+      const bars = await get(GT_PAGE);
+      await writeStored(STORE_PREFIX + key, Date.now(), bars);
+      return bars;
+    };
+    const now = Date.now();
+    if (!stored || now - stored.full > CANDLES_FULL_EVERY_MS) return full();
+    const last = stored.bars[stored.bars.length - 1].t;
+    if (Math.ceil((now / 1000 - last) / tf.sec) + 2 > GT_INCR) return full(); // more bars than one small page holds
+    const page = await get(GT_INCR);
+    // a page that is all newer than the stored bars and holds as many as asked: bars in between may be missing
+    if (page.length >= GT_INCR && page[0].t > last) return full();
+    const byT = new Map(stored.bars.map((c) => [c.t, c]));
+    for (const c of page) byT.set(c.t, c);
+    const bars = [...byT.values()].sort((a, b) => a.t - b.t).slice(-GT_PAGE);
+    await writeStored(STORE_PREFIX + key, stored.full, bars);
+    return bars;
+  });
 }
-
-/** GeckoTerminal's page size */
-export const GT_PAGE = 1000;
 
 /**
  * Up to `pages` × 1000 candles for the backtest (v0.4.5, when the chart can't give them): pages of 1000
@@ -124,7 +197,7 @@ export function fetchCandleHistory(
       o.onPage?.(k, pages);
       let page: Candle[];
       try {
-        page = await request(queues.gt, 'GeckoTerminal', before == null ? base : `${base}&before_timestamp=${before}`, gtOhlcvResponse, priority).then(candlesFromGt);
+        page = await request(queues.gt, 'GeckoTerminal', before == null ? base : `${base}&before_timestamp=${before}`, gtOhlcvResponse, priority, 'candles').then(candlesFromGt);
       } catch (e) {
         if (e instanceof HttpError && e.status === 429 && byT.size >= MIN_BARS) break;
         throw e;

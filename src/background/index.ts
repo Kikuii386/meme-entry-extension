@@ -16,6 +16,7 @@ import { KEYS, migrateCostDefault, runMigrations } from './storage';
 import {
   addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, scanNow, syncAlarm, updateItem,
 } from './watchlist';
+import { canonicalRef } from './address';
 import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { MAX_WL } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
@@ -132,8 +133,10 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     case 'wl:list':
       return getList();
     case 'trade:act': {
-      const out = await applyTrade(req.action);
-      const a = req.action;
+      // Entered: the canonical pairAddress, never the address as typed in the URL (v0.8.2)
+      const act = req.action.kind === 'enter' ? { ...req.action, ref: await canonicalRef(req.action.ref) } : req.action;
+      const out = await applyTrade(act);
+      const a = act;
       if (a.kind === 'enter') {
         // Watching → Holding: a held coin is not counted in the 50 (v0.3 spec §8.5)
         const w = (await getList()).find((x) => x.chain === a.ref.chain && x.pair.toLowerCase() === a.ref.pair.toLowerCase());

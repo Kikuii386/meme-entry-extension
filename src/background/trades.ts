@@ -54,6 +54,17 @@ export function persistTradeMerges(): Promise<number> {
   });
 }
 
+/** v0.8.2: the pool address of an open trade replaced by the canonical one (id, presses and history stay) */
+export function retargetTrade(id: string, pair: string): Promise<boolean> {
+  return locked(async () => {
+    const key = `${TRADE_PREFIX}${id}`;
+    const t = normalizeTrade((await area().get(key))[key]);
+    if (!t || t.pair === pair) return false;
+    await syncSet({ [key]: { ...t, pair } });
+    return true;
+  });
+}
+
 export async function tradeFor(ref: PairRef): Promise<UserTrade | null> {
   return (await openTrades()).find((t) => samePair(t, ref.chain, ref.pair)) ?? null;
 }

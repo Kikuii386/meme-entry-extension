@@ -64,6 +64,7 @@ export function capitalLine(t: { entry: number; sold: readonly { t: number; px: 
 
 /** the warning line of a held trade: only until its bar closes, and only when no rule is due already */
 export function warnLine(s: HoldState | null, nowMs = Date.now()): string | null {
+  if (s?.unreadable) return "Can't read this pool";
   const w = s?.warn;
   if (!w || s?.pending || !(w.closeT * 1000 > nowMs) || !WARN_WORD[w.kind]) return null;
   return `${WARN_WORD[w.kind]}, closes ${bkkClock(w.closeT)}`;
