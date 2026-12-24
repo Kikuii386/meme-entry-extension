@@ -64,6 +64,9 @@ export async function pruneForSpace(): Promise<void> {
   const r = await chrome.storage.local.get([KEYS.log, KEYS.errors]);
   const cut = (v: unknown) => (Array.isArray(v) ? v.slice(0, 20) : []);
   await chrome.storage.local.remove(KEYS.backtest);
+  // the stored candles (gtc:…) are only a saving of requests: the next read is a full page
+  const stored = Object.keys((await chrome.storage.local.get(null)) as Record<string, unknown>).filter((k) => k.startsWith('gtc:'));
+  if (stored.length) await chrome.storage.local.remove(stored);
   await chrome.storage.local.set({ [KEYS.log]: cut(r[KEYS.log]), [KEYS.errors]: cut(r[KEYS.errors]) });
 }
 

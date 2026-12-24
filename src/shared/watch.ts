@@ -1,5 +1,6 @@
 import type { ParsedInput } from '../core/parse';
 import type { SafetyLevel } from '../core/safety';
+import { NEAR_BUY } from '../core/strategy';
 
 export const MAX_WL = 50;
 /** GeckoTerminal spacing (keyless ~10 calls/min) */
@@ -70,6 +71,17 @@ export interface WlMeta {
   scanStartedAt: number | null;
   scanStatus: string;
   bulk: BulkProgress | null;
+  /** the last finished scan cycle (v0.8.2, Diagnostics): when, how long, and the requests it made by kind */
+  lastCycle: CycleStats | null;
+}
+
+export interface CycleStats {
+  at: number;
+  ms: number;
+  /** held trades / watched pairs whose chart was read */
+  held: number;
+  watched: number;
+  requests: { candles: number; candlesFull: number; pairs: number; tokens: number };
 }
 
 export interface AlertLogEntry {
@@ -162,7 +174,7 @@ const isInput = (x: unknown): x is ParsedInput => {
   return !!r && typeof r.addr === 'string' && (r.type === 'token' || (r.type === 'pair' && typeof r.chain === 'string'));
 };
 
-export const DEFAULT_META: WlMeta = { chartPtr: 0, lastScan: null, scanning: false, scanStartedAt: null, scanStatus: '', bulk: null };
+export const DEFAULT_META: WlMeta = { chartPtr: 0, lastScan: null, scanning: false, scanStartedAt: null, scanStatus: '', bulk: null, lastCycle: null };
 
 export function normalizeMeta(x: unknown): WlMeta {
   const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
@@ -186,7 +198,40 @@ export function normalizeMeta(x: unknown): WlMeta {
         pending: Array.isArray(b.pending) ? b.pending.filter(isInput) : [],
       }
       : null,
+    lastCycle: normalizeCycle(r.lastCycle),
   };
+}
+
+function normalizeCycle(x: unknown): CycleStats | null {
+  if (!x || typeof x !== 'object') return null;
+  const r = x as Record<string, unknown>;
+  const q = (r.requests && typeof r.requests === 'object' ? r.requests : {}) as Record<string, unknown>;
+  const at = fin(r.at);
+  if (at == null) return null;
+  const n = (v: unknown) => Math.max(0, Math.floor(fin(v) ?? 0));
+  return { at, ms: n(r.ms), held: n(r.held), watched: n(r.watched), requests: { candles: n(q.candles), candlesFull: n(q.candlesFull), pairs: n(q.pairs), tokens: n(q.tokens) } };
+}
+
+/** a Waiting coin that must fall at most 5% to Buy below, or an Entry: "Ready to buy" (read every cycle) */
+export function isReadyToBuy(w: WatchItem): boolean {
+  if (w.sig === 'entry') return true;
+  return w.sig === 'wait' && !w.deep && !w.thin && !!w.buyBelow && !!w.last && w.buyBelow / w.last - 1 >= -NEAR_BUY - 1e-12;
+}
+
+/** no watched pair goes unread longer than this while the budget allows (owner, 24 Dec) */
+export const WATCH_MAX_AGE_MS = 15 * 60_000;
+
+/**
+ * Which watched pairs get a chart read this cycle (v0.8.2): Ready to buy first (every cycle), then the longest unread
+ * — never read first. With the interval and budget of a normal cycle every pair comes round well inside 15 min.
+ */
+export function planCharts(queue: readonly WatchItem[], budget: number, _now: number = Date.now()): WatchItem[] {
+  if (budget <= 0) return [];
+  const age = (w: WatchItem) => w.checked ?? 0;
+  const byAge = (a: WatchItem, b: WatchItem) => age(a) - age(b);
+  const ready = queue.filter(isReadyToBuy).sort(byAge);
+  const rest = queue.filter((w) => !isReadyToBuy(w)).sort(byAge);
+  return [...ready, ...rest].slice(0, budget);
 }
 
 // ---------- sync split (v0.3 spec §8) ----------
