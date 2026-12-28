@@ -7,6 +7,7 @@
 // only changes counts and the rows (keyed, so a focused row keeps focus).
 import { h, setAttr } from '../../shared/dom';
 import { send } from '../../shared/messages';
+import { HELD_TEXT } from '../../shared/trades';
 import { MAX_WL } from '../../shared/watch';
 import { watchGroups, type WRow } from '../model';
 import type { View } from '../shell';
@@ -75,7 +76,7 @@ export function watchingView(a: { refresh(): void }): View {
     if (!v || add.disabled) return;
     try {
       const r = await send({ type: 'wl:addLinks', text: v });
-      S.addMsg = r.rejected.length ? 'Paste a Dexscreener pair link' : r.queued ? `Adding ${r.queued}` : '';
+      S.addMsg = r.rejected.length ? 'Paste a Dexscreener pair link' : [r.queued ? `Adding ${r.queued}` : '', r.held ? (r.queued || r.held > 1 ? `${r.held} already in Holding` : HELD_TEXT) : ''].filter(Boolean).join(', ');
       if (!r.rejected.length) input.value = '';
     } catch (e) {
       S.addMsg = errText(e);

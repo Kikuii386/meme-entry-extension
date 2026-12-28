@@ -3,7 +3,7 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
-import { toHeld } from '../shared/trades';
+import { HELD_TEXT, toHeld } from '../shared/trades';
 import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
 import { PageBridge } from './bridge';
@@ -12,7 +12,7 @@ import {
   chartMarks, DEFAULT_TOGGLES, scaleHeld, normalizeToggles, TOGGLES_KEY,
   type ArrowToggles,
 } from './arrows';
-import { chartShapes, errorModel, tableModel, type Action, type State } from './model';
+import { chartShapes, errorModel, keepLast, loadingModel, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -28,6 +28,12 @@ const REFRESH_MS = 60_000;
 
 let current: PairRef | null = null;
 let shown: PairRef | null = null;
+/** the pair the card on screen belongs to (from "Loading…" on) */
+let carded: PairRef | null = null;
+/** when the card's data last loaded completely (ms); 0 = never for this pair */
+let loadedAt = 0;
+/** something changed while the tab was hidden: load when it is shown again */
+let dirty = false;
 let seq = 0;
 let loading = false;
 /** the chart changed while a load was running → load again when it ends */
@@ -58,6 +64,7 @@ function stop(): void {
   timers.forEach(clearInterval);
   window.removeEventListener('popstate', checkUrl);
   overlay.destroy();
+  document.removeEventListener('visibilitychange', onVisible);
   bridge.call({ op: 'clear' }, 1000).catch(() => undefined).finally(() => bridge.destroy());
 }
 
@@ -68,6 +75,7 @@ async function readChart(my: number, deadline: number): Promise<{ anchor: HTMLIF
   let anchor: HTMLIFrameElement | null = null;
   for (;;) {
     anchor = findChartFrame(document)?.el ?? null;
+    if (my === seq && anchor && overlay.state.anchor !== anchor) overlay.set({ anchor }); // the card moves into the chart as soon as there is one
     if (anchor) {
       try {
         const payload = await bridge.call<{ bars?: unknown[] }>({ op: 'export' }, 5000);
@@ -141,36 +149,78 @@ async function toggle(kind: keyof ArrowToggles): Promise<void> {
   }
 }
 
+const visible = () => document.visibilityState === 'visible';
+
+/** the tab is shown again: load what it missed, or refresh data older than a minute (v0.8.4) */
+function onVisible(): void {
+  if (stopped || !visible() || !current || loading) return;
+  if (dirty || Date.now() - loadedAt > REFRESH_MS) void load(current);
+}
+
+/**
+ * Analyse the pair and show it. v0.8.4: a hidden tab does nothing (it loads when it is shown); a new pair's card appears
+ * at once as "Loading…", then with what is known without candles ("Candles waiting"), then complete — it never waits for
+ * GeckoTerminal; a refresh that fails keeps the last card, lines and arrows, marked "Data from 08:52".
+ */
 async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<void> {
   const my = ++seq;
-  loading = true;
+  loading = false;
   reloadAfter = false;
-  const fresh = !sameRef(ref, shown);
-  if (fresh) {
-    overlay.set({ model: null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, fallback: false, editing: null });
+  if (!sameRef(ref, carded)) {
+    carded = ref;
+    loadedAt = 0;
+    lastPayload = null;
+    const anchor = findChartFrame(document)?.el ?? null;
+    overlay.set({
+      model: visible() ? loadingModel() : null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, editing: null, dataFrom: null,
+      anchor, fallback: true, // no chart yet: the one-line badge until there is one
+    });
     clearOurs();
+  }
+  if (!visible()) {
+    dirty = true;
+    return;
+  }
+  dirty = false;
+  loading = true;
+  if (!overlay.state.model) overlay.set({ model: loadingModel() });
+  const complete = () => overlay.state.full && !overlay.state.full.waiting;
+  if (!complete()) {
+    void send({ type: 'analyze:full', ref, quick: true }).then((q) => {
+      if (my === seq && !complete()) overlay.set({ model: tableModel(q), full: q });
+    }, () => undefined); // the complete answer reports what went wrong
   }
   try {
     // first load of a pair: wait up to ~10 s for the chart; refreshes don't wait
-    const { anchor, payload } = await readChart(my, Date.now() + (fresh ? FIND_TIMEOUT_MS : (opts.chartWaitMs ?? 0)));
+    const { anchor, payload } = await readChart(my, Date.now() + (sameRef(ref, shown) ? (opts.chartWaitMs ?? 0) : FIND_TIMEOUT_MS));
     if (my !== seq) return;
     const p = payload as { resolution?: unknown; bars?: unknown } | undefined;
-    lastPayload = typeof p?.resolution === 'string' && Array.isArray(p.bars) ? { resolution: p.resolution, bars: p.bars as number[][] } : null;
-    overlay.set({ anchor, fallback: !anchor || overlay.state.fallback });
+    overlay.set({ anchor });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
     else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
     const full = await send({ type: 'analyze:full', ref, chart: payload });
     if (my !== seq) return;
     shown = ref;
+    const kept = keepLast(complete() ? overlay.state.full : null, full);
+    if (kept) {
+      overlay.set({ model: tableModel(kept), full: kept, dataFrom: overlay.state.dataFrom ?? loadedAt });
+      await draw(kept, tableModel(kept).state); // from the chart's last bars
+      return;
+    }
+    lastPayload = typeof p?.resolution === 'string' && Array.isArray(p.bars) ? { resolution: p.resolution, bars: p.bars as number[][] } : null;
     const model = tableModel(full);
-    overlay.set({ model, full });
+    loadedAt = Date.now();
+    overlay.set({ model, full, dataFrom: null });
     await draw(full, model.state);
   } catch (e) {
     if (!contextAlive()) return stop();
     if (my === seq) {
       shown = ref;
-      overlay.set({ model: errorModel(), full: null, note: null });
-      clearOurs();
+      if (complete()) overlay.set({ dataFrom: overlay.state.dataFrom ?? loadedAt });
+      else {
+        overlay.set({ model: errorModel(), full: null, note: null });
+        clearOurs();
+      }
       reportError('content: load', e);
     }
   } finally {
@@ -230,7 +280,7 @@ async function act(a: Action, value?: number): Promise<void> {
     const id = full?.trade?.id;
     if (a === 'watch') {
       const r = await send({ type: 'wl:add', ref });
-      overlay.set({ note: r.kind === 'full' ? 'Watchlist full' : null });
+      overlay.set({ note: r.kind === 'full' ? 'Watchlist full' : r.kind === 'held' ? HELD_TEXT : null });
     } else if (a === 'unwatch') {
       if (full?.watchId) await send({ type: 'wl:remove', id: full.watchId });
     } else if (a === 'entered') {
@@ -246,7 +296,11 @@ async function act(a: Action, value?: number): Promise<void> {
     } else if (a === 'undo') {
       await send({ type: 'trade:act', action: { kind: 'undo', id } });
     } else {
-      if (!px) return;
+      // the card shows old data after a failed refresh: its price is never recorded (v0.8.4)
+      if (!px || overlay.state.dataFrom != null) {
+        overlay.set({ note: 'Price not loaded yet, try again' });
+        return;
+      }
       await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px, rewatch: a !== 'closeDrop' } });
     }
   } catch (e) {
@@ -271,8 +325,9 @@ function checkUrl(): void {
   current = ref;
   if (!ref) {
     seq++;
-    shown = null;
-    overlay.set({ model: null, full: null, anchor: null });
+    shown = carded = null;
+    loading = false;
+    overlay.set({ model: null, full: null, anchor: null, dataFrom: null });
     clearOurs();
     return;
   }
@@ -329,11 +384,13 @@ async function init(): Promise<void> {
     }
     if (area === 'sync' && changes.settings) void loadSettings().then(() => current && load(current));
     // a press or Watch / Unwatch on another computer (or the popup): the open card follows
-    else if (area === 'sync' && current && !loading && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void load(current);
+    // (a running load may wait for GeckoTerminal: start over, its requests are shared)
+    else if (area === 'sync' && current && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void load(current);
   });
   timers.push(setInterval(() => {
-    if (current && document.visibilityState === 'visible' && !loading) void load(current);
+    if (current && visible() && !loading) void load(current);
   }, REFRESH_MS));
+  document.addEventListener('visibilitychange', onVisible);
 }
 
 init().catch((e) => reportError('content: init', e));

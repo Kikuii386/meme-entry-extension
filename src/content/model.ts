@@ -38,6 +38,8 @@ export interface TableModel {
   rows: Row[];
   /** fallback badge: one line, segments separated by spaces */
   badge: { text: string; tone?: Tone }[];
+  /** nothing known yet */
+  loading?: true;
   /** the one shortcut button on the bottom row of the card (not counted in the row limit) */
   shortcut: Action | null;
 }
@@ -123,6 +125,27 @@ function dropRow(d: DropCheck): Row {
   return { label: '3d / 24h', value: fmtSignedPct(d.ch3d), extra: fmtSignedPct(d.ch24h), valueTone: d.ch3d < 0 ? 'down' : undefined, extraTone: d.ch24h < 0 ? 'down' : 'up' };
 }
 
+/** the card before any answer (v0.8.4): it appears at once */
+export function loadingModel(): TableModel {
+  return { state: 'incomplete', loading: true, rows: [{ label: 'Loading…', value: '' }], badge: [{ text: 'Loading…', tone: 'muted' }], shortcut: null };
+}
+/** the candles are still on their way (v0.8.4): said on the card, nothing is judged from them */
+const WAITING: Row = { label: 'Candles', value: 'waiting', valueTone: 'wait' };
+
+/**
+ * A refresh that came back without candles keeps what the last good one said (v0.8.4): the new trade state, filters and
+ * pair data, with the old candles' analysis. The exit rules' result stays only while the trade is unchanged (a press
+ * changes it). Null when the new result stands on its own.
+ */
+export function keepLast(prev: FullResult | null, next: FullResult): FullResult | null {
+  if (!prev?.chart || !next.candleError || prev.ctx.pair.pairAddress !== next.ctx.pair.pairAddress || prev.ctx.pair.chainId !== next.ctx.pair.chainId) return null;
+  const same = JSON.stringify(prev.trade) === JSON.stringify(next.trade);
+  return {
+    ...next, chart: prev.chart, chartScale: prev.chartScale, candleSource: prev.candleSource, chartNote: prev.chartNote, candleError: undefined,
+    missing: prev.missing, verdict: prev.verdict, asOf: { ...next.asOf, candles: prev.asOf.candles }, exit: same ? prev.exit : null,
+  };
+}
+
 export function tableModel(r: FullResult): TableModel {
   if (r.trade) return holdingModel(r);
   const { fmt, mc } = valueFmt(r);
@@ -137,6 +160,7 @@ export function tableModel(r: FullResult): TableModel {
   const watch: Action = r.watchId ? 'unwatch' : 'watch';
 
   if (fails.length) return make('no-trade', fails[0].ui?.reason ?? fails[0].label, [safety]);
+  if (r.waiting) return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, WAITING, safety] };
   if (!Number.isFinite(r.ageH)) return make('incomplete', 'Pool age', [safety]);
   const sources = missingSources(r);
   if (candlesMissing(r)) return make('incomplete', sourcesText(['Candles', ...sources.filter((s) => s !== 'Candles')]), [safety]);
@@ -191,7 +215,7 @@ function holdingModel(r: FullResult): TableModel {
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   // owner, 2 Dec: the last 10% is kept only when the capital is back
   if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capital * 100)}%` });
-  rows.push(sellRow('Next sell', x?.rsiNow));
+  rows.push(r.waiting ? WAITING : sellRow('Next sell', x?.rsiNow));
   rows.push(safetyRow(r.safety));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
   return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut: null };

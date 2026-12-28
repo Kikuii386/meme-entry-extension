@@ -11,7 +11,7 @@ import { normalizeSettings, type Settings } from '../core/settings';
 import { BKK_OFFSET_SEC } from '../core/strategy';
 import { DEFAULT_TOGGLES, type ArrowToggles } from '../content/arrows';
 import { chainName, pairLink } from './alertText';
-import { normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from './trades';
+import { heldTrade, normalizeClosed, normalizeTrade, type ClosedTrade, type UserTrade } from './trades';
 import { MAX_WL, normalizeItem, splitItem, type WatchDef } from './watch';
 
 export const BACKUP_SCHEMA = 1;
@@ -305,10 +305,12 @@ export function planRestore(
 ): RestorePlan {
   const ids = new Set([...cur.trades.map((t) => t.id), ...cur.closed.map((c) => c.id)]);
   const held = new Set(cur.trades.map(pairKey));
+  const open: UserTrade[] = [...cur.trades];
   const trades: UserTrade[] = [];
   for (const t of b.trades) {
     if (ids.has(t.id) || held.has(pairKey(t))) continue;
     trades.push(t);
+    open.push(t);
     ids.add(t.id);
     held.add(pairKey(t));
   }
@@ -324,7 +326,7 @@ export function planRestore(
   let watchFull = 0;
   for (const w of b.watchlist) {
     const k = pairKey(w);
-    if (watched.has(k) || held.has(k)) continue;
+    if (watched.has(k) || heldTrade(open, w)) continue; // held: the pair, or its token in another pool (v0.8.4)
     if (cur.watchlist.length + watchlist.length >= MAX_WL) {
       watchFull++;
       continue;

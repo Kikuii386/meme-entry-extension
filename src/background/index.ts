@@ -14,9 +14,9 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, migrateCostDefault, runMigrations } from './storage';
 import {
-  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scanNow, scheduledScan, syncAlarm, updateItem,
+  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, dropHeldWatching, fillTradeTokens, processBulk, recoverAfterRestart, removeItem, scanNow, scheduledScan, syncAlarm, unwatchToken, updateItem,
 } from './watchlist';
-import { canonicalRef } from './address';
+import { pairAndToken } from './address';
 import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { noteShareMeta, readShare, release, shareView } from './share';
 import { netStats } from './netstats';
@@ -57,6 +57,9 @@ const ready: Promise<void> = (async () => {
   await persistTradeMerges().catch((e) => void logError('startup', e));
   await ensureDailyBackup().catch((e) => void logError('startup', e));
 })();
+
+// held coins do not belong in Watching (v0.8.4); not part of `ready`: older trades need their token looked up first
+void ready.then(fillTradeTokens.bind(null, undefined)).then(dropHeldWatching).catch((e) => void logError('startup', e));
 
 // ---- keep the MV3 service worker alive while API queues have work ----
 // (a queued GeckoTerminal call can wait tens of seconds; calling an extension API resets the idle timer)
@@ -139,7 +142,7 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
         }
       }
       const held = await tradeFor(req.ref);
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held, req.quick === true);
       const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
       const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
       return { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
@@ -150,13 +153,14 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       return getList();
     case 'trade:act': {
       // Entered: the canonical pairAddress, never the address as typed in the URL (v0.8.2)
-      const act = req.action.kind === 'enter' ? { ...req.action, ref: await canonicalRef(req.action.ref) } : req.action;
+      // and its token address (v0.8.4)
+      const act = req.action.kind === 'enter' ? { ...req.action, ...(await pairAndToken(req.action.ref)) } : req.action;
       const out = await applyTrade(act);
       const a = act;
       if (a.kind === 'enter') {
         // Watching → Holding: a held coin is not counted in the 50 (v0.3 spec §8.5)
-        const w = (await getList()).find((x) => x.chain === a.ref.chain && x.pair.toLowerCase() === a.ref.pair.toLowerCase());
-        if (w) await removeItem(w.id);
+        // every watched pool of the token goes (v0.8.4)
+        await unwatchToken({ ...a.ref, token: a.token });
       }
       if (a.kind === 'close' && out.closed && a.rewatch !== false) {
         // back to Watching (the card asked first when it was full)

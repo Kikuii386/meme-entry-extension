@@ -19,11 +19,12 @@ import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWar
 import type { HoldState } from '../shared/messages';
 import { rsiTraded } from '../core/indicators';
 import {
-  CANDLES_LINE, closedOutCard, entryCard, entryReachedCard, floorReachedCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
+  CANDLES_LINE, closedOutCard, entryCard, entryOpenCard, entryReachedCard, floorReachedCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
-import { toHeld, type UserTrade } from '../shared/trades';
+import { HELD_TEXT, heldTrade, toHeld, type UserTrade } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
-import { openTrades, retargetTrade } from './trades';
+import { openTrades, retargetTrade, setTradeTokens } from './trades';
+import type { Priority } from './queue';
 import type { Candle, DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
@@ -84,10 +85,12 @@ function mutate<T>(fn: (list: WatchItem[]) => T): Promise<T> {
   });
 }
 /** restore: add backed-up coins (already de-duplicated by pair and capped by planRestore), scan state fresh */
-export function restoreWatch(defs: WatchDef[]): Promise<number> {
+export async function restoreWatch(defs: WatchDef[]): Promise<number> {
+  const trades = await openTrades();
   return mutate((list) => {
     let n = 0;
     for (const d of defs) {
+      if (heldTrade(trades, d)) continue; // held coins are not watched (v0.8.4)
       if (list.length >= MAX_WL) break;
       const k = `${d.chain}:${d.pair.toLowerCase()}`;
       if (list.some((w) => w.id === d.id || `${w.chain}:${w.pair.toLowerCase()}` === k)) continue;
@@ -158,12 +161,45 @@ export async function repairAddresses(): Promise<number> {
 type PoolRead = Fresh<Candle[]> & { pair: string };
 
 /**
+ * Trades entered before v0.8.4 have no token address: looked up on Dexscreener (one batch per chain) until each has one.
+ * `live`: pairs a scan has just read.
+ */
+export async function fillTradeTokens(live?: ReadonlyMap<string, DexPair>): Promise<void> {
+  const missing = (await openTrades()).filter((t) => !t.token);
+  if (!missing.length) return;
+  const pairs = live ?? (await livePairs(missing));
+  const found = new Map<string, string>();
+  for (const t of missing) {
+    const token = pairs.get(poolKey(t.chain, t.pair))?.baseToken.address;
+    if (token) found.set(t.id, token);
+  }
+  await setTradeTokens(found);
+}
+
+/** a coin that is held does not belong in Watching (v0.8.4): removed, and noted in Diagnostics with when it was added */
+export async function dropHeldWatching(): Promise<number> {
+  const trades = await openTrades();
+  if (!trades.length) return 0;
+  const bad = (await getList()).filter((w) => heldTrade(trades, w));
+  if (!bad.length) return 0;
+  const ids = new Set(bad.map((w) => w.id));
+  await mutate((list) => void list.splice(0, list.length, ...list.filter((w) => !ids.has(w.id))));
+  for (const w of bad) void logError('watchlist', `Held coin found in Watching: ${w.name}`, `added ${new Date(w.addedAt).toISOString()} · ${w.id}`);
+  return bad.length;
+}
+
+/** Entered: every watched pool of that token leaves Watching */
+export function unwatchToken(c: { chain: string; pair: string; token?: string | null }): Promise<void> {
+  return mutate((list) => void list.splice(0, list.length, ...list.filter((w) => !heldTrade([{ ...c, symbol: '', token: c.token ?? undefined }], w))));
+}
+
+/**
  * Candles for a stored pool. GeckoTerminal answers 404 for an address it does not know — a lower-cased Solana address
  * for one: look it up on Dexscreener once, store the canonical address (`fix`) and read again. EVM pools are never
  * looked up; an address Dexscreener does not change is not read twice.
  */
 async function readCandles(
-  chainId: string, pair: string, priority: 'high' | 'low', fresh: boolean, fix: (canon: string) => Promise<unknown>, retry429 = true,
+  chainId: string, pair: string, priority: Priority, fresh: boolean, fix: (canon: string) => Promise<unknown>, retry429 = true,
 ): Promise<PoolRead> {
   try {
     return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh, retry429)), pair };
@@ -254,17 +290,18 @@ function makeItem(pair: DexPair): WatchItem {
   };
 }
 
-type AddOutcome = { kind: 'added' | 'dup' | 'full'; symbol: string };
+type AddOutcome = { kind: 'added' | 'dup' | 'full' | 'held'; symbol: string };
 
 const SAFETY_FAIL_STATUS = '❌ ไม่ผ่านความปลอดภัย — ไม่สแกนกราฟ';
 /** the scan rechecks a coin whose safety is not known (not pass, not fail) at most this often (v0.7.3) */
 export const SAFETY_RECHECK_MS = 6 * 3600_000;
-const safetyKnown = (w: Pick<WatchItem, 'safe'>) => w.safe === 'pass' || w.safe === 'fail';
+/** safety rechecks in one cycle (two Dexscreener calls each) */
+const SAFETY_PER_CYCLE = 10;
 
 type SafetyPatch = Pick<WatchItem, 'safe' | 'safeNote' | 'safeAt'>;
 /**
- * The six filters again for a watched coin (v0.7.3, owner 3 Dec — CASHCAT): a check that was unknown at Add must not
- * stay unknown. A failed read keeps the old answer (still unknown) but counts as a check for the 6 h spacing.
+ * The six filters again for a watched coin (v0.7.3, owner 3 Dec — CASHCAT; every coin since v0.8.4): what was true at
+ * Add need not be true now. A failed read keeps the old answer (still unknown) but counts as a check for the 6 h spacing.
  */
 async function recheckSafety(w: WatchItem, settings: Settings): Promise<SafetyPatch> {
   const at = Date.now();
@@ -291,6 +328,7 @@ function applySafety(x: WatchItem, p: SafetyPatch): void {
 async function addOne(inp: ParsedInput, settings: Settings): Promise<AddOutcome> {
   const { ctx, safety } = await runSafety(inp, settings, 'low');
   const item = makeItem(ctx.pair);
+  if (heldTrade(await openTrades(), item)) return { kind: 'held', symbol: item.symbol };
   Object.assign(item, safetySummary(safety));
   if (item.safe === 'fail') item.status = SAFETY_FAIL_STATUS;
   return mutate((list): AddOutcome => {
@@ -301,16 +339,17 @@ async function addOne(inp: ParsedInput, settings: Settings): Promise<AddOutcome>
   });
 }
 
-export type AddResult = { message: string; kind: 'added' | 'dup' | 'full' };
+export type AddResult = { message: string; kind: 'added' | 'dup' | 'full' | 'held' };
 
 export async function addRef(ref: PairRef): Promise<AddResult> {
+  if (heldTrade(await openTrades(), ref)) return { message: HELD_TEXT, kind: 'held' };
   const list = await getList();
   if (list.some((w) => w.chain === ref.chain && w.pair.toLowerCase() === ref.pair.toLowerCase())) {
     return { message: 'อยู่ใน Watchlist แล้ว', kind: 'dup' };
   }
   if (list.length >= MAX_WL) return { message: `Watchlist เต็ม (${MAX_WL} เหรียญ) — ลบบางตัวก่อน`, kind: 'full' };
   const r = await addOne({ type: 'pair', chain: ref.chain, addr: ref.pair }, await loadSettings());
-  const msg = { added: `⭐ เพิ่ม ${r.symbol} เข้า Watchlist แล้ว`, dup: `${r.symbol} อยู่ใน Watchlist แล้ว`, full: `Watchlist เต็ม (${MAX_WL} เหรียญ)` }[r.kind];
+  const msg = { added: `⭐ เพิ่ม ${r.symbol} เข้า Watchlist แล้ว`, dup: `${r.symbol} อยู่ใน Watchlist แล้ว`, full: `Watchlist เต็ม (${MAX_WL} เหรียญ)`, held: HELD_TEXT }[r.kind];
   return { message: msg, kind: r.kind };
 }
 
@@ -324,11 +363,16 @@ export async function bulkAdd(text: string): Promise<{ queued: number }> {
 }
 
 /** Watching: Dexscreener pair links only (v0.3 spec §8.5); anything else is handed back, never guessed. */
-export async function addLinks(text: string): Promise<{ queued: number; rejected: string[] }> {
-  const { refs, rejected } = parsePairLinks(text);
-  if (!refs.length) return { queued: 0, rejected };
+export async function addLinks(text: string): Promise<{ queued: number; rejected: string[]; held: number }> {
+  const { refs: all, rejected } = parsePairLinks(text);
+  // held coins are not watched (v0.8.4): the same pair, or the same token in another pool (one lookup per chain)
+  const trades = all.length ? await openTrades() : [];
+  const pairs = trades.length ? await livePairs(all) : new Map<string, DexPair>();
+  const refs = all.filter((x) => !heldTrade(trades, { ...x, token: pairs.get(poolKey(x.chain, x.pair))?.baseToken.address }));
+  const held = all.length - refs.length;
+  if (!refs.length) return { queued: 0, rejected, held };
   const r = await queueInputs(refs.map((x) => ({ type: 'pair' as const, chain: x.chain, addr: x.pair })));
-  return { ...r, rejected };
+  return { ...r, rejected, held };
 }
 
 async function queueInputs(inputs: ParsedInput[]): Promise<{ queued: number }> {
@@ -446,7 +490,7 @@ class CycleReads {
   can(chainId: string, pair: string): boolean {
     return this.left > 0 && this.limited < 2 && !this.done.has(poolKey(chainId, pair));
   }
-  async read(chainId: string, pair: string, priority: 'high' | 'low', fix: (canon: string) => Promise<unknown>): Promise<PoolRead> {
+  async read(chainId: string, pair: string, priority: Priority, fix: (canon: string) => Promise<unknown>): Promise<PoolRead> {
     this.done.add(poolKey(chainId, pair));
     for (;;) {
       this.left--;
@@ -479,7 +523,7 @@ async function livePairs(refs: readonly PairRef[]): Promise<Map<string, DexPair>
   for (const r of refs) byChain.set(r.chain, (byChain.get(r.chain) ?? new Map<string, string>()).set(r.pair.toLowerCase(), r.pair));
   for (const [c, addrs] of byChain) {
     try {
-      for (const p of (await fetchPairs(c, [...addrs.values()], 'low')).value) out.set(poolKey(c, p.pairAddress), p);
+      for (const p of (await fetchPairs(c, [...addrs.values()], 'mid')).value) out.set(poolKey(c, p.pairAddress), p);
     } catch {
       /* already logged by the API layer; prices for this chain stay as they were */
     }
@@ -522,8 +566,11 @@ async function runScan(gen: number, force: boolean): Promise<void> {
       await repairAddresses().catch((e) => void logError('scan', e, 'repair addresses'));
       await pruneStoredCandles().catch(() => undefined);
     }
+    const live = await livePairs([...(await openTrades()), ...(await getList())]);
+    await fillTradeTokens(live);
+    await dropHeldWatching(); // e.g. entered on one computer while another one added it
     const list = await getList();
-    const cy: Cycle = { live: await livePairs([...(await openTrades()), ...list]), reads: new CycleReads(chartsPerCycle(settings.scanIntervalMin)), force };
+    const cy: Cycle = { live, reads: new CycleReads(chartsPerCycle(settings.scanIntervalMin)), force };
     await mutate((items) => {
       for (const w of items) {
         const p = cy.live.get(poolKey(w.chain, w.pair));
@@ -542,9 +589,11 @@ async function runScan(gen: number, force: boolean): Promise<void> {
     const held = await scanHoldings(settings, force, cy);
     if (rulesChanged(before, await holdStates())) await share();
 
-    // 2) safety not known yet (unknown at Add): recheck at most every 6 h per coin (v0.7.3)
+    // 2) the six filters again, every coin at most every 6 h (v0.7.3; since v0.8.4 also the ones that passed or failed)
+    let checks = 0;
     for (const w of list) {
-      if (safetyKnown(w) || (w.safeAt != null && Date.now() - w.safeAt < SAFETY_RECHECK_MS)) continue;
+      if (w.safeAt != null && Date.now() - w.safeAt < SAFETY_RECHECK_MS) continue;
+      if (++checks > SAFETY_PER_CYCLE) break;
       const p = await recheckSafety(w, settings);
       Object.assign(w, p);
       await mutate((items) => {
@@ -593,7 +642,9 @@ async function runScan(gen: number, force: boolean): Promise<void> {
         }
         return out;
       });
-      for (const a of fresh) await emit(a);
+      // looked up again right before sending (v0.8.4): entered meanwhile, here or on another computer → nothing goes out
+      if (fresh.length && heldTrade(await openTrades(), w)) await dropHeldWatching();
+      else for (const a of fresh) await emit(a);
       if (changed) await share();
     }
     if (mine()) {
@@ -707,6 +758,9 @@ interface ChartCheck {
   safety?: SafetyPatch;
 }
 
+/** "Entry now" goes out at most this long after the signal bar closed (owner, 28 Dec: QUADRA, bar 00:15 sent at 09:21) */
+const SIGNAL_FRESH_SEC = 30 * 60;
+
 /** the act-now card a heads-up leads to, and back (v0.8.1: one outcome per bar) */
 const ACT_OF: Record<WarnKind, PendingKind> = { stop: 'stop', floor: 'sellAll', rsi: 'sell1' };
 const WARN_OF: Record<PendingKind, WarnKind> = { stop: 'stop', sellAll: 'floor', sell1: 'rsi' };
@@ -733,7 +787,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
     let t = t0;
     try {
       const fix = (canon: string) => retargetTrade(t0.id, canon);
-      const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'high', fresh, fix), fresh: true };
+      const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'mid', fresh, fix), fresh: true };
       if (!src) {
         if (prev[t0.id]) holdState[t0.id] = prev[t0.id]; // never read yet and no read now: nothing new to say
         continue;
@@ -814,7 +868,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
 async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (canon: string) => Promise<unknown>): Promise<{ data: PoolRead; fresh: boolean } | null> {
   const stored = await storedCandles(t.chain, t.pair, '15m');
   const asIs = stored && { data: { ...stored, pair: t.pair }, fresh: false };
-  const read = async () => ({ data: await cy.reads.read(t.chain, t.pair, 'high', fix), fresh: true });
+  const read = async () => ({ data: await cy.reads.read(t.chain, t.pair, 'mid', fix), fresh: true });
   if (cy.force || !stored || closeSlot(stored.at) < closeSlot(Date.now())) {
     if (!cy.reads.can(t.chain, t.pair)) return asIs;
     try {
@@ -840,7 +894,7 @@ async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (ca
  * sent by the scan at most once per pair per Bangkok day, with Settings → Warn when price reaches Buy below); its
  * close: a signal → the Entry card above; closed above Buy below and a warning went out for it → a silent
  * "No entry" (`pair|bar|entryNo`).
- * Safety not known yet (v0.7.3): rechecked right before an Entry / Entry reached alert would go out; a fail → No trade
+ * Safety is rechecked right before an Entry / Entry reached alert would go out (v0.7.3, every coin v0.8.4); a fail → No trade
  * and no alert; still unknown → the Entry with "Safety: … unknown, check before buying" (row "Entry, check safety").
  * Candle problems: the same, with "Candles incomplete" ("Entry, check candles").
  */
@@ -866,8 +920,14 @@ export async function checkChart(
     const ew = ch.entryWarning ?? null;
     const key = sig ? `drop@${bkkDay(sig.t)}` : null;
     // an Entry / Entry reached alert is about to go out and the filters are not known yet: check them again first
-    const willAlert = (key != null && w.lastSetup !== key) || (ew != null && settings.earlyEntry && w.entryWarnDay !== bkkDay(ew.t));
-    const safety = willAlert && !safetyKnown(w) ? await recheckSafety(w, settings) : undefined;
+    // "Entry now" only while the signal is news (v0.8.4); later: "Entry still open" when the last closed bar is still at
+    // or below Buy below (and not too deep), else nothing goes out (the day's alert is not used up)
+    const late = sig != null && Date.now() / 1000 - (sig.t + 900) > SIGNAL_FRESH_SEC;
+    // one outcome per bar: a signal bar already closed out as "No entry" never gets the Entry now card
+    const decidedNo = sig != null && (await wasSent(`${w.pair}|${sig.t}|entryNo`));
+    const sendable = sig != null && !decidedNo && (!late || (d.hit && !ch.thin));
+    const willAlert = (sendable && key != null && w.lastSetup !== key) || (ew != null && settings.earlyEntry && w.entryWarnDay !== bkkDay(ew.t));
+    const safety = willAlert ? await recheckSafety(w, settings) : undefined;
     const safe = safety?.safe ?? w.safe;
     if (safe === 'fail') return { status: SAFETY_FAIL_STATUS, hot: false, sig: 'no-trade', safety };
     // filters still unknown or candle problems: still shown / notified, but never as a clean ✅ (fail-safe)
@@ -907,9 +967,7 @@ export async function checkChart(
         closedOut.push(cardAlert(`${w.pair}|${b.t}|entryNo`, closedOutCard({ ...o, held: false }), ref, { replaces: warnKey, barCloseT: b.t + 900 }));
       }
     }
-    // one outcome per bar: a signal bar already closed out as "No entry" never gets the Entry now card
-    const decidedNo = sig != null && (await wasSent(`${w.pair}|${sig.t}|entryNo`));
-    if (!sig || !key || decidedNo) return { status, hot: !!ch.entry, ...state, ...warn, closedOut };
+    if (!sig || !key || !sendable) return { status, hot: !!ch.entry, ...state, ...warn, closedOut };
     return {
       status,
       hot: !!ch.entry,
@@ -919,7 +977,9 @@ export async function checkChart(
       setupKey: key,
       alert: cardAlert(
         `${w.pair}|${sig.t}|entry`,
-        entryCard({ ...vo, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, checks }),
+        late
+          ? entryOpenCard({ ...vo, barT: sig.t, price: Number(pair?.priceUsd) > 0 ? Number(pair!.priceUsd) : ch.price!, ch3d: d.ch3d, ch24h: d.ch24h, buyBelow: d.buyBelow, stopFrac, checks })
+          : entryCard({ ...vo, barT: sig.t, price: sig.close, ch3d: sig.ch3d, ch24h: sig.ch24h, buyBelow: sig.buyBelow, stopFrac, checks }),
         ref,
         { button: true, barCloseT: sig.t + 900 },
       ),

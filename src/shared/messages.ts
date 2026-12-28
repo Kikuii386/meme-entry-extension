@@ -49,7 +49,8 @@ export interface PairRef {
 /** content / popup → background */
 export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
-  | { type: 'analyze:full'; ref: PairRef; chart?: unknown }
+  /** `quick`: what is known without candles (v0.8.4: the card shows it while they are on their way) */
+  | { type: 'analyze:full'; ref: PairRef; chart?: unknown; quick?: boolean }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'wl:list' }
   | { type: 'pop:state' }
@@ -91,10 +92,10 @@ export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
 export type ResultOf<R extends Request['type']> =
   R extends 'analyze:safety' ? SafetyResult :
   R extends 'analyze:full' ? FullResult :
-  R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' } :
+  R extends 'wl:add' ? { message: string; kind: 'added' | 'dup' | 'full' | 'held' } :
   R extends 'wl:list' ? WatchItem[] :
   R extends 'pop:state' ? PopupState :
-  R extends 'wl:addLinks' ? { queued: number; rejected: string[] } :
+  R extends 'wl:addLinks' ? { queued: number; rejected: string[]; held: number } :
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
