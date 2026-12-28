@@ -88,7 +88,7 @@ Values follow Settings → Show values as (`MC $1.24M` or the price), using the 
   - Trading: `Stop loss` input (`50%`, existing limits); `Show values as` segmented `Market cap` / `Price`.
   - Chart: switches `Entry signals`, `Sell signals`, `Closed trades` (existing arrow toggles).
   - Appearance: `Theme` segmented `System` / `Light` / `Dark`.
-  - Telegram (last): `Bot token` (password field, shows only the masked tail), `Group chat ID`, switch `Send from this computer` with note `Only one computer should send`, outline clay button `Send test message` → `Sending test message` → `Test message sent` (2 s) or the error in clay under it.
+  - Telegram (last): `Bot token` (password field, shows only the masked tail), `Group chat ID`, switch `Send from this computer` with note `This computer scans and sends. Turn it on for one only` (v0.8.3), outline clay button `Send test message` → `Sending test message` → `Test message sent` (2 s) or the error in clay under it.
 - Text links `Diagnostics`, `About` open sub-pages with a `Back` button (existing content).
 - Switch: 40 × 24 track (on moss, off line), 20 px knob `--s100`, `role="switch"`, `aria-checked`. Segmented: 4 px padding, 36 px items, a sliding `--s100` indicator behind the selected item, `role="radiogroup"` / `radio`.
 - Card opacity setting is no longer shown (keep the stored value).

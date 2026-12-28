@@ -38,6 +38,18 @@ export function extendToRead(cs: readonly Candle[], tfSec: number, atSec: number
 export const liveSeries = (raw: readonly Candle[], tfSec: number, readAtSec: number | null | undefined): Candle[] =>
   extendToRead(sanitizeCandles(raw, tfSec).candles, tfSec, readAtSec);
 
+/**
+ * The series with the forming bar at the live price (v0.8.3): is a level reached right now? `cs` = a liveSeries. The
+ * bar's low is the live price alone — a lower low already in the data was judged when it was read. Only a question to
+ * ask GeckoTerminal again, never a signal by itself.
+ */
+export function withLivePrice(cs: readonly Candle[], tfSec: number, price: number, nowSec: number): Candle[] {
+  const out = extendToRead(cs, tfSec, nowSec + CLOSE_GRACE_SEC); // no grace: the bar running on the clock
+  const f = out[out.length - 1];
+  if (f) out[out.length - 1] = { ...f, h: Math.max(f.h, price), l: price, c: price, v: Math.max(f.v, 1) };
+  return out;
+}
+
 export interface CandleQuality {
   /** bars dropped as invalid (non-finite, ≤ 0 price, negative volume, duplicate time) */
   dropped: number;

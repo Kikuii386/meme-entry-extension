@@ -20,7 +20,9 @@ function cardBody(c: HoldCard): HTMLElement[] {
       h('span', { class: 'sold num' }, `${c.sold}/${c.of}`)),
   ];
   // the forming bar is past the stop / floor / RSI 80 (v0.4.6): "Stop reached, closes 18:30" in ochre
-  if (c.warn) out.push(h('div', { class: 'l3 ochre' }, c.warn));
+  // the scanner went quiet: whatever the card says is from then (v0.8.3)
+  if (c.old) out.push(h('div', { class: 'l3 clay' }, c.old));
+  else if (c.warn) out.push(h('div', { class: 'l3 ochre' }, c.warn));
   return out;
 }
 
@@ -33,7 +35,7 @@ export function holdingView(): View {
   const empty = h('p', { class: 'empty' }, 'No trades held');
   const root = h('div', { class: 'page' }, titleRow('My trades', h('span', { class: 'right num' }, up, down)), list, empty);
   const update = () => {
-    const m = holdingCards(S.state?.holdings ?? [], S.settings.displayUnit, S.settings.stopPct / 100, S.settings.costPerLegPct / 100);
+    const m = holdingCards(S.state?.holdings ?? [], S.settings.displayUnit, S.settings.stopPct / 100, S.settings.costPerLegPct / 100, Date.now(), S.state?.lastScan ?? null);
     text(up, `${m.up} up`);
     text(down, `${m.down} down`);
     syncList(list, m.cards, (c) => c.key,

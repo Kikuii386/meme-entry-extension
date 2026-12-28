@@ -28,6 +28,7 @@ describe('watchlist (background)', () => {
 
   it('adds a pair with its safety summary, rejects duplicates, schedules the alarm', async () => {
     const env = installChromeMock();
+    env.store.sendFromHere = true; // only the scanner computer has the scan alarm (v0.8.3)
     mockFetch({ price: '0.002' });
     const wl = await import('../src/background/watchlist');
     const r1 = await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });

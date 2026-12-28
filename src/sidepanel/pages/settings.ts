@@ -4,7 +4,7 @@
 import { TOGGLE_ROWS } from '../../content/overlay';
 import { costPct, STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
-import { browserName, diagText } from '../../shared/diag';
+import { browserName, cycleLine, diagText, netLine, shareLine } from '../../shared/diag';
 import { h, setAttr, type Child } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import { LIMITATIONS } from '../../core/safety';
@@ -74,7 +74,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     void tgSave({ token: v });
   });
   chat.addEventListener('change', () => void tgSave({ chatId: chat.value.trim() }));
-  const sendHere = switchRow('Send from this computer', 'Only one computer should send', !!S.tg?.sendFromHere, () => void tgSave({ sendFromHere: !S.tg?.sendFromHere }));
+  const sendHere = switchRow('Send from this computer', 'This computer scans and sends. Turn it on for one only', !!S.tg?.sendFromHere, () => void tgSave({ sendFromHere: !S.tg?.sendFromHere }));
   // v0.4.6: warn when the forming bar's RSI reaches 80 (stop / floor warnings are always on); synced setting
   const earlyRsi = switchRow('Early RSI alerts', 'Stop and Floor warnings are always on', S.settings.earlyRsi, () => {
     void saveSettings({ earlyRsi: !S.settings.earlyRsi }).then(a.refresh);
@@ -310,6 +310,9 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
     info.replaceChildren(...[
       h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
       d ? h('p', { class: 'note' }, `browser: ${browserName(d.userAgent)}`) : null,
+      d ? h('p', { class: 'note' }, shareLine(d.share, Date.now())) : null,
+      d ? h('p', { class: 'note' }, cycleLine(d.meta)) : null,
+      d ? h('p', { class: 'note' }, netLine(d.net)) : null,
       d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
       d?.backup ? h('p', { class: 'note' }, `Backup ${d.backup.set ? 'set' : 'not set'}  last ok ${d.backup.lastOkAt ? new Date(d.backup.lastOkAt).toLocaleString('en-GB') : 'never'}${d.backup.lastError ? `  last error ${d.backup.lastError}` : ''}`) : null,
     ].filter((x): x is HTMLParagraphElement => !!x));

@@ -8,6 +8,7 @@
 //    keys whose value changed (sync allows 120 writes / min, 8 KB per key, 100 KB in all)
 // Everything important lives here, never only in memory (MV3 workers are killed at will).
 
+import { SHARE_PREFIX } from '../shared/share';
 import { COST_PCT, normalizeSettings, type Settings } from '../core/settings';
 import { ERROR_LOG_MAX } from '../shared/diag';
 import { normalizeList, normalizeMeta, splitItem, WATCH_PREFIX } from '../shared/watch';
@@ -42,6 +43,11 @@ export const KEYS = {
   tgStatus: 'telegramStatus',
   /** per open trade: the pending rule and the last price, from the scan (popup Holding tab) */
   holdState: 'holdState',
+  /** v0.8.3: this computer's random id, and the other computer that published scan results last (local) */
+  deviceId: 'deviceId',
+  otherScanner: 'otherScanner',
+  /** v0.8.3: failed candle reads of watched pools for the current 15m close: pool → [close, tries] (local) */
+  readFails: 'readFails',
   /** backup web app URL + key (sync) — never logged, never in diagnostics */
   backup: 'backup',
   /** last backup result and the hash of what the sheet accepted (local) */
@@ -102,7 +108,7 @@ export async function clearArrowCaches(): Promise<number> {
 
 /** keys that live in chrome.storage.sync (exact keys and prefixes) */
 export const SYNC_KEYS = [KEYS.settings, KEYS.telegram, 'arrowToggles', KEYS.backup] as const;
-export const SYNC_PREFIXES = [WATCH_PREFIX, 'trade:', 'rc:'] as const;
+export const SYNC_PREFIXES = [WATCH_PREFIX, 'trade:', 'rc:', SHARE_PREFIX] as const;
 export const isSyncKey = (k: string) => (SYNC_KEYS as readonly string[]).includes(k) || SYNC_PREFIXES.some((p) => k.startsWith(p));
 
 export class SyncFullError extends Error {

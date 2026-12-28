@@ -135,6 +135,8 @@ async function start(): Promise<void> {
     S.btProgress = p;
     refresh();
   });
+  // "Last scan" turns red by the clock alone when the scanner goes quiet (v0.8.3)
+  setInterval(refresh, 30_000);
   void followPair();
 }
 

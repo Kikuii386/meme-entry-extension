@@ -22,12 +22,22 @@ function mockFetch(o: { hangCandles?: boolean } = {}) {
   return gt;
 }
 
+/** drive the 6.5 s queue gap without waiting for it */
+async function run<T>(p: Promise<T>): Promise<T> {
+  let done = false;
+  void p.then(() => (done = true), () => (done = true));
+  for (let k = 0; k < 300 && !done; k++) await vi.advanceTimersByTimeAsync(1_000);
+  return p;
+}
+
 async function setup(o: { hangCandles?: boolean } = {}) {
   const env = installChromeMock();
   env.sync.settings = { scanIntervalMin: 2 };
+  env.store.sendFromHere = true; // the scanner computer (v0.8.3)
   const gt = mockFetch(o);
   const wl = await import('../src/background/watchlist');
-  await wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
+  const add = wl.addRef({ chain: 'solana', pair: PUMP_PAIR });
+  await (vi.isFakeTimers() && !o.hangCandles ? run(add) : add);
   env.sync['trade:u1'] = { id: 'u1', chain: 'solana', pair: HELD_PAIR, symbol: 'HELD/SOL', entry: 0.002, entryT: Date.now() - 3600_000, sold: [], undo: null };
   return { env, wl, gt };
 }
@@ -38,14 +48,16 @@ describe('Scan now (background)', () => {
   afterEach(() => vi.useRealTimers());
 
   it('runs now, held trades first, with fresh candles (the candle cache is bypassed for that run)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(Math.floor(Date.now() / 900_000) * 900_000 + 300_000); // mid-bar: no close during the test
     const { wl, gt } = await setup();
-    await wl.scan();
+    await run(wl.scan());
     const before = gt.length;
     expect(before).toBe(2); // held + watched
-    await wl.scan(); // a normal scan right after: candles from the cache
+    await run(wl.scan()); // a normal scan right after: no new close, no request
     expect(gt.length).toBe(before);
     expect(await wl.scanNow()).toEqual({ started: true });
-    await wl.scanDone();
+    await run(wl.scanDone());
     const after = gt.slice(before);
     expect(after).toHaveLength(2);
     expect(after[0]).toContain(HELD_PAIR);
@@ -53,12 +65,13 @@ describe('Scan now (background)', () => {
   }, 20_000);
 
   it('recreates a missing alarm', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { env, wl } = await setup();
     await chrome.alarms.clear(wl.ALARM);
     expect(env.alarms.has(wl.ALARM)).toBe(false);
     await wl.scanNow();
     expect(env.alarms.has(wl.ALARM)).toBe(true);
-    await wl.scanDone();
+    await run(wl.scanDone());
   }, 20_000);
 
   it('a running scan younger than 3 × the interval is left alone; older → logged as stuck and replaced', async () => {

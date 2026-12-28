@@ -1,3 +1,4 @@
+import type { ShareView } from './share';
 import type { CycleStats } from './watch';
 
 // Shared shapes for the local error log and the diagnostics copy (popup).
@@ -15,6 +16,13 @@ export interface ErrorEntry {
   count: number;
 }
 
+/** requests by host (v0.8.3) */
+export interface NetStats {
+  last15: Record<string, number>;
+  /** HTTP 429 answers today (Asia/Bangkok) */
+  today429: Record<string, number>;
+}
+
 export interface DiagInfo {
   version: string;
   schemaVersion: number | null;
@@ -28,6 +36,9 @@ export interface DiagInfo {
   telegram?: { chatId: string; ready: boolean; sendFromHere: boolean; status: { lastOkAt: number | null; lastError: string | null; lastErrorAt: number | null } };
   /** Backup set / not set and the last result — never the key or the URL */
   backup?: { set: boolean; lastOkAt: number | null; lastError: string | null };
+  /** v0.8.3: scanner or viewer, and when the shared result was published */
+  share?: ShareView & { at: number | null };
+  net?: NetStats;
   errors: ErrorEntry[];
 }
 
@@ -42,11 +53,22 @@ export function browserName(ua: string): Browser {
 }
 
 /** the last scan cycle (v0.8.2): how long it took and the requests it made, by kind */
-function cycleLine(meta: unknown): string {
+export function cycleLine(meta: unknown): string {
   const c = (meta as { lastCycle?: CycleStats | null } | null)?.lastCycle;
   if (!c) return 'last cycle: -';
   const r = c.requests;
   return `last cycle: ${Math.round(c.ms / 1000)} s · held ${c.held} · watched ${c.watched} · requests: candles ${r.candles} (full ${r.candlesFull}), pairs ${r.pairs}, tokens ${r.tokens}`;
+}
+
+/** "scan: viewer · shared result 95 s old" */
+export function shareLine(s: DiagInfo['share'], now: number): string {
+  if (!s) return 'scan: -';
+  const age = s.at ? `shared result ${Math.max(0, Math.round((now - s.at) / 1000))} s old` : 'no shared result';
+  return `scan: ${s.role} · ${age}${s.none ? ' · no computer is scanning' : ''}${s.clash ? ' · two computers are scanning' : ''}`;
+}
+export function netLine(n: NetStats | undefined): string {
+  const list = (r: Record<string, number> | undefined) => Object.entries(r ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([h, k]) => `${h} ${k}`).join(', ') || '0';
+  return `requests in 15 min: ${list(n?.last15)} · 429 today: ${list(n?.today429)}`;
 }
 
 /** Plain-text diagnostics the user can paste into a chat/issue. Contains no wallet or personal data. */
@@ -60,6 +82,8 @@ export function diagText(d: DiagInfo, now = Date.now()): string {
     `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,
     `meta: ${JSON.stringify(d.meta)}`,
     cycleLine(d.meta),
+    shareLine(d.share, now),
+    netLine(d.net),
     `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
     `telegram: ${d.telegram ? `ready=${d.telegram.ready} fromHere=${d.telegram.sendFromHere} lastOk=${d.telegram.status.lastOkAt ? iso(d.telegram.status.lastOkAt) : '-'} lastError=${d.telegram.status.lastError ?? '-'}` : '-'}`,
     `backup: ${d.backup ? `set=${d.backup.set} lastOk=${d.backup.lastOkAt ? iso(d.backup.lastOkAt) : '-'} lastError=${d.backup.lastError ?? '-'}` : '-'}`,

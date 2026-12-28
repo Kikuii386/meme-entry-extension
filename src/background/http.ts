@@ -5,6 +5,7 @@
 //  - 4xx (other than 429) and schema mismatches are never retried
 
 import { SchemaError } from '../core/validate';
+import { countRequest } from './netstats';
 
 export const TIMEOUT_MS = 15_000;
 export const MAX_RETRIES = 3;
@@ -66,6 +67,7 @@ export function postText(url: string, body: unknown, timeoutMs = TIMEOUT_MS): Pr
 async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  countRequest(host(url));
   try {
     let r: Response;
     try {
@@ -74,6 +76,7 @@ async function fetchJSON(url: string, init: RequestInit, timeoutMs: number): Pro
       if (ctl.signal.aborted) throw new TimeoutError(url, timeoutMs);
       throw new NetworkError(url, e);
     }
+    if (r.status === 429) countRequest(host(url), true);
     if (!r.ok) throw new HttpError(r.status, url, r.headers.get('retry-after'), init.method === 'POST' ? await errorDetail(r) : undefined);
     try {
       return await r.json();
@@ -108,6 +111,8 @@ export function backoffMs(attempt: number, random: () => number = Math.random, b
 
 export interface RetryOptions {
   retries?: number;
+  /** which errors are tried again (default: isRetryable) */
+  retryable?: (e: unknown) => boolean;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
   onRetry?: (attempt: number, e: unknown, waitMs: number) => void;
@@ -120,7 +125,7 @@ export async function withRetry<T>(fn: () => Promise<T>, o: RetryOptions = {}): 
     try {
       return await fn();
     } catch (e) {
-      if (attempt >= retries || !isRetryable(e)) throw e;
+      if (attempt >= retries || !(o.retryable ?? isRetryable)(e)) throw e;
       // 429: the host queue already paused itself; just add the jittered backoff on top
       const wait = backoffMs(attempt, o.random);
       o.onRetry?.(attempt + 1, e, wait);
