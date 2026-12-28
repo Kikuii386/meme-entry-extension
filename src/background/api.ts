@@ -9,7 +9,7 @@ import { GT_GAP_SEC } from '../shared/watch';
 import { MIN_BARS } from '../core/strategy';
 import { TTL, TtlCache, type Fresh } from './cache';
 import { logError } from './errlog';
-import { getJSON, HttpError, withRetry } from './http';
+import { getJSON, HttpError, isRetryable, withRetry } from './http';
 import { RateQueue, type Priority } from './queue';
 
 // One queue per host — the only place API calls are spaced (SPEC §3). An HTTP 429
@@ -26,6 +26,8 @@ export const cache = new TtlCache();
 const DEX = 'https://api.dexscreener.com';
 const enc = encodeURIComponent;
 
+const is429 = (e: unknown) => e instanceof HttpError && e.status === 429;
+
 // requests that really went out, by kind (cache hits are not counted) — the scan reports them per cycle (v0.8.2)
 const counts = { candles: 0, candlesFull: 0, pairs: 0, tokens: 0 };
 export type RequestCounts = Readonly<typeof counts>;
@@ -33,9 +35,11 @@ export const requestCounts = (): RequestCounts => ({ ...counts });
 type Kind = 'candles' | 'pairs' | 'tokens';
 
 /** queue → retry (5xx / network / timeout / 429, max 3) → validate. Failures are logged locally. */
-async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority, kind?: Kind): Promise<T> {
+async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority, kind?: Kind, retry429 = true): Promise<T> {
   try {
-    const json = await withRetry(() => q.run(() => { if (kind) counts[kind]++; return getJSON(url); }, priority));
+    const json = await withRetry(() => q.run(() => { if (kind) counts[kind]++; return getJSON(url); }, priority), {
+      retryable: (e) => isRetryable(e) && (retry429 || !is429(e)),
+    });
     return parse(source, schema, json);
   } catch (e) {
     void logError(source, e, url.replace(/^https:\/\//, ''));
@@ -112,12 +116,12 @@ interface Stored {
 const gtUrl = (net: string, pool: string, tf: (typeof TFS)[TfKey], limit: number) =>
   `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=${limit}&currency=usd`;
 
-async function readStored(key: string): Promise<{ full: number; bars: Candle[] } | null> {
+async function readStored(key: string): Promise<{ full: number; at: number; bars: Candle[] } | null> {
   try {
     const s = (await chrome.storage.local.get(key))[key] as Stored | undefined;
     if (!s || !Array.isArray(s.b) || !Number.isFinite(s.full)) return null;
     const bars = s.b.filter((r) => Array.isArray(r) && r.length === 6 && r.every(Number.isFinite)).map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
-    return bars.length ? { full: s.full, bars } : null;
+    return bars.length ? { full: s.full, at: Number.isFinite(s.at) ? s.at : 0, bars } : null;
   } catch {
     return null;
   }
@@ -139,22 +143,31 @@ export async function pruneStoredCandles(now = Date.now()): Promise<number> {
   return old.length;
 }
 
+const candleKey = (chain: string, pool: string, tfKey: TfKey) => `gt:${CHAIN_TO_GT[chain] || chain}:${pool}:${tfKey}`;
+
+/** the pool's stored candles and when they were read, without any request (v0.8.3); null when nothing is stored */
+export async function storedCandles(chain: string, pool: string, tfKey: TfKey): Promise<Fresh<Candle[]> | null> {
+  const s = await readStored(STORE_PREFIX + candleKey(chain, pool, tfKey));
+  return s && s.at > 0 ? { value: s.bars, at: s.at } : null;
+}
+
 /**
  * Candles from GeckoTerminal, oldest first (v0.8.2 incremental). The first read of a pool is a full page (1000 bars,
  * ~10 days of 15m — the entry needs 3 days back plus today) and is kept in chrome.storage.local; the next reads ask
  * for the newest GT_INCR bars and merge them by bar time (the forming bar is replaced). A full page again when nothing
  * is stored, the stored page is older than 1 day, or the stored bars do not reach the new ones (a gap: more than
  * GT_INCR bars missed, or a short page that does not overlap). The result equals a full read. TTL follows the
- * timeframe; `fresh` skips the in-memory cache (Scan now, v0.7.5).
+ * timeframe; `fresh` skips the in-memory cache (Scan now, v0.7.5). `retry429: false` hands a 429 straight back (the
+ * scanner decides what comes next; the host queue has paused itself all the same).
  */
-export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high', fresh = false): Promise<Fresh<Candle[]>> {
+export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high', fresh = false, retry429 = true): Promise<Fresh<Candle[]>> {
   const net = CHAIN_TO_GT[chain] || chain;
   const tf = TFS[tfKey];
-  const key = `gt:${net}:${pool}:${tfKey}`;
+  const key = candleKey(chain, pool, tfKey);
   if (fresh) cache.delete(key);
   return cache.get(key, TTL.candles(tf.sec), async () => {
     const stored = await readStored(STORE_PREFIX + key);
-    const get = (limit: number) => request(queues.gt, 'GeckoTerminal', gtUrl(net, pool, tf, limit), gtOhlcvResponse, priority, 'candles').then(candlesFromGt);
+    const get = (limit: number) => request(queues.gt, 'GeckoTerminal', gtUrl(net, pool, tf, limit), gtOhlcvResponse, priority, 'candles', retry429).then(candlesFromGt);
     const full = async () => {
       counts.candlesFull++;
       const bars = await get(GT_PAGE);

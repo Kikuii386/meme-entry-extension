@@ -12,27 +12,30 @@ import { fmtPrice } from '../core/format';
 import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
 import { DEFAULT_SETTINGS, type Settings } from '../core/settings';
-import { analyzeChart, bkkDay, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
+import { analyzeChart, bkkDay, entryWarning, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
-import { liveSeries } from '../core/candles';
+import { CLOSE_GRACE_SEC, liveSeries, withLivePrice } from '../core/candles';
 import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, type PendingKind, type WarnKind } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiTraded } from '../core/indicators';
 import {
   CANDLES_LINE, closedOutCard, entryCard, entryReachedCard, floorReachedCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
 } from '../shared/alertText';
-import { toHeld } from '../shared/trades';
+import { toHeld, type UserTrade } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
 import { openTrades, retargetTrade } from './trades';
-import type { DexPair } from '../core/types';
+import type { Candle, DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
   chartsPerCycle, joinItems, MAX_WL, normalizeItem, normalizeMeta, planCharts, splitItem, WATCH_PREFIX,
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { lookupCanonical } from './address';
-import { fetchCandles, fetchPairs, GT_PAGE, pruneStoredCandles, requestCounts } from './api';
+import { fetchCandles, fetchPairs, GT_PAGE, pruneStoredCandles, requestCounts, storedCandles } from './api';
+import type { Fresh } from './cache';
 import { runSafety } from './analyze';
+import { isScanner, publish } from './share';
+import { flushNet } from './netstats';
 import { logError } from './errlog';
 import { errMsg, HttpError } from './http';
 import { ALERT_LOG_MAX, KEYS, loadSettings, safeSet, syncSet } from './storage';
@@ -151,28 +154,34 @@ export async function repairAddresses(): Promise<number> {
   return n;
 }
 
+/** candles of a pool, when they were read, and its (maybe repaired) address */
+type PoolRead = Fresh<Candle[]> & { pair: string };
+
 /**
  * Candles for a stored pool. GeckoTerminal answers 404 for an address it does not know — a lower-cased Solana address
  * for one: look it up on Dexscreener once, store the canonical address (`fix`) and read again. EVM pools are never
  * looked up; an address Dexscreener does not change is not read twice.
  */
-async function readCandles(chainId: string, pair: string, priority: 'high' | 'low', fresh: boolean, fix: (canon: string) => Promise<unknown>) {
+async function readCandles(
+  chainId: string, pair: string, priority: 'high' | 'low', fresh: boolean, fix: (canon: string) => Promise<unknown>, retry429 = true,
+): Promise<PoolRead> {
   try {
-    return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh)), pair };
+    return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh, retry429)), pair };
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 404 || isEvmAddr(pair)) throw e;
     const canon = await lookupCanonical(chainId, pair, priority);
     if (!canon || canon === pair) throw e;
     await fix(canon);
-    return { ...(await fetchCandles(chainId, canon, '15m', priority, fresh)), pair: canon };
+    return { ...(await fetchCandles(chainId, canon, '15m', priority, fresh, retry429)), pair: canon };
   }
 }
 
 // ---------- alarms ----------
 
 export async function syncAlarm(count?: number, settings?: Settings): Promise<void> {
-  // held trades are scanned too (their stop and sell rules), with or without a watchlist
-  const n = (count ?? (await getList()).length) + (await openTrades()).length;
+  // held trades are scanned too (their stop and sell rules), with or without a watchlist; only the scanner computer
+  // ("Send from this computer") has the alarm (v0.8.3)
+  const n = (await isScanner()) ? (count ?? (await getList()).length) + (await openTrades()).length : 0;
   if (!n) {
     await chrome.alarms.clear(ALARM);
     return;
@@ -375,7 +384,7 @@ export async function processBulk(): Promise<void> {
   } finally {
     bulkLoop = false;
   }
-  if (addedAny) void scan();
+  if (addedAny && (await isScanner())) void scan(); // on another computer: the scanner reads the new coins in its next cycle
 }
 
 /** the only thing to change on a watched coin: whether its chart is scanned (no price targets, v0.4.8) */
@@ -413,11 +422,88 @@ export function scan(opt: { fresh?: boolean } = {}): Promise<void> {
   return running;
 }
 
-async function runScan(gen: number, freshCandles: boolean): Promise<void> {
+/** the scan alarm: only the scanner computer scans (v0.8.3); an alarm left over from an older version is removed */
+export async function scheduledScan(): Promise<void> {
+  if (await isScanner()) return scan();
+  await syncAlarm();
+}
+
+/** which 15m close a read made at `atMs` covers (the close counts after its grace — the same rule as extendToRead) */
+const closeSlot = (atMs: number) => Math.floor((atMs / 1000 - CLOSE_GRACE_SEC) / 900);
+const is429 = (e: unknown) => e instanceof HttpError && e.status === 429;
+const poolKey = (chainId: string, pair: string) => `${chainId}:${pair.toLowerCase()}`;
+
+/**
+ * The GeckoTerminal reads of one cycle (v0.8.3): at most `left`, one per pool. A 429 pauses the host queue; the same
+ * pool is asked once more after the pause, a second 429 ends the reads of this cycle. A pool that was not read stays
+ * due (its stored candles are older than the last close), so the next cycle goes on with it, held trades first, and the
+ * rules look back over every bar since: a close is judged late, never dropped.
+ */
+class CycleReads {
+  private limited = 0;
+  private done = new Set<string>();
+  constructor(private left: number) {}
+  can(chainId: string, pair: string): boolean {
+    return this.left > 0 && this.limited < 2 && !this.done.has(poolKey(chainId, pair));
+  }
+  async read(chainId: string, pair: string, priority: 'high' | 'low', fix: (canon: string) => Promise<unknown>): Promise<PoolRead> {
+    this.done.add(poolKey(chainId, pair));
+    for (;;) {
+      this.left--;
+      try {
+        return await readCandles(chainId, pair, priority, true, fix, false);
+      } catch (e) {
+        if (!is429(e) || ++this.limited >= 2) throw e;
+      }
+    }
+  }
+}
+
+/** what a scan cycle hands to the parts that read pools */
+interface Cycle {
+  /** live Dexscreener pairs, by poolKey */
+  live: Map<string, DexPair>;
+  reads: CycleReads;
+  /** Scan now: read every pool again, whatever is stored */
+  force: boolean;
+}
+const livePrice = (cy: Cycle, chainId: string, pair: string): number | null => {
+  const n = Number(cy.live.get(poolKey(chainId, pair))?.priceUsd);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** live prices of every held and watched pair: Dexscreener, ≤ 30 per call, one batch per chain */
+async function livePairs(refs: readonly PairRef[]): Promise<Map<string, DexPair>> {
+  const out = new Map<string, DexPair>();
+  const byChain = new Map<string, Map<string, string>>();
+  for (const r of refs) byChain.set(r.chain, (byChain.get(r.chain) ?? new Map<string, string>()).set(r.pair.toLowerCase(), r.pair));
+  for (const [c, addrs] of byChain) {
+    try {
+      for (const p of (await fetchPairs(c, [...addrs.values()], 'low')).value) out.set(poolKey(c, p.pairAddress), p);
+    } catch {
+      /* already logged by the API layer; prices for this chain stay as they were */
+    }
+  }
+  return out;
+}
+
+/** a watched pool that keeps failing (not a 429) is asked at most this often per 15m close */
+const FAILS_PER_CLOSE = 2;
+/** publish at the start of a cycle too when the last one is this old (long interval, long cycles): viewers call 6 min stale */
+const PUBLISH_MAX_AGE_MS = 4 * 60_000;
+let lastPublish = 0;
+
+/**
+ * One cycle (v0.8.3). Live prices first; then every pool is judged from its candles — read from GeckoTerminal once after
+ * each 15m close (held → Ready to buy → the longest unread), from what is stored in between. Between closes the live
+ * price is held against Stop / Floor / RSI 80 / Buy below; when one looks reached, one fresh read decides.
+ */
+async function runScan(gen: number, force: boolean): Promise<void> {
   const mine = () => gen === scanGen;
   try {
-    await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังเช็คไม้ที่ถือ…' });
+    await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังดึงราคา…' });
     const settings = await loadSettings();
+    const scanner = await isScanner();
     const t0 = Date.now();
     const c0 = requestCounts();
     // what this cycle cost, for Diagnostics (owner, 24 Dec): time and requests by kind
@@ -425,43 +511,38 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
       const c = requestCounts();
       return { at: Date.now(), ms: Date.now() - t0, held, watched, requests: { candles: c.candles - c0.candles, candlesFull: c.candlesFull - c0.candlesFull, pairs: c.pairs - c0.pairs, tokens: c.tokens - c0.tokens } };
     };
+    // the results for the other computers: once at the end of the cycle, and at once when a rule or a warning changed
+    const share = async () => {
+      if (!scanner || !mine()) return;
+      lastPublish = Date.now();
+      await publish(await holdStates(), await getList(), lastPublish);
+    };
     if (Date.now() - lastRepair > REPAIR_EVERY_MS) {
       lastRepair = Date.now();
       await repairAddresses().catch((e) => void logError('scan', e, 'repair addresses'));
       await pruneStoredCandles().catch(() => undefined);
     }
     const list = await getList();
-    const held = await scanHoldings(settings, freshCandles);
-    if (!list.length) {
-      if (mine()) await patchMeta({ ...(held ? { lastScan: Date.now(), lastCycle: cycle(held, 0) } : {}), scanning: false, scanStatus: '' });
-      return;
-    }
-    await patchMeta({ scanStatus: 'กำลังดึงราคา…' });
-
-    // 1) prices for every coin via Dexscreener batch (≤ 30 per call, grouped by chain)
-    const pairData = new Map<string, DexPair>();
-    const byChain = new Map<string, string[]>();
-    for (const w of list) byChain.set(w.chain, [...(byChain.get(w.chain) ?? []), w.pair]);
-    for (const [c, addrs] of byChain) {
-      try {
-        for (const p of (await fetchPairs(c, addrs, 'low')).value) pairData.set(`${c}:${p.pairAddress.toLowerCase()}`, p);
-      } catch {
-        /* already logged by the API layer; prices for this chain stay as they were */
-      }
-    }
+    const cy: Cycle = { live: await livePairs([...(await openTrades()), ...list]), reads: new CycleReads(chartsPerCycle(settings.scanIntervalMin)), force };
     await mutate((items) => {
       for (const w of items) {
-        const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
-        if (!p) continue;
-        const price = Number(p.priceUsd);
-        if (!Number.isFinite(price) || price <= 0) continue;
+        const p = cy.live.get(poolKey(w.chain, w.pair));
+        const price = p && livePrice(cy, w.chain, w.pair);
+        if (!p || !price) continue;
         w.last = price;
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
         w.supply = supplyOf(p) ?? w.supply;
       }
     });
+    if (lastPublish && Date.now() - lastPublish > PUBLISH_MAX_AGE_MS) await share();
 
-    // 1b) safety not known yet (unknown at Add): recheck at most every 6 h per coin (v0.7.3)
+    // 1) held trades, ahead of everything else
+    await patchMeta({ scanStatus: 'กำลังเช็คไม้ที่ถือ…' });
+    const before = await holdStates();
+    const held = await scanHoldings(settings, force, cy);
+    if (rulesChanged(before, await holdStates())) await share();
+
+    // 2) safety not known yet (unknown at Add): recheck at most every 6 h per coin (v0.7.3)
     for (const w of list) {
       if (safetyKnown(w) || (w.safeAt != null && Date.now() - w.safeAt < SAFETY_RECHECK_MS)) continue;
       const p = await recheckSafety(w, settings);
@@ -472,61 +553,112 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
       });
     }
 
-    // 2) chart signals, limited by the GeckoTerminal budget per cycle (held trades used part of it): Ready to buy every
-    // cycle, then the longest unread — no watched pair waits longer than 15 min while the budget allows (v0.8.2)
-    const queue = list.filter((w) => w.setup && w.safe !== 'fail');
-    const plan = planCharts(queue, Math.max(0, chartsPerCycle(settings.scanIntervalMin) - held));
-    const count = plan.length;
-    for (let k = 0; k < count; k++) {
-      const w = plan[k];
-      await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
-      const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
-      const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit, settings, freshCandles);
+    // 3) watched pairs: Ready to buy first, then the longest unread
+    const now = new Map((await getList()).map((w) => [w.id, w])); // with this cycle's prices
+    const queue = planCharts(list.map((w) => now.get(w.id) ?? w).filter((w) => w.setup && w.safe !== 'fail'), Infinity);
+    let watched = 0;
+    for (const [k, w] of queue.entries()) {
+      await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${queue.length})…` });
+      const src = await watchedCandles(w, cy, settings);
+      if (!src) continue; // not read this cycle: still due, the last result stays
+      watched++;
+      const res = await checkChart(w, cy.live.get(poolKey(w.chain, w.pair)), settings.stopPct / 100, settings.displayUnit, settings, force, src);
+      const readAt = src.data?.at ?? Date.now();
+      let changed = false;
       const fresh = await mutate((items): Alert[] => {
         const x = items.find((i) => i.id === w.id);
         if (!x) return [];
+        const was = `${x.sig === 'entry'}|${x.entryWarn?.t ?? 0}`;
         if (res.safety) applySafety(x, res.safety);
         x.status = res.status;
         x.hot = res.hot;
-        x.checked = Date.now();
+        x.checked = readAt;
         x.sig = res.sig ?? 'incomplete';
         x.buyBelow = res.buyBelow ?? null;
         x.deep = res.deep ?? false;
         x.thin = res.thin ?? false;
         x.entryWarn = res.entryWarn ? { t: res.entryWarn.t, closeT: res.entryWarn.closeT } : null;
         x.entryCheck = res.entryCheck ?? null;
+        changed = was !== `${x.sig === 'entry'}|${x.entryWarn?.t ?? 0}`;
         const out: Alert[] = [];
         if (res.setupKey && x.lastSetup !== res.setupKey && res.alert) {
           x.lastSetup = res.setupKey; // de-dupe: one Drop signal per Bangkok day
           out.push(res.alert);
         }
         out.push(...(res.closedOut ?? [])); // after the 🟩 card: the heads-up it confirms is edited
-        // the forming bar reached Buy below: at most one warning per pair per Bangkok day (v0.7.0)
-        if (settings.earlyEntry && res.entryWarn && res.warnAlert && x.entryWarnDay !== res.entryWarn.day) {
+        // the forming bar reached Buy below: at most one warning per pair per Bangkok day (v0.7.0), only from a read of now
+        if (src.fresh && settings.earlyEntry && res.entryWarn && res.warnAlert && x.entryWarnDay !== res.entryWarn.day) {
           x.entryWarnDay = res.entryWarn.day;
           out.push(res.warnAlert);
         }
         return out;
       });
       for (const a of fresh) await emit(a);
+      if (changed) await share();
     }
     if (mine()) {
       await patchMeta({
-        lastCycle: cycle(held, count),
-        lastScan: Date.now(),
+        ...(held || list.length ? { lastCycle: cycle(held, watched), lastScan: Date.now() } : {}),
         scanning: false,
         scanStatus: '',
       });
     }
+    await share();
   } catch (e) {
     void logError('scan', e);
     if (mine()) await patchMeta({ scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` }).catch(() => undefined);
   } finally {
+    await flushNet();
     if (mine()) {
       scanning = false;
       running = null;
     }
   }
+}
+
+/** the candles a watched pair is judged on this cycle; null = due but not read (budget, 429): nothing to judge yet */
+interface WatchSource {
+  data: PoolRead | null;
+  /** read from GeckoTerminal just now */
+  fresh: boolean;
+  error?: unknown;
+}
+async function watchedCandles(w: WatchItem, cy: Cycle, settings: Settings): Promise<WatchSource | null> {
+  const stored = await storedCandles(w.chain, w.pair, '15m');
+  const slot = closeSlot(Date.now());
+  const due = cy.force || !stored || closeSlot(stored.at) < slot;
+  if (!due) {
+    const asIs: WatchSource = { data: { ...stored, pair: w.pair }, fresh: false };
+    const px = livePrice(cy, w.chain, w.pair);
+    if (px == null || !settings.earlyEntry) return asIs;
+    const probe = entryWarning(withLivePrice(liveSeries(stored.value, 900, stored.at / 1000), 900, px, Date.now() / 1000));
+    if (!probe || w.entryWarnDay === bkkDay(probe.t) || !cy.reads.can(w.chain, w.pair)) return asIs;
+    // Buy below looks reached: one read decides (a failed one leaves what is stored)
+    return cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c)).then((data) => ({ data, fresh: true }), () => asIs);
+  }
+  if (!cy.reads.can(w.chain, w.pair)) return null;
+  const key = poolKey(w.chain, w.pair);
+  const fails = ((await chrome.storage.local.get(KEYS.readFails))[KEYS.readFails] ?? {}) as Record<string, [number, number]>;
+  const tries = fails[key]?.[0] === slot ? fails[key][1] : 0;
+  if (!cy.force && tries >= FAILS_PER_CLOSE) return null;
+  try {
+    return { data: await cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c)), fresh: true };
+  } catch (e) {
+    if (is429(e)) return null;
+    const keep = Object.fromEntries(Object.entries(fails).filter(([, v]) => v[0] === slot));
+    await safeSet({ [KEYS.readFails]: { ...keep, [key]: [slot, tries + 1] } });
+    return { data: null, fresh: false, error: e };
+  }
+}
+
+async function holdStates(): Promise<Record<string, HoldState>> {
+  const v = (await chrome.storage.local.get(KEYS.holdState))[KEYS.holdState];
+  return v && typeof v === 'object' ? (v as Record<string, HoldState>) : {};
+}
+/** a rule became due / was done, or a warning came or went */
+function rulesChanged(a: Record<string, HoldState>, b: Record<string, HoldState>): boolean {
+  const sig = (s: HoldState | undefined) => `${s?.pending ?? ''}|${s?.warn?.kind ?? ''}`;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].some((id) => sig(a[id]) !== sig(b[id]));
 }
 
 /** resolves when the running scan (if any) is done */
@@ -586,18 +718,27 @@ const WARN_OF: Record<PendingKind, WarnKind> = { stop: 'stop', sellAll: 'floor',
  *  2. its close: the rule holds → Stop Hit / Sell All / Sell 10% (`pair|bar|stop`…) and the warning is edited to
  *     ⚪ confirmed (`pair|bar|stopHeld`…); it does not → the warning is edited to ⚪ struck through, "Keep holding."
  *     (`pair|bar|stopOk`…) — v0.8.1, decided once per bar
- * RSI warnings only with Settings → Early RSI alerts. Returns how many charts it read.
+ * RSI warnings only with Settings → Early RSI alerts. Returns how many trades it judged.
+ * Inside a scan cycle (`cy`, v0.8.3) a pool is read once after each 15m close; between closes its stored candles are
+ * judged again without a request (a press may have changed the trade), and a warning needs a read of now: made when the
+ * live price reaches a level. A 429 leaves the stored candles and the pool due.
  */
-export async function scanHoldings(settings: Settings, fresh = false): Promise<number> {
+export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle): Promise<number> {
   const trades = await openTrades();
   const stopFrac = settings.stopPct / 100;
   const holdState: Record<string, HoldState> = {};
-  const prev = ((await chrome.storage.local.get(KEYS.holdState))[KEYS.holdState] ?? {}) as Record<string, HoldState>;
+  const prev = await holdStates();
   let n = 0;
   for (const t0 of trades) {
     let t = t0;
     try {
-      const r = await readCandles(t0.chain, t0.pair, 'high', fresh, (canon) => retargetTrade(t0.id, canon));
+      const fix = (canon: string) => retargetTrade(t0.id, canon);
+      const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'high', fresh, fix), fresh: true };
+      if (!src) {
+        if (prev[t0.id]) holdState[t0.id] = prev[t0.id]; // never read yet and no read now: nothing new to say
+        continue;
+      }
+      const r = src.data;
       t = { ...t0, pair: r.pair };
       const { value, at } = r;
       n++;
@@ -611,7 +752,7 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
       const held = toHeld(t);
       const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi, warmup });
       const w = st.warning;
-      holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: cs[cs.length - 1].c, at: Date.now() };
+      holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: (cy && livePrice(cy, t.chain, t.pair)) ?? cs[cs.length - 1].c, at: Date.now() };
       const vo = { name: t.symbol, chain: t.chain, supply: t.supply, unit: settings.displayUnit };
       for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
         // one outcome per bar (v0.8.1): a warned bar already closed out as "did not hold" never gets the act-now card,
@@ -650,8 +791,8 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
           }
         }
       }
-      // the forming bar reached a rule: warn once per bar
-      if (w) {
+      // the forming bar reached a rule: warn once per bar, from a read of now
+      if (w && src.fresh) {
         const c = w.kind === 'stop'
           ? stopReachedCard({ ...vo, barT: w.t, closeT: w.closeT, price: w.price, entry: t.entry, stopFrac })
           : w.kind === 'floor'
@@ -667,6 +808,29 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
   }
   await safeSet({ [KEYS.holdState]: holdState });
   return n;
+}
+
+/** the candles a held trade is judged on this cycle; null = nothing stored and no read possible (429) */
+async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (canon: string) => Promise<unknown>): Promise<{ data: PoolRead; fresh: boolean } | null> {
+  const stored = await storedCandles(t.chain, t.pair, '15m');
+  const asIs = stored && { data: { ...stored, pair: t.pair }, fresh: false };
+  const read = async () => ({ data: await cy.reads.read(t.chain, t.pair, 'high', fix), fresh: true });
+  if (cy.force || !stored || closeSlot(stored.at) < closeSlot(Date.now())) {
+    if (!cy.reads.can(t.chain, t.pair)) return asIs;
+    try {
+      return await read();
+    } catch (e) {
+      if (is429(e)) return asIs;
+      throw e;
+    }
+  }
+  const px = livePrice(cy, t.chain, t.pair);
+  if (px == null || !cy.reads.can(t.chain, t.pair)) return asIs;
+  const probe = withLivePrice(liveSeries(stored.value, 900, stored.at / 1000), 900, px, Date.now() / 1000);
+  const w = exitStatus(probe, rsiTraded(probe), toHeld(t), settings.stopPct / 100, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(stored.value.length < GT_PAGE) }).warning;
+  if (!w || (await wasSent(`${t.pair}|${w.t}|${w.kind}Warn`))) return asIs;
+  // a level looks reached: one read decides (a failed one leaves what is stored)
+  return read().catch(() => asIs);
 }
 
 /**
@@ -687,9 +851,12 @@ export async function checkChart(
   unit: DisplayUnit = 'mcap',
   settings: Settings = DEFAULT_SETTINGS,
   fresh = false,
+  /** inside a scan cycle: the candles the cycle already has (or why it has none) */
+  src?: WatchSource,
 ): Promise<ChartCheck> {
   try {
-    const { value: cs, at } = await readCandles(w.chain, w.pair, 'low', fresh, (canon) => retargetWatch(w.id, canon));
+    if (src?.error) throw src.error;
+    const { value: cs, at } = src?.data ?? (await readCandles(w.chain, w.pair, 'low', fresh, (canon) => retargetWatch(w.id, canon)));
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
     const ch = analyzeChart(cs, { dataAt: at / 1000 });
     if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };

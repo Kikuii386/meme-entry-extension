@@ -7,6 +7,7 @@ import { bkkClock, NEAR_BUY, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { capitalText, chainName, pairLink } from '../shared/alertText';
 import type { HoldState, PopupState } from '../shared/messages';
+import { SHARE_STALE_MS, type ShareView } from '../shared/share';
 import type { BackupView } from '../background/backup';
 import { tradeResult } from '../shared/trades';
 
@@ -54,6 +55,8 @@ export interface HoldCard {
   warn: string | null;
   /** "Capital back 64%" once at least one part is sold (v0.5.0) */
   capital: string | null;
+  /** the scan is too old: "Not checked since 13:02" (v0.8.3), in red */
+  old: string | null;
 }
 
 /** "Capital back 64%" from the Sold press prices (0 decimals); null before any sale */
@@ -78,7 +81,7 @@ const soldOf = (t: { entry: number; sold: readonly { px: number }[] }) => {
 
 /** Holding: one card per held trade, in the order of the trades */
 /** `cost` = the "Trading cost per buy or sell" setting / 100 (v0.5.1, same as the backtest) */
-export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopFrac: number, cost: number, nowMs = Date.now()): { cards: HoldCard[]; up: number; down: number } {
+export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopFrac: number, cost: number, nowMs = Date.now(), lastScan: number | null = null): { cards: HoldCard[]; up: number; down: number } {
   const cards = h.map(({ trade: t, state }): HoldCard => {
     const res = state?.price ? tradeResult(t.entry, t.sold, state.price, cost) : null;
     const v = (px: number) => fmtValue(px, t.supply, unit);
@@ -95,6 +98,7 @@ export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopF
       url: pairLink(t.chain, t.pair),
       warn: warnLine(state, nowMs),
       capital: capitalLine(t),
+      old: scanIsOld(lastScan, nowMs) ? `Not checked since ${clock(lastScan!)}` : null,
     };
   });
   return { cards, up: cards.filter((c) => c.sign > 0).length, down: cards.filter((c) => c.sign < 0).length };
@@ -293,3 +297,10 @@ export function backupLine(v: BackupView | null, now = Date.now()): { text: stri
 
 /** "Last scan 14:15" (local time of this computer) */
 export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` : 'Not scanned yet');
+/** the result shown is too old to trust (v0.8.3) */
+export const scanIsOld = (t: number | null | undefined, nowMs = Date.now()) => !!t && nowMs - t > SHARE_STALE_MS;
+/** the line under the tabs: nobody scans, or two computers do */
+export function scanNotice(s: ShareView | undefined): string {
+  if (s?.none) return 'No computer is scanning. Turn on Send from this computer';
+  return s?.clash ? 'Two computers are scanning. Turn off Send from this computer on one' : '';
+}

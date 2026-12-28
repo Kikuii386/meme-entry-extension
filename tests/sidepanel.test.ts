@@ -342,7 +342,7 @@ describe('Settings (spec §5)', () => {
     expect(v.root.querySelector<HTMLInputElement>('#token')!.value).toBe('');
     expect(v.root.querySelector<HTMLInputElement>('#token')!.placeholder).toBe('••••••••3f2a');
     expect(v.root.querySelector('#chat')!.parentElement!.textContent).toContain('Topic 4');
-    expect(v.root.textContent).toContain('Only one computer should send');
+    expect(v.root.textContent).toContain('This computer scans and sends. Turn it on for one only');
     expect(v.root.textContent).not.toMatch(/opacity/i);
     expect([...v.root.querySelectorAll('.links button')].map((b) => b.textContent)).toEqual(['Diagnostics', 'About']);
   });

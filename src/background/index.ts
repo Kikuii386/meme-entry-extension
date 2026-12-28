@@ -14,11 +14,14 @@ import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
 import { KEYS, migrateCostDefault, runMigrations } from './storage';
 import {
-  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scan, scanNow, syncAlarm, updateItem,
+  addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, processBulk, recoverAfterRestart, removeItem, scanNow, scheduledScan, syncAlarm, updateItem,
 } from './watchlist';
 import { canonicalRef } from './address';
 import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
-import { MAX_WL } from '../shared/watch';
+import { noteShareMeta, readShare, release, shareView } from './share';
+import { netStats } from './netstats';
+import { SHARE_META } from '../shared/share';
+import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, quietOldAlerts, setNotifier } from './alerts';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendSamples, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
@@ -76,7 +79,18 @@ async function popupState(): Promise<PopupState> {
   const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
   const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
   const meta = normalizeMeta(r[KEYS.wlMeta]);
-  return { holdings, list: await getList(), lastScan: meta.lastScan, scanning: meta.scanning };
+  const list = await getList();
+  const shared = await readShare();
+  const share = await shareView(shared);
+  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share };
+  // a viewer shows the scanner's results (v0.8.3), unless its own Scan now is newer
+  if (share.role === 'scanner' || !shared || !shared.meta.at || (meta.lastScan ?? 0) > shared.meta.at) return local;
+  return {
+    ...local,
+    holdings: holdings.map(({ trade }) => ({ trade, state: shared.holds[trade.id] ?? null })),
+    list: list.map((w) => ({ ...w, ...shared.watch[w.id] })),
+    lastScan: shared.meta.at,
+  };
 }
 
 /** what the popup may see of the Telegram setup — the token only masked */
@@ -100,6 +114,8 @@ async function diagnostics(): Promise<DiagInfo> {
     meta: { ...meta, bulk: bulk ? { ...bulk, pending: bulk.pending.length } : null },
     queues: Object.fromEntries(Object.entries(queues).map(([k, q]) => [k, { pending: q.pending, waitMs: Math.round(q.waitMs) }])),
     cacheEntries: cache.size,
+    ...(await readShare().then(async (s) => ({ share: { ...(await shareView(s)), at: s?.meta.at || null } }))),
+    net: await netStats(),
     telegram: await telegramView().then(({ token: _t, ...rest }) => rest),
     backup: await Promise.all([loadBackupConfig(), backupStatus()]).then(([c, s]) => ({ set: backupReady(c), lastOkAt: s.lastOkAt, lastError: s.lastError })),
     errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
@@ -169,6 +185,9 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
         // switched on here: rule alerts from more than an hour ago are old news (owner, 1 Dec)
         if (req.sendFromHere && !(await sendsFromHere())) await quietOldAlerts();
         await chrome.storage.local.set({ [KEYS.sendFromHere]: req.sendFromHere });
+        // this switch also makes this computer the scanner (v0.8.3)
+        if (!req.sendFromHere) await release();
+        await syncAlarm();
       }
       return telegramView();
     }
@@ -236,16 +255,20 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== ALARM) return;
   void ready.then(() => {
     void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
-    return scan();
+    return scheduledScan();
   });
 });
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'sync' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
+  // another computer publishing scan results: two scanners?
+  if (area === 'sync' && changes[SHARE_META]) void noteShareMeta(changes[SHARE_META].newValue).catch((e) => void logError('share', e));
   // a trade closed here or elsewhere: fold the synced buffer into this computer's full history
   if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith(RECENT_PREFIX))) void ready.then(() => mergeRecentIntoHistory()).catch((e) => void logError('sync', e));
   // button presses (here or, once synced, on another computer) → alerts; held trades keep the scan alarm on
   void ready.then(() => onStorageChange(changes)).catch((e) => void logError('alerts', e));
+  // a coin watched on another computer: the scanner needs its alarm
+  if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith(WATCH_PREFIX))) void ready.then(() => syncAlarm());
   if (Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX))) {
     void ready.then(() => syncAlarm());
     // a new trade arrived: two on one pair (Entered on two computers) are merged into the first press

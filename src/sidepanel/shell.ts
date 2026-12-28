@@ -3,7 +3,7 @@
 // update() only changes text and states.
 import { h, setAttr } from '../shared/dom';
 import { send } from '../shared/messages';
-import { lastScanText } from './model';
+import { lastScanText, scanIsOld, scanNotice } from './model';
 import { S, TABS, type Tab } from './store';
 import { icon, ICON, text } from './ui';
 
@@ -41,7 +41,8 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
   const tgText = h('span');
   const tabs = TABS.map((t) => h('button', { type: 'button', class: 'tab', attrs: { role: 'tab' }, on: { click: () => a.pick(t) } }));
   const main = h('main', { attrs: { id: 'main' } });
-  const scan = h('span');
+  const scan = h('span', { class: 'last' });
+  const notice = h('p', { class: 'notice', attrs: { role: 'status' } });
   let pausedUntil = 0;
   const scanNow = h('button', {
     type: 'button',
@@ -64,6 +65,7 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
         h('span', { class: 'tg' }, tgDot, tgText),
         h('button', { type: 'button', class: 'icon', attrs: { 'aria-label': 'Switch theme' }, on: { click: () => a.flipTheme() } }, icon(ICON.moon)))),
     h('nav', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Pages' } }, tabs),
+    notice,
     main,
     h('footer', null, h('span', { class: 'scan' }, scan, scanNow), stop));
   const update = () => {
@@ -77,6 +79,10 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
       setAttr(tabs[i], 'aria-selected', sel ? 'true' : 'false');
     });
     text(scan, S.state?.scanning ? 'Scanning…' : lastScanText(S.state?.lastScan ?? null));
+    scan.classList.toggle('clay', !S.state?.scanning && scanIsOld(S.state?.lastScan));
+    const line = scanNotice(S.state?.share);
+    text(notice, line);
+    notice.hidden = !line;
     scanNow.disabled = Date.now() < pausedUntil;
     text(stop, `Stop ${S.settings.stopPct}%`);
   };

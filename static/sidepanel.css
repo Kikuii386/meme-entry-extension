@@ -75,8 +75,11 @@ main.fixed .page { flex: 1; min-height: 0; }
 .title .right { display: flex; gap: 12px; font-size: 13px; line-height: 20px; color: var(--muted); white-space: nowrap; }
 .title .right b { font-weight: 600; }
 
+.notice { margin: 0; padding: 12px 24px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; font-weight: 600; color: var(--clay); }
+.notice[hidden] { display: none; }
 footer { display: flex; justify-content: space-between; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--muted); }
 footer .scan { display: flex; gap: 12px; align-items: baseline; }
+footer .last.clay { color: var(--clay); font-weight: 600; }
 footer .scan-now { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 footer .scan-now:hover:not(:disabled) { color: var(--text); }
 footer .scan-now:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
@@ -117,6 +120,7 @@ footer .scan-now:disabled { opacity: 0.5; cursor: default; text-decoration: none
 .bar9 > span.on { background: var(--moss); }
 .card .l3 { font-size: 13px; line-height: 20px; font-weight: 600; }
 .card .l3.ochre { color: var(--ochre); }
+.card .l3.clay { color: var(--clay); }
 .card .sold { flex: none; min-width: 22px; text-align: right; }
 
 /* ---------- Watching (§5) ---------- */

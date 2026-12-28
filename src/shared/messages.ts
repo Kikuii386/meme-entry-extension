@@ -1,6 +1,7 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
+import type { ShareView } from './share';
 import type { WatchItem } from './watch';
 import type { UserTrade } from './trades';
 import type { TradeAction, TradeOutcome } from '../background/trades';
@@ -36,6 +37,8 @@ export interface PopupState {
   lastScan: number | null;
   /** a scan is running (footer "Scanning…", v0.7.5) */
   scanning?: boolean;
+  /** v0.8.3: does this computer scan, does any, do two */
+  share?: ShareView;
 }
 
 export interface PairRef {
