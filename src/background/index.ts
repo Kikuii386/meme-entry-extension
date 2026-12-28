@@ -8,7 +8,7 @@ import type { DiagInfo } from '../shared/diag';
 import type { HoldState, PairRef, PopupState, Request, Response } from '../shared/messages';
 import { normalizeMeta } from '../shared/watch';
 import { runFull, runSafety } from './analyze';
-import { cache, queues } from './api';
+import { cache, fetchPriceNow, queues } from './api';
 import { backtestPair } from './backtest';
 import { clearErrors, logError } from './errlog';
 import { errMsg } from './http';
@@ -168,6 +168,8 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       }
       return out;
     }
+    case 'pair:price':
+      return fetchPriceNow(req.ref.chain, req.ref.pair);
     case 'pop:state':
       return popupState();
     case 'wl:addLinks':

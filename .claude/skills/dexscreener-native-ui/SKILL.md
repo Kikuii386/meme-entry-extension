@@ -93,7 +93,7 @@ Rules:
 - Prices use `fmtNum` (3 significant digits, no `$`: `0.000731`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
 - Never write sentences, explanations, advice or disclaimers in the table.
 - **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 10%` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
-- **Click the table** to expand it in place: the trade's presses (time, price), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 10%`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
+- **Click the table** to expand it in place: the trade's presses (time, price; a muted `Edit` after each `Sold n` opens the price box, v0.8.5), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 10%`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
 - The card has one fixed width (320 px) collapsed and expanded; it never sizes itself to its content.

@@ -6,7 +6,7 @@ import type { FullResult } from '../src/background/analyze';
 import { installChromeMock } from './chromeMock';
 import { analyze, liveCandles, PAIR, world } from './world';
 
-type Msg = { type: string; quick?: boolean; ref?: { pair: string }; action?: { kind: string; px?: number } };
+type Msg = { type: string; quick?: boolean; ref?: { pair: string }; action?: { kind: string; px?: number; t?: number } };
 const h = vi.hoisted(() => ({ ops: [] as { op: string; shapes?: unknown[] }[], bars: null as unknown, changed: [] as (() => void)[] }));
 vi.mock('../src/content/bridge', () => ({
   PageBridge: class {
@@ -208,5 +208,85 @@ describe('a failed refresh', () => {
     await tick();
     expect(text()).toContain('Sold 1/10');
     expect(text()).toContain('Data from');
+  });
+});
+
+// v0.8.5 (owner: USELESS/SOL, 15 Dec): Sold pressed at MC ~$82M was recorded as $77.25M, the price of the card's last analysis.
+describe('a Sold / Closed press records the price of now', () => {
+  const acts = () => sent.filter((m) => m.type === 'trade:act').map((m) => m.action!);
+  const bars = (close: number, t = Math.floor(Date.now() / 900_000) * 900) => ({ resolution: '15', at: Date.now(), bars: [[t - 900, close, close, close, close, 1], [t, close, close, close, close, 1]] });
+  /** the held card is loaded, then the price moves; the background answers the press like the real one */
+  async function pressed(label: string, o: { chart: unknown; dex: () => Promise<number | null> }) {
+    const base = held(good);
+    base.trade!.supply = 1e9;
+    base.trade!.entry = old();
+    answer = async (m) => (m.type === 'analyze:full' ? base : null);
+    await tab(PAIR);
+    await tick(1000);
+    sent = [];
+    h.bars = o.chart;
+    answer = async (m) => {
+      if (m.type === 'pair:price') return o.dex();
+      const a = m.action;
+      if (a?.kind === 'sold') return { trade: { ...base.trade, sold: [{ t: Date.now(), px: a.px }] } };
+      if (a?.kind === 'close') return { trade: null, closed: { ...base.trade, closedT: Date.now(), closePx: a.px, result: 0 } };
+      return m.type === 'analyze:full' ? base : null;
+    };
+    button(label).click();
+  }
+  const old = () => good.chart!.price!;
+
+  it("the chart's newest close, not the old analysis; the note says what was recorded", async () => {
+    const now = old() * 1.06; // $77.25M → $81.9M
+    await pressed('Sold 10%', { chart: bars(now), dex: async () => 9 });
+    await tick();
+    expect(acts()).toHaveLength(1);
+    expect(acts()[0].px).toBeCloseTo(now, 12);
+    expect(text()).toMatch(/Sold 1\/10 at MC \$[\d.]+[KMB]?/);
+    await tick(61_000);
+    expect(text()).not.toContain('Sold 1/10 at');
+  });
+  it('no chart, or its newest bar is not for now → the pair read from Dexscreener now', async () => {
+    const fresh = old() * 1.5;
+    await pressed('Closed', { chart: bars(old(), Math.floor(NOW / 900_000) * 900 - 1800), dex: async () => fresh });
+    await tick();
+    expect(acts()).toMatchObject([{ kind: 'close', px: fresh }]);
+    expect(text()).toContain('Closed at MC');
+  });
+  it('no price within 3 s → no press; a late answer records nothing', async () => {
+    let late!: (v: number) => void;
+    await pressed('Sold 10%', { chart: null, dex: () => new Promise((r) => (late = r)) });
+    await tick(2_500);
+    expect(text()).toContain('Reading the price');
+    button('Sold 10%').click(); // a second click meanwhile is not a second sale
+    await tick(600);
+    expect(text()).toContain('Price not loaded yet, try again');
+    late(1);
+    await tick();
+    expect(acts()).toEqual([]);
+    expect(sent.filter((m) => m.type === 'pair:price')).toHaveLength(1);
+  });
+  it('two quick clicks → one sale', async () => {
+    await pressed('Sold 10%', { chart: bars(old()), dex: async () => old() });
+    button('Sold 10%').click();
+    await tick();
+    expect(acts()).toHaveLength(1);
+  });
+  it('a sale can be edited in the open card: its price, found by its press time', async () => {
+    const base = held(good);
+    base.trade = { ...base.trade!, supply: 1e9, entry: 0.05, sold: [{ t: NOW - 60_000, px: 0.07725 }, { t: NOW - 30_000, px: 0.09 }] };
+    answer = async (m) => (m.type === 'analyze:full' ? base : m.action?.kind === 'editSold' ? { trade: { ...base.trade, sold: [{ t: NOW - 60_000, px: m.action.px }, base.trade!.sold[1]] } } : null);
+    await tab(PAIR);
+    await tick(1000);
+    (host()!.shadowRoot!.querySelector('.tbl') as HTMLElement).click();
+    button('Edit').click(); // the first sale's row
+    const box = host()!.shadowRoot!.querySelector('input')!;
+    expect(box.value).toBe('77.25M');
+    expect(box.getAttribute('aria-label')).toBe('Sold 1 MC');
+    box.value = '81.9M';
+    button('Confirm').click();
+    await tick();
+    expect(acts()).toEqual([{ kind: 'editSold', id: 'u1', t: NOW - 60_000, px: 0.0819 }]);
+    expect(text()).toContain('Sold 1/10 at MC $81.9M');
   });
 });

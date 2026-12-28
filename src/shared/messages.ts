@@ -56,6 +56,8 @@ export type Request =
   | { type: 'pop:state' }
   | { type: 'wl:addLinks'; text: string }
   | { type: 'trade:act'; action: TradeAction }
+  /** the pair's USD price now, never cached (v0.8.5) */
+  | { type: 'pair:price'; ref: PairRef }
   | { type: 'tg:get' }
   | { type: 'tg:save'; token?: string; chatId?: string; sendFromHere?: boolean }
   | { type: 'tg:test' }
@@ -99,6 +101,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'wl:bulkAdd' ? { queued: number } :
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
+  R extends 'pair:price' ? number | null :
   R extends 'tg:get' | 'tg:save' | 'tg:test' | 'tg:samples' ? TelegramView :
   R extends 'backup:get' | 'backup:save' ? BackupView :
   R extends 'backup:now' ? BackupResult & { view: BackupView } :

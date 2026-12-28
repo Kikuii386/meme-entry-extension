@@ -18,8 +18,8 @@ export const CARD_WIDTH = 320;
 export const BADGE_INSET = 16;
 
 export interface OverlayCallbacks {
-  /** a button was pressed; `value` = the price typed for Entered / Edit entry */
-  onAction(action: Action, value?: number): void;
+  /** a button was pressed; `value` = the price typed for Entered / Edit entry / Edit of a sale (`soldT` = which one) */
+  onAction(action: Action, value?: number, soldT?: number): void;
   /** an arrow switch in the expanded card was pressed */
   onToggle(kind: keyof ArrowToggles): void;
 }
@@ -30,7 +30,10 @@ export const TOGGLE_ROWS: [keyof ArrowToggles, string][] = [['entry', 'Entry sig
 /** the entry-price box shown in place of the shortcut row (Entered / Edit entry) */
 export interface Editing {
   /** `confirm-close`: Watching is full — closing would drop the coin, so ask first (v0.3 spec §8.5) */
-  kind: 'entered' | 'edit' | 'confirm-close';
+  kind: 'entered' | 'edit' | 'editSold' | 'confirm-close';
+  /** Edit of a sale (v0.8.5): its press time and the name shown before the box ("Sold 1") */
+  soldT?: number;
+  label?: string;
   value: string;
   /** the USD price behind the prefilled value (kept exactly when the box is confirmed unchanged) */
   exact?: number;
@@ -233,6 +236,7 @@ export class Overlay {
       h('colgroup', null, h('col', { class: 'cl' }), h('col', { class: 'cv' }), h('col', { class: 'cx' })),
       rows.map((r) => {
         const label = cell('l' + cls(r.labelTone), r.label);
+        if (r.soldT != null) label.append(h('button', { class: 'in', on: { click: () => this.openBox('editSold', r) } }, ACTION_LABEL.editSold));
         if (r.value === '' && r.extra == null && !r.head) {
           label.colSpan = 3; // a label-only row ("Chart lines unavailable") gets the whole width
           return h('tr', null, label);
@@ -278,18 +282,22 @@ export class Overlay {
       this.set({ editing: { kind: 'confirm-close', value: '' } });
       return;
     }
-    if (a === 'entered' || a === 'edit') {
-      const s = this.state;
-      // an old price is not offered as the entry (v0.8.4): the box starts empty
-      const px = (a === 'edit' ? s.full?.trade?.entry : s.dataFrom == null ? s.full?.chart?.price : 0) ?? 0;
-      const supply = (a === 'edit' ? s.full?.trade?.supply : undefined) ?? supplyOf(s.full?.ctx.pair);
-      const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
-      this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined } });
-      return;
-    }
+    if (a === 'entered' || a === 'edit') return this.openBox(a);
     // the result is drawn in the expanded section
     if (a === 'backtest') this.set({ expanded: true });
     this.cb.onAction(a);
+  }
+
+  /** the price box for Entered, Edit entry, or Edit of a sale (its row) */
+  private openBox(a: 'entered' | 'edit' | 'editSold', row?: Row): void {
+    const s = this.state;
+    const sale = s.full?.trade?.sold.find((x) => x.t === row?.soldT);
+    if (a === 'editSold' && !sale) return;
+    // an old price is not offered as the entry (v0.8.4): the box starts empty
+    const px = (sale ? sale.px : a === 'edit' ? s.full?.trade?.entry : s.dataFrom == null ? s.full?.chart?.price : 0) ?? 0;
+    const supply = (a === 'entered' ? undefined : s.full?.trade?.supply) ?? supplyOf(s.full?.ctx.pair);
+    const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
+    this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined, soldT: sale?.t, label: sale ? row!.label : undefined } });
   }
 
   /** the row under Safety (topActions); the price box or the "Watching full" question replaces it while open */
@@ -309,7 +317,7 @@ export class Overlay {
   private priceBox(): HTMLElement {
     const ed = this.state.editing!;
     const input = h('input', { type: 'text', value: ed.value });
-    input.setAttribute('aria-label', ed.supply ? 'Entry MC' : 'Entry price');
+    input.setAttribute('aria-label', `${ed.label ?? 'Entry'} ${ed.supply ? 'MC' : 'price'}`);
     input.inputMode = 'decimal';
     const confirm = () => {
       const raw = input.value.trim();
@@ -321,7 +329,7 @@ export class Overlay {
         return;
       }
       this.set({ editing: null });
-      this.cb.onAction(ed.kind as 'entered' | 'edit', v);
+      this.cb.onAction(ed.kind as 'entered' | 'edit' | 'editSold', v, ed.soldT);
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -329,7 +337,8 @@ export class Overlay {
       if (e.key === 'Escape') this.set({ editing: null });
     });
     setTimeout(() => input.focus(), 0);
-    return h('div', { class: 'acts edit' },
+    return h('div', { class: ed.label ? 'acts edit named' : 'acts edit' },
+      ed.label ? h('span', { class: 'muted' }, ed.label) : null,
       input,
       h('button', { on: { click: confirm } }, 'Confirm'),
       h('button', { on: { click: () => this.set({ editing: null }) } }, 'Cancel'));

@@ -40,6 +40,7 @@ tr.head td.l { color: var(--text); }
 .acts.three { grid-template-columns: repeat(3, 1fr); }
 .acts.end { display: flex; justify-content: space-between; }
 .acts.edit { grid-template-columns: 1fr auto auto; }
+.acts.edit.named { grid-template-columns: auto 1fr auto auto; }
 .acts.sw { grid-template-columns: 1fr auto; }
 .acts.sw + .acts.sw { border-top: 0; }
 .acts input { all: unset; font: inherit; line-height: 19px; color: var(--text); text-align: right; border-bottom: 1px solid var(--line); }
@@ -50,6 +51,7 @@ button {
   all: unset; color: var(--muted); cursor: pointer; font: inherit; line-height: 20px;
 }
 button:hover, button:focus-visible { color: var(--text); }
+button.in { margin-left: 8px; }
 button.on { color: var(--text); }
 button:disabled { cursor: default; color: var(--muted); }
 .badge { display: flex; gap: 12px; padding: 0 10px; white-space: nowrap; }
