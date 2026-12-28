@@ -2,12 +2,13 @@
 //
 // The page is not trusted: the payload is validated, its unit is worked out against the API price
 // (Dexscreener charts default to Market Cap, and can show USD or the quote token), and anything that
-// does not fit falls back to GeckoTerminal. Safety checks never use chart data.
+// does not fit is refused with the reason (ChartIssue): the card says it, the backtest asks GeckoTerminal.
+// Safety checks never use chart data.
 
 import { MIN_BARS } from './strategy';
 import { TFS } from './chains';
 import type { Candle, DexPair, TfKey } from './types';
-import { arr, num, obj, opt, parse, str, tuple, type Schema } from './validate';
+import { arr, bool, num, obj, opt, parse, str, tuple, type Schema } from './validate';
 
 /** what the page script sends */
 export interface ChartPayload {
@@ -18,6 +19,8 @@ export interface ChartPayload {
   /** ms epoch when the page read the chart */
   at: number;
   description?: string;
+  /** the chart shows no Volume: `v` is 0 in every bar and means nothing */
+  noVolume?: boolean;
 }
 
 export const chartPayloadSchema: Schema<ChartPayload> = obj({
@@ -25,10 +28,11 @@ export const chartPayloadSchema: Schema<ChartPayload> = obj({
   bars: arr(tuple(num, 6)),
   at: num,
   description: opt(str),
+  noVolume: opt(bool),
 });
 
 export const MAX_CHART_BARS = 5000;
-/** below this many bars (after aggregation) GeckoTerminal is used instead */
+/** fewer bars than this (after aggregation) cannot be judged */
 export const MIN_CHART_BARS = MIN_BARS;
 
 export function parseChartPayload(x: unknown): ChartPayload {
@@ -55,6 +59,23 @@ export function tfLabel(sec: number): string {
   if (sec % 60 === 0) return `${sec / 60}m`;
   return `${sec}s`;
 }
+
+/** as the chart's own toolbar says it: "D", "W", "1h", "5m" */
+export function chartTf(res: string): string {
+  const sec = resolutionSec(res);
+  if (!sec) return res || '?';
+  return sec === 86400 ? 'D' : sec === 604800 ? 'W' : sec === 2592000 ? 'M' : tfLabel(sec);
+}
+
+/** why the card has no candles of its own (v0.8.7), as the card says it */
+export interface ChartIssue {
+  kind: 'tf' | 'volume' | 'bars' | 'unit' | 'not-loaded' | 'dex';
+  text: string;
+  /** the button that helps, if any */
+  act?: 'switch15' | 'retry';
+}
+export const NOT_LOADED: ChartIssue = { kind: 'not-loaded', text: 'Chart not loaded', act: 'retry' };
+export const DEX_SILENT: ChartIssue = { kind: 'dex', text: 'Dexscreener not answering', act: 'retry' };
 
 export function tfFromResolution(res: string): TfKey | null {
   const sec = resolutionSec(res);
@@ -140,7 +161,7 @@ export function aggregate(cs: readonly Candle[], fromSec: number, toSec: number)
 
 export type ChartCandles =
   | { candles: Candle[]; scale: ChartScale; fromTf: string }
-  | { error: string };
+  | { issue: ChartIssue };
 
 /**
  * Candles for timeframe `tf` in USD price, from the chart payload — or why they can't be used.
@@ -149,17 +170,20 @@ export type ChartCandles =
  */
 export function candlesFromChart(p: ChartPayload, pair: Pick<DexPair, 'priceUsd' | 'priceNative' | 'marketCap' | 'fdv'>, tf: TfKey): ChartCandles {
   const resSec = resolutionSec(p.resolution);
-  if (!resSec) return { error: `Chart TF ${p.resolution}` };
   const want = TFS[tf].sec;
-  if (resSec > want || want % resSec !== 0) return { error: `Chart TF ${tfLabel(resSec)}` };
-  if (!p.bars.length) return { error: 'Chart empty' };
+  if (!resSec || resSec > want || want % resSec !== 0) return { issue: { kind: 'tf', text: `Chart is on ${chartTf(p.resolution)}`, act: 'switch15' } };
+  if (!p.bars.length) return { issue: NOT_LOADED };
+  if (p.noVolume) return { issue: { kind: 'volume', text: 'Turn on Volume' } };
   const last = p.bars[p.bars.length - 1];
   const scale = detectScale(last[4], pair);
-  if (!scale) return { error: 'Chart unit unknown' };
+  if (!scale) return { issue: { kind: 'unit', text: 'Chart unit unknown', act: 'retry' } };
   const raw: Candle[] = p.bars.map(([t, o, h, l, c, v]) => ({
     t, o: o / scale.factor, h: h / scale.factor, l: l / scale.factor, c: c / scale.factor, v,
   }));
   const candles = aggregate(raw, resSec, want);
-  if (candles.length < MIN_CHART_BARS) return { error: `Chart ${candles.length} bars` };
+  // bars without trades are not on the chart but count (they are filled in before anything is computed)
+  const n = candles.length ? Math.round((candles[candles.length - 1].t - candles[0].t) / want) + 1 : 0;
+  // a finer chart loads 300 of its own bars, which are fewer 15m ones: 15m itself has enough
+  if (n < MIN_CHART_BARS) return { issue: { kind: 'bars', text: `Chart has ${n} bars, needs ${MIN_CHART_BARS}`, ...(resSec !== want ? { act: 'switch15' as const } : {}) } };
   return { candles, scale, fromTf: p.resolution };
 }

@@ -10,10 +10,12 @@ export interface Api {
   delay: (url: string) => number;
   calls: string[];
   drop: number | null;
+  /** changes to every pair Dexscreener returns */
+  pair: Record<string, unknown>;
 }
-interface Page { ops: { op: string; shapes?: { text?: string }[] }[]; chart: { bars: unknown } }
+interface Page { ops: { op: string; shapes?: { text?: string }[] }[]; chart: { bars: unknown; onSwitch?: () => void }; changed: (() => void)[] }
 // on globalThis: vi.resetModules gives the mocked bridge its own copy of this file
-const page = ((globalThis as unknown as { __page?: Page }).__page ??= { ops: [], chart: { bars: null } });
+const page = ((globalThis as unknown as { __page?: Page }).__page ??= { ops: [], chart: { bars: null }, changed: [] });
 export const ops = page.ops;
 /** the chart: its bars, or null = cannot be read */
 export const chart = page.chart;
@@ -23,9 +25,13 @@ export function fakeBridge() {
     call(req: { op: string }) {
       ops.push(req);
       if (req.op === 'export') return chart.bars ? Promise.resolve(chart.bars) : Promise.reject(new Error('no chart'));
+      if (req.op === 'resolution') {
+        chart.onSwitch?.();
+        page.changed.forEach((f) => f());
+      }
       return Promise.resolve({ drawn: 0, failed: 0 });
     }
-    onChartChanged() {}
+    onChartChanged(f: () => void) { page.changed.push(f); }
     destroy() {}
   };
 }
@@ -37,14 +43,14 @@ const heard: EventListener[] = [];
 export const show = () => { vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); };
 
 export function serveSlow(): Api {
-  const api: Api = { delay: () => 250, calls: [], drop: 0.85 };
+  const api: Api = { delay: () => 250, calls: [], drop: 0.85, pair: {} };
   globalThis.fetch = vi.fn(async (u: string) => {
     api.calls.push(u);
     await new Promise((r) => setTimeout(r, api.delay(u)));
     const res = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
     if (u.includes('geckoterminal')) return res(gtBody(liveCandles(api.drop)));
     const price = String(liveCandles(api.drop).at(-1)!.c);
-    const mk = (a: string) => ({ ...cleanPair(), pairAddress: a, priceUsd: price, baseToken: { address: `T${a}`, symbol: 'JOB', name: 'Job' } });
+    const mk = (a: string) => ({ ...cleanPair(), pairAddress: a, priceUsd: price, baseToken: { address: `T${a}`, symbol: 'JOB', name: 'Job' }, ...api.pair });
     const m = /\/pairs\/[^/]+\/(.+)$/.exec(u);
     if (m) return res({ pairs: decodeURIComponent(m[1]).split(',').map(mk) });
     return res({ pairs: [mk(decodeURIComponent(/\/tokens\/T(.+)$/.exec(u)![1]))] });
@@ -60,6 +66,8 @@ export function setupPage(): { env: ChromeEnv; api: Api } {
   const api = serveSlow();
   ops.length = 0;
   chart.bars = null;
+  chart.onSwitch = undefined;
+  page.changed.length = 0;
   document.querySelectorAll('meme-entry-overlay').forEach((e) => e.remove());
   document.body.replaceChildren(Object.assign(document.createElement('iframe'), { id: 'tradingview_1' }));
   document.querySelector('iframe')!.getBoundingClientRect = () => ({ top: 50, left: 0, right: 900, bottom: 700, width: 900, height: 650, x: 0, y: 50, toJSON() {} }) as DOMRect;

@@ -79,20 +79,20 @@ Safety               Passed
 ```
 With `Sell 10%` due, a row `RSI  82` (that bar's 15m RSI, 0 decimals) follows it. When a rule applies, the first row becomes `Sell 10%` (`--up`), `Sell All` (`--down`) or `Stop Hit` (`--down`) with the bar time, and the button becomes `Sold 10%` (Sell 10%) or `Closed` (Sell All / Stop Hit). 10% always means 10% of the amount bought at entry (one of ten parts), not 10% of what is left; the counter stays `Sold n/9`.
 
-**No trade (2 rows, no button):** the first failing filter is the reason.
+**No trade (2 rows; `Watch` / `Entered` under them, always enabled):** the first failing filter is the reason. A held coin keeps its Holding card; its Safety row says that reason in `--down`.
 ```
 No trade             Quote JUP
 Safety               3 checks failed
 ```
 
-**Unknown state:** `Incomplete data` + which source is missing (`Quote`, `Candles`…), colored `--wait`. Never show `Entry` when data is incomplete.
+**Unknown state:** `Incomplete data` + which source is missing (`Quote`, `Candles`…), colored `--wait`. Never show `Entry` when data is incomplete. A chart that cannot be read adds a last row in `--wait` with the reason and, when one helps, a muted text button in the same row (v0.8.7): `Chart is on D  Switch to 15m`, `Turn on Volume`, `Chart has 120 bars, needs 290`, `Chart not loaded  Retry`, `Dexscreener not answering  Retry`. The chart's timeframe changes only on that click. `Loading…` stays at most 15 s.
 
 Rules:
 - Verdict word: `Entry` (`--up`), `Wait` (`--wait`), `Holding` (`--text`), `No trade` (`--down`), `Incomplete data` (`--wait`).
 - Reasons are **≤ 3 words**: `Drop 15m`, `24h −4.2%`, `Pool < 4d`, `Liq < $5K`, `Liq/MC 3%`, `Quote JUP`, `No sells 24h`, `Stablecoin`, `No trades 40m`.
 - Prices use `fmtNum` (3 significant digits, no `$`: `0.000731`). Percentages always signed: `+5.1%`, `−3.4%` (real minus sign U+2212).
 - Never write sentences, explanations, advice or disclaimers in the table.
-- **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 10%` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (prefilled with the current price) with `Confirm` / `Cancel`.
+- **Button row under Safety**, text in `--muted` that turns `--text` on hover, never a filled button. Wait / Entry: `Watch`/`Unwatch`, `Entered`, `Backtest`, visible before expand. `Watch` and `Entered` do not expand the card. `Backtest` expands it so the result is visible. Holding: one shortcut (`Sold 10%` or `Closed`); pressing it never expands the card. `Entered` / `Edit entry` open a price box in that row (`Entered`: empty at first, then the price read at that moment; never an old one) with `Confirm` / `Cancel`.
 - **Click the table** to expand it in place: the trade's presses (time, price; a muted `Edit` after each `Sold n` opens the price box, v0.8.5), the six filters (label + value, failed rows in `--down`), data age and candle source, Holding's buttons (`Sold 10%`, `Closed`, `Edit entry`, `Undo`) in a fixed 3-column grid, and three switch rows `Entry signals` / `Sell signals` / `Closed trades` with `On` / `Off` as text. Click again or press Escape to collapse.
 
 **No layout shift on expand/collapse.** Expanding or collapsing must never move or resize what the trader was looking at:
@@ -110,7 +110,7 @@ Use the TradingView Charting Library API that Dexscreener's chart exposes. Run a
 
 - Find the chart: try `tradingViewApi`, `TradingViewApi`, `tvWidget`, `widget` on the frame's `window`; use `.activeChart()` (or `.chart()`) and accept it only if `createShape` is a function. **Look the chart up fresh before every draw**: the chart object is replaced when the symbol or interval changes.
 - The chart iframe can be rewritten with `document.open()`, which drops listeners. Re-attach the message listener when that happens.
-- Read the chart's own candles with `exportData({ includeTime: true, includeSeries: true })` so drawings line up with what the trader sees. Use GeckoTerminal only for the background watchlist scan or when `exportData` fails.
+- Read the chart's own candles with `exportData({ includeTime: true, includeSeries: true })` so drawings line up with what the trader sees. The card never asks GeckoTerminal (v0.8.7): only the background scan and the backtest fallback do.
 
 What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `disableUndo: true`, `zOrder: "top"`), per docs/v0.3-spec.md §6:
 

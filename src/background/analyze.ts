@@ -4,15 +4,14 @@ import type { DisplayUnit } from '../core/format';
 import type { ParsedInput } from '../core/parse';
 import { safetyChecks, type SafetyLevel } from '../core/safety';
 import { STRATEGY_TF, type Settings } from '../core/settings';
-import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } from '../core/chartData';
+import { candlesFromChart, detectScale, NOT_LOADED, type ChartIssue, type ChartPayload, type ChartScale } from '../core/chartData';
 import { analyzeChart, type ChartAnalysis } from '../core/strategy';
 import { liveSeries } from '../core/candles';
 import { exitStatus, liveWarmup, RSI_WARMUP_BARS, type ExitStatus } from '../core/exits';
 import { rsiTraded } from '../core/indicators';
 import { toHeld, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
-import { fetchCandles, loadPair, loadPoolContext } from './api';
-import { errMsg } from './http';
+import { loadPair, loadPoolContext } from './api';
 import type { Priority } from './queue';
 import type { HoldState } from '../shared/messages';
 import type { WatchSig } from '../shared/watch';
@@ -38,12 +37,13 @@ export interface FullResult extends SafetyResult {
   /** how to show values (settings): market cap or price — the card converts, stored values stay prices */
   displayUnit?: DisplayUnit;
   chart: ChartAnalysis | null;
-  candleError?: string;
   verdict: Verdict;
-  /** where the analysed candles came from */
-  candleSource: 'chart' | 'geckoterminal' | null;
-  /** why the chart's own candles were not used (shown in the expanded overlay, e.g. "Chart TF 1h") */
-  chartNote?: string;
+  /** the card judges from the chart's own candles only (v0.8.7) */
+  candleSource: 'chart' | null;
+  /** why there are none, as the card says it ("Chart is on D") */
+  issue?: ChartIssue;
+  /** `stored` in an answer whose chart could not be read: when that data is from (ms) */
+  from?: number | null;
   /** unit of the Dexscreener chart (price / market cap, USD / quote) — drawings are scaled by it; null = don't draw */
   chartScale: ChartScale | null;
   /** every piece of data that is missing or unusable — each one keeps the verdict away from ✅ */
@@ -85,7 +85,7 @@ export interface StoredScan {
 
 /**
  * How much to wait for: `pair` = the first Dexscreener answer (plus the chart's own candles when given), `safety` = the
- * six filters too, `full` = candles too. Only `full` ever asks GeckoTerminal.
+ * six filters too, `full` = the verdict on the chart's candles. None of them asks GeckoTerminal (v0.8.7).
  */
 export type Stage = 'pair' | 'safety' | 'full';
 
@@ -104,11 +104,11 @@ async function runPair(inp: ParsedInput, priority: Priority): Promise<SafetyResu
 }
 
 /** Human-readable list of what is missing (SPEC: show which part of the data is absent). */
-export function missingData(r: Pick<FullResult, 'safety' | 'chart' | 'candleError'>, chartSkipped: boolean): string[] {
+export function missingData(r: Pick<FullResult, 'safety' | 'chart' | 'issue'>, chartSkipped: boolean): string[] {
   // candle problems all start with "แท่งเทียน" — the overlay maps them to the source "Candles"
   const out = r.safety.filter((s) => s.status === 'unknown').map((s) => `${s.label}: ${s.detail}`);
-  if (r.candleError) out.push(`แท่งเทียน (GeckoTerminal): ${r.candleError}`);
-  else if (!chartSkipped && !r.chart) out.push('แท่งเทียน (GeckoTerminal): ไม่มีข้อมูล');
+  if (r.issue) out.push(`แท่งเทียน (กราฟ): ${r.issue.text}`);
+  else if (!chartSkipped && !r.chart) out.push('แท่งเทียน (กราฟ): ไม่มีข้อมูล');
   if (r.chart?.insufficient) out.push(`แท่งเทียน: มีแค่ ${r.chart.bars} แท่ง (ต้อง ≥ 290 = 3 วัน)`);
   if (r.chart?.stale) out.push(`แท่งเทียน: ไม่มีการเทรด ~${r.chart.staleMin} นาที`);
   for (const w of r.chart?.dataWarnings ?? []) out.push(`แท่งเทียน: ${w}`);
@@ -130,49 +130,36 @@ export async function runFull(
   const lastBar = chartPayload?.bars[chartPayload.bars.length - 1];
   const chartScale = lastBar ? detectScale(lastBar[4], ctx.pair) : null;
   let candleSource: FullResult['candleSource'] = null;
-  let chartNote: string | undefined;
   let candles: Candle[] = [];
   let chart: ChartAnalysis | null = null;
-  let candleError: string | undefined;
+  let issue: ChartIssue | undefined;
   const asOf = { ...base.asOf };
-  // Skip the scarce GeckoTerminal call when a filter already failed (the verdict is ❌ anyway) —
-  // unless the user holds a trade here: its stop still has to be watched.
+  // a failed filter decides alone (the verdict is ❌ whatever the chart says) — unless the user holds a trade here:
+  // its exit rules still apply
   const chartSkipped = safety.some((s) => s.status === 'fail') && !held;
   if (!chartSkipped && (stage === 'full' || (checking && chartPayload))) {
-    try {
-      // on the coin page: the chart's own candles (what the trader sees); otherwise / if unusable: GeckoTerminal 15m
-      const fromChart = chartPayload ? candlesFromChart(chartPayload, ctx.pair, tfKey) : null;
-      if (fromChart && 'candles' in fromChart) {
-        candles = fromChart.candles;
-        asOf.candles = chartPayload!.at;
-        candleSource = 'chart';
-      } else {
-        chartNote = fromChart?.error;
-        if (stage !== 'full') throw new Error('waiting');
-        const r = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, priority);
-        candles = r.value;
-        asOf.candles = r.at;
-        candleSource = 'geckoterminal';
-      }
-      if (candles.length) chart = analyzeChart(candles, { dataAt: (asOf.candles ?? Date.now()) / 1000 });
-    } catch (e) {
-      if (stage === 'full') candleError = errMsg(e);
-    }
+    const got = chartPayload ? candlesFromChart(chartPayload, ctx.pair, tfKey) : { issue: NOT_LOADED };
+    if ('candles' in got) {
+      candles = got.candles;
+      asOf.candles = chartPayload!.at;
+      candleSource = 'chart';
+      chart = analyzeChart(candles, { dataAt: asOf.candles / 1000 });
+    } else if (stage === 'full') issue = got.issue;
   }
   // filters not read yet: an unknown check, so the verdict can never be ✅
   const verdict = decide(checking ? [CHECKING] : safety, chart);
-  const missing = missingData({ safety: checking ? [CHECKING] : safety, chart, candleError }, chartSkipped);
+  const missing = missingData({ safety: checking ? [CHECKING] : safety, chart, issue }, chartSkipped);
   const stopFrac = settings.stopPct / 100;
   let exit: ExitStatus | null = null;
   if (held && candles.length) {
     const clean = liveSeries(candles, 900, (asOf.candles ?? Date.now()) / 1000);
-    // data that starts at the pool's first bar needs no RSI warm-up; a cut window (GT page, loaded chart) does
+    // data that starts at the pool's first bar needs no RSI warm-up; a cut window (the loaded chart) does
     const created = ctx.pair.pairCreatedAt ? ctx.pair.pairCreatedAt / 1000 : null;
     const fromStart = created != null && clean[0].t <= created + RSI_WARMUP_BARS * 900; // the first trade may come later
     exit = exitStatus(clean, rsiTraded(clean), toHeld(held), stopFrac, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(fromStart) });
   }
   return {
-    ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
+    ...base, asOf, tfKey, stopFrac, chart, verdict, missing, candles, candleSource, chartScale, ...(issue ? { issue } : {}),
     trade: held, exit, watchId: null, closedHere: [], displayUnit: settings.displayUnit,
     ...(stage !== 'full' && !chartSkipped && !chart ? { waiting: true } : {}),
     ...(checking ? { checking: true } : {}),

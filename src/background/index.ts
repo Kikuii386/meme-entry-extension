@@ -20,7 +20,8 @@ import { pairAndToken } from './address';
 import { applyTrade, closedTrades, mergeRecentIntoHistory, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { noteShareMeta, readShare, release, shareView } from './share';
 import { netStats } from './netstats';
-import { popupState, preload, remember, storedCard } from './stored';
+import { clearSlow, noteSlow, slowLoads } from './slow';
+import { popupState, preload, remember, storedCard, withLastKnown } from './stored';
 import { SHARE_META } from '../shared/share';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
@@ -101,6 +102,7 @@ async function diagnostics(): Promise<DiagInfo> {
     cacheEntries: cache.size,
     ...(await readShare().then(async (s) => ({ share: { ...(await shareView(s)), at: s?.meta.at || null } }))),
     net: await netStats(),
+    slow: await slowLoads(),
     telegram: await telegramView().then(({ token: _t, ...rest }) => rest),
     backup: await Promise.all([loadBackupConfig(), backupStatus()]).then(([c, s]) => ({ set: backupReady(c), lastOkAt: s.lastOkAt, lastError: s.lastError })),
     errors: Array.isArray(r[KEYS.errors]) ? r[KEYS.errors] : [],
@@ -130,7 +132,7 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
       const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
       const out = { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
       void remember(out);
-      return out;
+      return withLastKnown(out);
     }
     case 'wl:add':
       return addRef(req.ref);
@@ -218,7 +220,10 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     case 'diag:get':
       return diagnostics();
     case 'diag:clear':
+      await clearSlow();
       return clearErrors();
+    case 'diag:slow':
+      return noteSlow(req.load);
     case 'diag:log':
       // errors from the content script / popup (their own code only), kept locally
       return logError(String(req.source).slice(0, 40), String(req.message).slice(0, 500), req.detail?.slice(0, 300));

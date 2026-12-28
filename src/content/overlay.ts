@@ -20,6 +20,8 @@ export const BADGE_INSET = 16;
 export interface OverlayCallbacks {
   /** a button was pressed; `value` = the price typed for Entered / Edit entry / Edit of a sale (`soldT` = which one) */
   onAction(action: Action, value?: number, soldT?: number): void;
+  /** the Entered box opened (v0.8.7): the price of now, or null when there is none in time */
+  onEnter?(): Promise<number | null>;
   /** an arrow switch in the expanded card was pressed */
   onToggle(kind: keyof ArrowToggles): void;
 }
@@ -35,6 +37,10 @@ export interface Editing {
   soldT?: number;
   label?: string;
   value: string;
+  /** the price is being read */
+  reading?: boolean;
+  /** what the user typed so far: a re-render keeps it, a price that comes late does not replace it (v0.8.7) */
+  typed?: string;
   /** the USD price behind the prefilled value (kept exactly when the box is confirmed unchanged) */
   exact?: number;
   /** the box takes a market cap (K / M / B) and divides by this supply; absent = it takes a price */
@@ -246,6 +252,7 @@ export class Overlay {
       rows.map((r) => {
         const label = cell('l' + cls(r.labelTone), r.label);
         if (r.soldT != null) label.append(h('button', { class: 'in', on: { click: () => this.openBox('editSold', r) } }, ACTION_LABEL.editSold));
+        if (r.act) label.append(h('button', { class: 'in', on: { click: () => this.press(r.act!) } }, ACTION_LABEL[r.act]));
         if (r.value === '' && r.extra == null && !r.head) {
           label.colSpan = 3; // a label-only row ("Chart lines unavailable") gets the whole width
           return h('tr', null, label);
@@ -302,11 +309,23 @@ export class Overlay {
     const s = this.state;
     const sale = s.full?.trade?.sold.find((x) => x.t === row?.soldT);
     if (a === 'editSold' && !sale) return;
-    // an old price is not offered as the entry (v0.8.4): the box starts empty
-    const px = (sale ? sale.px : a === 'edit' ? s.full?.trade?.entry : s.dataFrom == null ? s.full?.chart?.price : 0) ?? 0;
+    // Entered starts empty and gets the price of now (v0.8.7), never the card's
+    const px = (sale ? sale.px : a === 'edit' ? s.full?.trade?.entry : 0) ?? 0;
     const supply = (a === 'entered' ? undefined : s.full?.trade?.supply) ?? supplyOf(s.full?.ctx.pair);
     const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
-    this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined, soldT: sale?.t, label: sale ? row!.label : undefined } });
+    const ed: Editing = { kind: a, value: px > 0 ? inputValue(px, supply, mc ? 'mcap' : 'price') : '', exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined, soldT: sale?.t, label: sale ? row!.label : undefined };
+    const read = a === 'entered' ? this.cb.onEnter?.() : undefined;
+    ed.reading = !!read;
+    this.set({ editing: ed });
+    void read?.catch(() => null).then((now) => {
+      if (this.state.editing !== ed) return; // closed, or another box
+      ed.reading = false;
+      if (now && ed.typed == null) {
+        ed.value = inputValue(now, supply, mc ? 'mcap' : 'price');
+        ed.exact = now;
+      }
+      this.render();
+    });
   }
 
   /** the row under Safety (topActions); the price box or the "Watching full" question replaces it while open */
@@ -325,7 +344,9 @@ export class Overlay {
 
   private priceBox(): HTMLElement {
     const ed = this.state.editing!;
-    const input = h('input', { type: 'text', value: ed.value });
+    const input = h('input', { type: 'text', value: ed.typed ?? ed.value });
+    if (ed.reading) input.placeholder = 'Reading the price';
+    input.addEventListener('input', () => { ed.typed = input.value; });
     input.setAttribute('aria-label', `${ed.label ?? 'Entry'} ${ed.supply ? 'MC' : 'price'}`);
     input.inputMode = 'decimal';
     const confirm = () => {
@@ -345,7 +366,10 @@ export class Overlay {
       if (e.key === 'Enter') confirm();
       if (e.key === 'Escape') this.set({ editing: null });
     });
-    setTimeout(() => input.focus(), 0);
+    setTimeout(() => {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, 0);
     return h('div', { class: ed.label ? 'acts edit named' : 'acts edit' },
       ed.label ? h('span', { class: 'muted' }, ed.label) : null,
       input,

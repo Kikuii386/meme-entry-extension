@@ -23,6 +23,18 @@ export interface NetStats {
   today429: Record<string, number>;
 }
 
+/** a card load that took more than 10 s (v0.8.7) */
+export interface SlowLoad {
+  at: number;
+  /** what took longest: reading the chart, or Dexscreener's answers */
+  step: 'chart' | 'dexscreener';
+  ms: number;
+  /** the chart's timeframe ("15m", "D") and bars; null / 0 = not read */
+  tf: string | null;
+  bars: number;
+}
+export const slowText = (s: SlowLoad) => `${s.step} ${(s.ms / 1000).toFixed(1)} s · ${s.tf ?? 'no timeframe'} · ${s.bars} bars`;
+
 export interface DiagInfo {
   version: string;
   schemaVersion: number | null;
@@ -39,6 +51,7 @@ export interface DiagInfo {
   /** v0.8.3: scanner or viewer, and when the shared result was published */
   share?: ShareView & { at: number | null };
   net?: NetStats;
+  slow?: SlowLoad[];
   errors: ErrorEntry[];
 }
 
@@ -87,6 +100,8 @@ export function diagText(d: DiagInfo, now = Date.now()): string {
     `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
     `telegram: ${d.telegram ? `ready=${d.telegram.ready} fromHere=${d.telegram.sendFromHere} lastOk=${d.telegram.status.lastOkAt ? iso(d.telegram.status.lastOkAt) : '-'} lastError=${d.telegram.status.lastError ?? '-'}` : '-'}`,
     `backup: ${d.backup ? `set=${d.backup.set} lastOk=${d.backup.lastOkAt ? iso(d.backup.lastOkAt) : '-'} lastError=${d.backup.lastError ?? '-'}` : '-'}`,
+    `slow loads (${d.slow?.length ?? 0}):`,
+    ...(d.slow ?? []).map((s) => `- ${iso(s.at)} ${slowText(s)}`),
     `errors (${d.errors.length}):`,
     ...d.errors.map((e) => `- ${iso(e.last)} [${e.source}] ${e.message}${e.count > 1 ? ` ×${e.count} (ตั้งแต่ ${iso(e.at)})` : ''}${e.detail ? ` · ${e.detail}` : ''}`),
   ];

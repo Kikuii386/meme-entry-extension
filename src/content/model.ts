@@ -3,6 +3,7 @@
 import type { FullResult } from '../background/analyze';
 import type { TradeOutcome } from '../background/trades';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
+import { DEX_SILENT, type ChartIssue } from '../core/chartData';
 import type { OverlaySettings } from '../core/settings';
 import { EXIT, floorPrice, salesOf, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
 import { bkkClock, THIN_TEXT, TOO_DEEP_TEXT, type DropCheck } from '../core/strategy';
@@ -17,9 +18,9 @@ export type Tone = 'up' | 'down' | 'wait' | 'muted';
 export type State = 'entry' | 'wait' | 'holding' | 'no-trade' | 'incomplete';
 
 /** buttons on the card (v0.3 spec §5) — text only, `--muted` → `--text` on hover */
-export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'editSold' | 'undo' | 'backtest';
+export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'editSold' | 'undo' | 'backtest' | 'switch15' | 'retry';
 export const ACTION_LABEL: Record<Action, string> = {
-  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 10%', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', editSold: 'Edit', undo: 'Undo', backtest: 'Backtest',
+  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 10%', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', editSold: 'Edit', undo: 'Undo', backtest: 'Backtest', switch15: 'Switch to 15m', retry: 'Retry',
 };
 
 export interface Row {
@@ -34,6 +35,8 @@ export interface Row {
   head?: boolean;
   /** a sale of the trade (its press time): `Edit` after the label corrects its price (v0.8.5) */
   soldT?: number;
+  /** a button after the label (v0.8.7: "Chart is on D  Switch to 15m") */
+  act?: Action;
 }
 
 export interface TableModel {
@@ -69,7 +72,10 @@ export const fitPct = (frac: number) => fmtSignedPct(frac, Math.abs(frac) >= 1 ?
 /** the filters are not read yet (v0.8.6) */
 const SAFETY_CHECKING: Row = { label: 'Safety', value: 'checking', valueTone: 'wait' };
 /** the safety row of a card; filters still on their way → "checking" */
-const safetyOf = (r: Pick<FullResult, 'safety' | 'checking'>): Row => (r.checking ? SAFETY_CHECKING : safetyRow(r.safety));
+const safetyOf = (r: Pick<FullResult, 'safety' | 'checking' | 'issue'>): Row =>
+  (!r.checking ? safetyRow(r.safety) : r.issue?.kind === 'dex' ? { ...SAFETY_CHECKING, value: 'Unknown' } : SAFETY_CHECKING);
+/** why the chart / Dexscreener gave nothing, with the button that helps (v0.8.7) */
+const issueRow = (i: ChartIssue): Row => ({ label: i.text, value: '', labelTone: 'wait', ...(i.act ? { act: i.act } : {}) });
 
 function safetyRow(items: CheckItem[]): Row {
   const fails = items.filter((x) => x.status === 'fail').length;
@@ -80,7 +86,7 @@ function safetyRow(items: CheckItem[]): Row {
 }
 
 /** what data is missing, as source names ("Quote", "Pool age", "Candles"…), in check order, no repeats */
-export function missingSources(r: Pick<FullResult, 'safety' | 'chart' | 'candleError'>): string[] {
+export function missingSources(r: Pick<FullResult, 'safety' | 'chart'>): string[] {
   const out: string[] = [];
   const add = (s: string) => {
     if (!out.includes(s)) out.push(s);
@@ -90,8 +96,7 @@ export function missingSources(r: Pick<FullResult, 'safety' | 'chart' | 'candleE
   return out;
 }
 
-function candlesMissing(r: Pick<FullResult, 'safety' | 'chart' | 'candleError'>): boolean {
-  if (r.candleError) return true;
+function candlesMissing(r: Pick<FullResult, 'chart'>): boolean {
   return !r.chart || !!r.chart.insufficient || !r.chart.drop;
 }
 
@@ -150,8 +155,18 @@ function priceRow(r: FullResult, price: number | null | undefined, entry?: numbe
 
 /** An Entry signal that is not confirmed: the filters are on their way, or the data is old. Never the green Entry, no lines. */
 function unconfirmed(r: FullResult, rows: Row[]): TableModel {
-  const reason = r.checking && !r.stored ? 'Checking safety' : 'Checking';
+  // nothing is on its way when the chart cannot be read (v0.8.7)
+  const reason = r.issue ? 'Unconfirmed' : r.checking && !r.stored ? 'Checking safety' : 'Checking';
   return { state: 'wait', rows: [{ label: VERDICT.entry.word, value: reason, labelTone: 'wait' }, ...rows], badge: [{ text: VERDICT.entry.word, tone: 'wait' }, { text: reason }], shortcut: null };
+}
+
+/** No candles to judge on (v0.8.7): the price and Safety; tableModel adds the reason. Never Entry / Wait. */
+function noCandles(r: FullResult): TableModel {
+  const source = r.issue!.kind === 'dex' ? 'Dexscreener' : 'Candles';
+  return {
+    state: 'incomplete', rows: [verdictRow('incomplete', source), ...priceRow(r, r.scan?.price ?? Number(r.ctx.pair.priceUsd)), safetyOf(r)],
+    badge: [{ text: VERDICT.incomplete.word, tone: 'wait' }, { text: r.issue!.text }], shortcut: null,
+  };
 }
 
 /** What the last scan said about a watched coin (v0.8.6), until a fresh answer comes */
@@ -165,33 +180,24 @@ function scanModel(r: FullResult): TableModel {
   const buy: Row[] = s.buyBelow ? [{ label: 'Buy below', value: fmt(s.buyBelow), ...(s.price ? { extra: fmtSignedPct(s.buyBelow / s.price - 1), extraTone: 'muted' as const } : {}) }] : [];
   const make = (state: State, reason: string, rows: Row[]): TableModel =>
     ({ state, rows: [verdictRow(state, reason), ...rows], badge: [{ text: VERDICT[state].word, tone: VERDICT[state].tone }, ...(reason ? [{ text: reason }] : [])], shortcut: null });
-  if (s.safe === 'fail' || s.sig === 'no-trade') return make('no-trade', s.safeNote.split(',')[0] || 'Safety', [safety]);
+  // with fresh filters (an unreadable chart, v0.8.7) the scan's own are old news
+  const fresh = !!r.issue && !r.checking;
+  if (!fresh && (s.safe === 'fail' || s.sig === 'no-trade')) return make('no-trade', s.safeNote.split(',')[0] || 'Safety', [safety]);
   if (s.sig === 'entry') return unconfirmed(r, [...price, ...buy, safety]);
   if (s.thin) return make('wait', THIN_TEXT, [...price, safety]);
   if (s.deep) return make('wait', TOO_DEEP_TEXT, [...price, safety]);
   if (s.sig === 'wait' && buy.length) return make('wait', '', [...price, ...buy, safety]);
+  if (r.issue) return noCandles(r);
   return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, ...price, WAITING, safety] };
 }
 
-/**
- * A refresh that came back without candles keeps what the last good one said (v0.8.4): the new trade state, filters and
- * pair data, with the old candles' analysis. The exit rules' result stays only while the trade is unchanged (a press
- * changes it). Null when the new result stands on its own.
- */
-export function keepLast(prev: FullResult | null, next: FullResult): FullResult | null {
-  if (!prev || (!prev.chart && !prev.scan) || !next.candleError || prev.ctx.pair.pairAddress !== next.ctx.pair.pairAddress || prev.ctx.pair.chainId !== next.ctx.pair.chainId) return null;
-  // stored data stays marked as such: an old Entry in it is still not confirmed (v0.8.6)
-  if (!prev.chart) return { ...next, scan: prev.scan, stored: true, candleError: undefined, missing: [], exit: null };
-  const same = JSON.stringify(prev.trade) === JSON.stringify(next.trade);
-  return {
-    ...next, chart: prev.chart, chartScale: prev.chartScale, candleSource: prev.candleSource, chartNote: prev.chartNote, candleError: undefined,
-    missing: prev.missing, verdict: prev.verdict, asOf: { ...next.asOf, candles: prev.asOf.candles }, exit: same ? prev.exit : null,
-    ...(prev.stored ? { stored: true } : {}),
-  };
+/** The card. When the chart or Dexscreener gave nothing, its last row says why (not on No trade: the filter decides). */
+export function tableModel(r: FullResult): TableModel {
+  const m = r.trade ? holdingModel(r) : stateModel(r);
+  return r.issue && m.state !== 'no-trade' ? { ...m, rows: [...m.rows, issueRow(r.issue)] } : m;
 }
 
-export function tableModel(r: FullResult): TableModel {
-  if (r.trade) return holdingModel(r);
+function stateModel(r: FullResult): TableModel {
   const { fmt, mc } = valueFmt(r);
   const safety = safetyOf(r);
   const fails = r.safety.filter((x) => x.status === 'fail');
@@ -205,6 +211,7 @@ export function tableModel(r: FullResult): TableModel {
 
   if (fails.length) return make('no-trade', fails[0].ui?.reason ?? fails[0].label, [safety]);
   if (r.scan && !r.chart) return scanModel(r);
+  if (r.issue && !r.chart) return noCandles(r);
   if (r.waiting) return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, ...priceRow(r, Number(r.ctx.pair.priceUsd)), WAITING, safety] };
   if (!Number.isFinite(r.ageH)) return make('incomplete', 'Pool age', [safety]);
   const sources = missingSources(r);
@@ -263,22 +270,25 @@ function holdingModel(r: FullResult): TableModel {
   // owner, 2 Dec: the last 10% is kept only when the capital is back
   if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capital * 100)}%` });
   if (r.scan && !r.chart) rows.push(...priceRow(r, r.scan.price, t.entry));
-  else rows.push(r.waiting ? WAITING : sellRow('Next sell', x?.rsiNow));
-  rows.push(safetyOf(r));
+  else rows.push(r.waiting && !r.issue ? WAITING : sellRow('Next sell', x?.rsiNow));
+  // a failed filter does not stop the exit rules; the row says which one (v0.8.7)
+  const fail = r.safety.find((c) => c.status === 'fail');
+  rows.push(fail ? { label: 'Safety', value: fail.ui?.reason ?? fail.label, valueTone: 'down' } : safetyOf(r));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
   return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut: null };
 }
 
 /**
  * The row under Safety, visible before the card expands: Holding → Sold 10% (off once every part for sale is sold) and
- * Closed; every other state → Watch / Unwatch and Entered. Backtest lives in the popup.
+ * Closed; every other state → Watch / Unwatch and Entered, always on (v0.8.7: the owner may enter a No trade coin; the
+ * price is read when the box opens). Backtest lives in the popup.
  */
 export function topActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
   if (state === 'holding') {
     const s = r.trade ? salesOf(r.trade.entry, r.trade.sold.map((x) => x.px)) : null;
     return [{ action: 'sold', disabled: !!s && s.n >= s.of }, { action: 'closed' }];
   }
-  return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }];
+  return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered' }];
 }
 
 /** what a press recorded (v0.8.5): "Sold 1/10 at MC $81.9M", "Closed at MC $81.9M"; `n` = which sale */
@@ -299,11 +309,11 @@ export function expandedActions(r: FullResult, state: State): { action: Action; 
 }
 
 /** The background call failed: nothing to judge on. */
-export function errorModel(source = 'Dexscreener'): TableModel {
+export function errorModel(issue: ChartIssue = DEX_SILENT): TableModel {
   return {
     state: 'incomplete',
-    rows: [verdictRow('incomplete', source)],
-    badge: [{ text: VERDICT.incomplete.word, tone: 'wait' }, { text: source }],
+    rows: [verdictRow('incomplete', 'Dexscreener'), issueRow(issue)],
+    badge: [{ text: VERDICT.incomplete.word, tone: 'wait' }, { text: issue.text }],
     shortcut: null,
   };
 }
@@ -336,9 +346,8 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
   const age = (x?: number) => (typeof x === 'number' && Number.isFinite(x) ? ageShort(now - x) : '–');
   rows.push({ label: 'Dexscreener', value: age(r.asOf.pair) });
   if (r.candleSource) {
-    rows.push({ label: `Candles ${r.tfKey}`, value: r.candleSource === 'chart' ? 'Chart' : 'GeckoTerminal', extra: age(r.asOf.candles), extraTone: 'muted' });
+    rows.push({ label: `Candles ${r.tfKey}`, value: 'Chart', extra: age(r.asOf.candles), extraTone: 'muted' });
   }
-  if (r.chartNote) rows.push({ label: r.chartNote, value: '', labelTone: 'muted' });
   for (const s of missingSources(r)) rows.push({ label: 'Missing', value: s, valueTone: 'wait' });
   if (ctx.drawIssue) rows.push({ label: 'Chart lines unavailable', value: '', labelTone: 'wait' });
   const bt = ctx.backtest;

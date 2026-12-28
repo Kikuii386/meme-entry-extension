@@ -1,7 +1,7 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { StoredCard } from '../background/stored';
 import type { SavedBacktest } from './backtestView';
-import type { DiagInfo } from './diag';
+import type { DiagInfo, SlowLoad } from './diag';
 import type { ShareView } from './share';
 import type { WatchItem } from './watch';
 import type { UserTrade } from './trades';
@@ -80,6 +80,8 @@ export type Request =
   | { type: 'backtest:run'; ref: PairRef; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }
+  /** a card load over 10 s (v0.8.7) */
+  | { type: 'diag:slow'; load: SlowLoad }
   | { type: 'diag:log'; source: string; message: string; detail?: string };
 
 /** background → side panel while a backtest runs (v0.4.5): reading the chart, GeckoTerminal page k of n, running */

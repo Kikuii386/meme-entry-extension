@@ -21,6 +21,8 @@ export type PageOp =
   | { op: 'export' }
   /** ~31 days of the chart's 15m bars for the backtest (v0.4.5): zoom out, read, put the view back */
   | { op: 'history' }
+  /** put the chart on 15m: only from the card's "Switch to 15m" click (v0.8.7) */
+  | { op: 'resolution'; to: '15' }
   | { op: 'sync'; shapes: ShapeSpec[] }
   | { op: 'clear' };
 

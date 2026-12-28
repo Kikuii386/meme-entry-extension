@@ -76,7 +76,7 @@ export function chartCandles(h: HistoryResult, pair: DexPair, nowSec = Date.now(
   try {
     const p = parseChartPayload({ resolution: h.resolution, bars: h.bars, at: h.at, description: h.description });
     const r = candlesFromChart(p, pair, STRATEGY_TF);
-    if (!('candles' in r)) return { miss: /bars$/.test(r.error) ? 'short' : /TF/.test(r.error) ? 'interval' : /empty/.test(r.error) ? 'empty' : 'unit' };
+    if (!('candles' in r)) return { miss: ({ bars: 'short', tf: 'interval', 'not-loaded': 'empty' } as const)[r.issue.kind as string] ?? 'unit' };
     cs = r.candles.filter((c) => c.t <= nowSec);
   } catch {
     return { miss: 'empty' };
