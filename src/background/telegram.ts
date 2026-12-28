@@ -7,7 +7,7 @@
 // every error message is scrubbed of it before it is stored.
 
 import { KEYS, safeSet } from './storage';
-import { errMsg, postJSON, withRetry } from './http';
+import { errMsg, HttpError, NetworkError, postJSON, TimeoutError, withRetry } from './http';
 import { sampleCards, type Card } from '../shared/alertText';
 import { logError } from './errlog';
 import { RateQueue } from './queue';
@@ -85,6 +85,8 @@ export interface SendOpts {
   buttonUrl?: string;
   /** press confirmations (Entered / Sold / Closed): no sound */
   silent?: boolean;
+  /** tries after the first one (default 3) */
+  retries?: number;
 }
 
 /** Pure: the sendMessage body. `html` = send the card's HTML with parse_mode, otherwise its plain text. */
@@ -121,6 +123,22 @@ export function telegramEditBody(ref: SentRef, msg: Card, html = true): Record<s
   };
 }
 
+/** why Telegram did not take a message (v0.8.8); `down` = not this message's fault: try again later */
+export class TelegramError extends Error {
+  readonly down: boolean;
+  /** short, for the side panel; never the token */
+  readonly reason: string;
+  constructor(message: string, e: unknown) {
+    super(message);
+    this.name = 'TelegramError';
+    const status = e instanceof HttpError ? e.status : 0;
+    this.down = e instanceof HttpError ? status === 429 || status >= 500 : true;
+    this.reason = this.down
+      ? e instanceof NetworkError ? 'Telegram not reachable' : e instanceof TimeoutError ? 'Telegram not answering' : status ? `Telegram answered HTTP ${status}` : 'Telegram not answering'
+      : `Telegram refused: ${message.replace(/^HTTP \d+ \([^)]*\):? ?/, '') || `HTTP ${status}`}`;
+  }
+}
+
 const htmlRefused = (e: unknown) => /can't parse entities/i.test(errMsg(e));
 /** the same text again is not an error for us */
 const notModified = (e: unknown) => /message is not modified/i.test(errMsg(e));
@@ -130,10 +148,10 @@ const messageId = (r: unknown): number | null => {
 };
 
 /** one Bot API call (HTML, then once as plain text if Telegram refuses the HTML); errors are scrubbed, logged and thrown */
-async function call(c: TelegramConfig, method: string, body: (html: boolean) => Record<string, unknown>, plainOk: boolean): Promise<unknown> {
+async function call(c: TelegramConfig, method: string, body: (html: boolean) => Record<string, unknown>, plainOk: boolean, retries?: number): Promise<unknown> {
   if (!telegramReady(c)) throw new Error('ยังไม่ได้ตั้ง Bot token / Chat ID');
   const url = `https://api.telegram.org/bot${c.token}/${method}`;
-  const post = (html: boolean) => withRetry(() => queue.run(() => postJSON(url, body(html)), 'high'));
+  const post = (html: boolean) => withRetry(() => queue.run(() => postJSON(url, body(html)), 'high'), { retries });
   try {
     let r: unknown;
     try {
@@ -149,7 +167,7 @@ async function call(c: TelegramConfig, method: string, body: (html: boolean) => 
     const msg = scrub(errMsg(e), c.token);
     await setStatus({ lastError: msg, lastErrorAt: Date.now() }).catch(() => undefined);
     void logError('Telegram', msg);
-    throw new Error(msg);
+    throw new TelegramError(msg, e);
   }
 }
 
@@ -160,16 +178,16 @@ async function call(c: TelegramConfig, method: string, body: (html: boolean) => 
  */
 export async function sendTelegram(msg: string | Card, cfg?: TelegramConfig, o: SendOpts = {}): Promise<SentRef | null> {
   const c = cfg ?? (await loadTelegram());
-  const r = await call(c, 'sendMessage', (html) => telegramBody(c, msg, o, html), typeof msg !== 'string');
+  const r = await call(c, 'sendMessage', (html) => telegramBody(c, msg, o, html), typeof msg !== 'string', o.retries);
   const id = messageId(r);
   return id == null ? null : { messageId: id, chatId: c.chatId, threadId: c.threadId };
 }
 
 /** Replace a sent message with `msg` and remove its button (v0.8.1). Throws when Telegram refuses (gone, too old). */
-export async function editTelegram(ref: SentRef, msg: Card, cfg?: TelegramConfig): Promise<void> {
+export async function editTelegram(ref: SentRef, msg: Card, cfg?: TelegramConfig, retries?: number): Promise<void> {
   const c = cfg ?? (await loadTelegram());
   try {
-    await call(c, 'editMessageText', (html) => telegramEditBody(ref, msg, html), true);
+    await call(c, 'editMessageText', (html) => telegramEditBody(ref, msg, html), true, retries);
   } catch (e) {
     if (!notModified(e)) throw e;
   }

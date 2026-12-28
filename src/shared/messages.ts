@@ -38,6 +38,8 @@ export interface PopupState {
   lastScan: number | null;
   /** a scan is running (footer "Scanning…", v0.7.5) */
   scanning?: boolean;
+  /** sell alerts Telegram has not taken yet, and why (v0.8.8) */
+  unsent?: { n: number; reason: string } | null;
   /** v0.8.3: does this computer scan, does any, do two */
   share?: ShareView;
 }

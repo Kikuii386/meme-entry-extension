@@ -349,7 +349,7 @@ describe('Settings (spec §5)', () => {
   it('switches are role=switch with aria-checked; segmented controls are radiogroups', () => {
     const v = view();
     const sw = [...v.root.querySelectorAll('[role="switch"]')];
-    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Entry signals', 'Sell signals', 'Closed trades', 'Send from this computer', 'Warn when price reaches Buy below', 'Early RSI alerts']);
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Entry signals', 'Sell signals', 'Closed trades', 'Send from this computer', 'Warn when price reaches Buy below', 'Early RSI alerts', 'Repeat Stop and Sell all alerts']);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'true' || s.getAttribute('aria-checked') === 'false')).toBe(true);
     const groups = [...v.root.querySelectorAll('[role="radiogroup"]')];
     expect(groups.map((g) => [g.getAttribute('aria-label'), [...g.querySelectorAll('[role="radio"]')].map((r) => `${r.textContent}:${r.getAttribute('aria-checked')}`)])).toEqual([

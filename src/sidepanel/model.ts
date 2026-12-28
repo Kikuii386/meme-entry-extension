@@ -299,6 +299,8 @@ export function backupLine(v: BackupView | null, now = Date.now()): { text: stri
 export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` : 'Not scanned yet');
 /** the result shown is too old to trust (v0.8.3) */
 export const scanIsOld = (t: number | null | undefined, nowMs = Date.now()) => !!t && nowMs - t > SHARE_STALE_MS;
+/** "2 sell alerts not sent. Telegram not reachable" (v0.8.8) */
+export const unsentNotice = (u: { n: number; reason: string } | null | undefined): string => (u?.n ? `${u.n} sell alert${u.n > 1 ? 's' : ''} not sent. ${u.reason}` : '');
 /** the line under the tabs: nobody scans, or two computers do */
 export function scanNotice(s: ShareView | undefined): string {
   if (s?.none) return 'No computer is scanning. Turn on Send from this computer';

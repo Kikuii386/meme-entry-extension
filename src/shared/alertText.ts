@@ -140,36 +140,57 @@ export function entryOpenCard(a: CardBase & { barT: number; price: number; ch3d:
   });
 }
 
+/** v0.8.8: a sell card sent late ("Late: 13:02" = when the rule was due), or the n-th reminder of one that is still due */
+export interface SellNote {
+  /** unix s: when the rule was due */
+  late?: number;
+  remind?: number;
+}
+export const REMINDERS = 3;
+const noted = (line: string, a: SellNote) =>
+  [line, a.remind ? `Reminder ${a.remind} of ${REMINDERS}` : '', a.late ? `Late: ${bkkClock(a.late)}` : ''].filter(Boolean).join('\n');
+
 /**
  * `sold` = Sold 10% presses so far (owner, 28 Nov); `of` = parts for sale with this sale counted (10 while the capital
  * is short, 9 once it is back — v0.6.0); the price is the close of the RSI bar
  */
-export function sell1Card(a: CardBase & { barT: number; price: number; entry: number | null; rsi: number; sold: number; of: number }): Card {
+export function sell1Card(a: CardBase & { barT: number; price: number; entry: number | null; rsi: number; sold: number; of: number } & SellNote): Card {
   const nth = Math.min(a.of, a.sold + 1);
   return layout({
     tier: 'sell', action: 'Sell 10% now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `RSI ${a.rsi.toFixed(0)}`],
-    instruction: `${ordinal(nth)} sale of ${a.of} (sold ${a.sold} so far)`,
+    instruction: noted(`${ordinal(nth)} sale of ${a.of} (sold ${a.sold} so far)`, a),
   });
 }
 
 /** Sell All: a close at or below the floor */
-export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; floor: number; keepLast: boolean }): Card {
+export function sellAllCard(a: CardBase & { barT: number; price: number; entry: number | null; floor: number; keepLast: boolean } & SellNote): Card {
   return layout({
     tier: 'sell', action: 'Sell all now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Closed below floor ${val(a.floor, a)}`],
-    instruction: exitInstruction(a.keepLast),
+    instruction: noted(exitInstruction(a.keepLast), a),
   });
 }
 
 /** the stop is a 15m close at or below it (v0.4.6) */
-export function stopCard(a: CardBase & { barT: number; price: number; entry: number; stopFrac: number; keepLast: boolean }): Card {
+export function stopCard(a: CardBase & { barT: number; price: number; entry: number; stopFrac: number; keepLast: boolean } & SellNote): Card {
   return layout({
     tier: 'sell', action: 'Stop hit, sell now', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `Closed below stop ${val(stopPrice(a.entry, a.stopFrac), a)} (${stopPct(a.stopFrac)})`],
-    instruction: exitInstruction(a.keepLast),
+    instruction: noted(exitInstruction(a.keepLast), a),
   });
 }
+
+/** one line (v0.8.8) */
+const lineCard = (tier: Tier, action: string, name: string, after = '') => card(`<b>${TIER[tier]} ${escHtml(action)}  ${escHtml(name)}${after}</b>`);
+/** Sell 10% bars nobody was told about and that are not due any more (bar times, unix s) */
+export function missedCard(a: { name: string; from: number; to: number }): Card {
+  const d = bkkDate(a.from) === bkkDate(a.to) ? '' : `${bkkDate(a.to)} `;
+  return lineCard('closed', `Missed Sell 10% at ${bkkClock(a.from)}${a.to > a.from ? `–${d}${bkkClock(a.to)}` : ''}`, a.name);
+}
+/** neither candles nor a live price for 30 min; and the first check that works again */
+export const cantCheckCard = (a: { name: string; since: number }): Card => lineCard('heads', "Can't check", a.name, ` since ${bkkClock(Math.floor(a.since / 1000))}`);
+export const checkAgainCard = (a: { name: string }): Card => lineCard('closed', 'Checking again', a.name);
 
 // ---------- warnings: the forming bar reached a rule, its close decides (sound + button) ----------
 
@@ -196,6 +217,16 @@ export function rsiReachedCard(a: CardBase & { barT: number; closeT: number; pri
     tier: 'heads', action: 'RSI 80 reached', name: a.name, chain: a.chain, when: barWhen(a.barT),
     quote: [valueLine(a.price, a.entry, a), `RSI ${a.rsi.toFixed(0)}`],
     instruction: closes(a.closeT, `Sell 10% if it still closes at RSI ${EXIT.sellRsi} or more.`),
+  });
+}
+
+/** no candles since the last close (v0.8.8): the live price is at the stop / floor; `at` = ms */
+export function blindCard(a: CardBase & { kind: 'stop' | 'floor'; at: number; price: number; entry: number; level: number }): Card {
+  const s = Math.floor(a.at / 1000);
+  return layout({
+    tier: 'heads', action: WARN_WORD[a.kind], name: a.name, chain: a.chain, when: `${bkkDate(s)} ${bkkClock(s)}`,
+    quote: [valueLine(a.price, a.entry, a), `${a.kind === 'stop' ? 'Stop' : 'Floor'} ${val(a.level, a)}`],
+    instruction: 'Candles unavailable, check the chart',
   });
 }
 

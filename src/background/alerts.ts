@@ -1,23 +1,18 @@
-// One way out for every alert (v0.3 spec §7): de-duplicated by key (kept 14 days), then
-//  - Telegram, only on the computer with "Send alerts from this computer" on (owner, 28 Nov: presses on
-//    other computers reach it through storage and are sent from there)
-//  - Chrome notifications, only when that switch is on (off by default)
+// What an alert is, and the alerts of button presses (v0.3 spec §7). How it goes out, once per key: outbox.ts (v0.8.8).
 // Keys: `pair|barTime|kind` for rule signals, `pair|tradeId|press` for button presses.
 // v0.8.1: a heads-up (`…Warn`) keeps where its Telegram message is; the close of its bar edits that message
 // (`replaces`) instead of sending a new one — a new silent message only when the edit fails or the chat changed.
 
-import { closedCard, editedSoldCard, enteredCard, pairLink, soldCard, undoSoldCard, type Card } from '../shared/alertText';
+import { closedCard, editedSoldCard, enteredCard, soldCard, undoSoldCard, type Card } from '../shared/alertText';
 import { salesOf } from '../core/exits';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
-import { logError } from './errlog';
+import { emit, flush } from './outbox';
 import { KEYS, loadSettings, safeSet } from './storage';
-import { editTelegram, loadTelegram, sendsFromHere, sendTelegram, telegramReady, type SentRef } from './telegram';
 import { TRADE_PREFIX } from './trades';
 
-/** longer than the 1000 bars of 15m (~10.4 days) a held-trade scan looks back over, or old alerts come back (audit) */
-export const SENT_KEEP_MS = 14 * 86400_000;
+export { emit, pruneSent, SENT_KEEP_MS, setNotifier } from './outbox';
 
 export interface Alert {
   key: string;
@@ -59,106 +54,9 @@ export const QUIET_OLDER_THAN_MS = 3600_000;
 export function quietOldAlerts(now = Date.now()): Promise<void> {
   return safeSet({ [KEYS.alertQuietFrom]: now });
 }
-async function quietBefore(): Promise<number | null> {
+export async function quietBefore(): Promise<number | null> {
   const v = (await chrome.storage.local.get(KEYS.alertQuietFrom))[KEYS.alertQuietFrom];
   return typeof v === 'number' && Number.isFinite(v) ? v - QUIET_OLDER_THAN_MS : null;
-}
-
-let chain: Promise<unknown> = Promise.resolve();
-function locked<T>(fn: () => Promise<T>): Promise<T> {
-  const run = chain.then(fn, fn);
-  chain = run.catch(() => undefined);
-  return run;
-}
-
-/** Pure: drop keys older than 14 days. */
-export function pruneSent(sent: Record<string, number>, now: number): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const [k, t] of Object.entries(sent)) if (typeof t === 'number' && now - t < SENT_KEEP_MS) out[k] = t;
-  return out;
-}
-
-/** Record the key; true when it was new. Recorded before sending, so a retry or a second worker never repeats it. */
-function claim(key: string, now: number): Promise<boolean> {
-  return locked(async () => {
-    const r = (await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent];
-    const sent = pruneSent(r && typeof r === 'object' ? (r as Record<string, number>) : {}, now);
-    if (key in sent) return false;
-    sent[key] = now;
-    await safeSet({ [KEYS.alertSent]: sent });
-    return true;
-  });
-}
-
-/** where the heads-ups went (local, the sender only): alert key → message, kept 14 days like the sent keys */
-interface KeptRef extends SentRef {
-  at: number;
-}
-function keepRef(key: string, ref: SentRef, now: number): Promise<void> {
-  return locked(async () => {
-    const r = (await chrome.storage.local.get(KEYS.tgMessages))[KEYS.tgMessages];
-    const all = r && typeof r === 'object' ? (r as Record<string, KeptRef>) : {};
-    const out: Record<string, KeptRef> = {};
-    for (const [k, v] of Object.entries(all)) if (v && typeof v.at === 'number' && now - v.at < SENT_KEEP_MS) out[k] = v;
-    out[key] = { ...ref, at: now };
-    await safeSet({ [KEYS.tgMessages]: out });
-  });
-}
-async function keptRef(key: string): Promise<KeptRef | null> {
-  const r = (await chrome.storage.local.get(KEYS.tgMessages))[KEYS.tgMessages] as Record<string, KeptRef> | undefined;
-  const v = r?.[key];
-  return v && typeof v.messageId === 'number' && typeof v.chatId === 'string' ? v : null;
-}
-
-/** was this key already claimed (sent) on this computer? — the close of a warned bar looks it up */
-export async function wasSent(key: string): Promise<boolean> {
-  const r = (await chrome.storage.local.get(KEYS.alertSent))[KEYS.alertSent];
-  return !!r && typeof r === 'object' && key in (r as Record<string, number>);
-}
-
-export type Notifier = (title: string, body: string, ref: PairRef | undefined, key: string) => Promise<void>;
-let notifier: Notifier | null = null;
-/** the Chrome-notification sender (watchlist.ts) — set at start-up to keep the modules independent */
-export const setNotifier = (n: Notifier) => {
-  notifier = n;
-};
-
-/** true when the alert went out somewhere (or was already sent before) */
-export async function emit(a: Alert, now = Date.now()): Promise<boolean> {
-  if (!(await claim(a.key, now))) return false;
-  if (a.barCloseT != null) {
-    const before = await quietBefore();
-    if (before != null && a.barCloseT * 1000 < before) return true; // old news: marked as sent, not sent
-  }
-  const [title, ...rest] = a.text.split('\n');
-  const settings = await loadSettings();
-  // a closed-out heads-up asks for nothing: no Chrome notification
-  if (!a.replaces && settings.chromeNotify && notifier) await notifier(title, rest.join('\n'), a.ref, a.key).catch((e) => void logError('notifications', e));
-  if (await sendsFromHere()) {
-    const cfg = await loadTelegram();
-    if (telegramReady(cfg)) {
-      const msg = a.html ? { html: a.html, text: a.text } : { html: escText(a.text), text: a.text };
-      if (a.replaces) await closeOut(a, msg, cfg);
-      else {
-        const opts = { buttonUrl: a.button && a.ref ? pairLink(a.ref.chain, a.ref.pair) : undefined, silent: a.silent };
-        const sent = await sendTelegram(a.html ? msg : a.text, cfg, opts).catch(() => null); // logged (scrubbed) inside
-        if (sent && a.track) await keepRef(a.key, sent, now);
-      }
-    }
-  }
-  return true;
-}
-
-const escText = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** the heads-up's message edited in place; gone / too old / another chat → a new silent message without a button */
-async function closeOut(a: Alert, msg: Card, cfg: Awaited<ReturnType<typeof loadTelegram>>): Promise<void> {
-  const ref = await keptRef(a.replaces!);
-  if (ref && ref.chatId === cfg.chatId && (ref.threadId ?? null) === (cfg.threadId ?? null)) {
-    const ok = await editTelegram(ref, msg, cfg).then(() => true, () => false); // logged (scrubbed) inside
-    if (ok) return;
-  }
-  if (a.fallback !== false) await sendTelegram(msg, cfg, { silent: true }).catch(() => undefined);
 }
 
 // ---------- button presses, seen as storage changes (local now, synced later) ----------
@@ -215,6 +113,7 @@ export async function onStorageChange(changes: Record<string, Change>): Promise<
   if (!relevant) return;
   const { stopPct, displayUnit } = await loadSettings();
   for (const a of pressAlerts(changes, stopPct / 100, displayUnit)) await emit(a);
+  await flush(); // Sold / Closed: a sell card still waiting for Telegram is not needed any more (v0.8.8)
 }
 
 export type { UserTrade };

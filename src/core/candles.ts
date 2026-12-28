@@ -17,6 +17,9 @@ export function parseGtOhlcv(json: unknown): Candle[] {
 /** GeckoTerminal adds a bar's last trades a little after it closes: wait this long before calling it closed (owner: 2 min) */
 export const CLOSE_GRACE_SEC = 120;
 
+/** which 15m close a read made at `atMs` covers (the close counts after its grace — the same rule as extendToRead) */
+export const closeSlot = (atMs: number) => Math.floor((atMs / 1000 - CLOSE_GRACE_SEC) / 900);
+
 /**
  * The newest bar is only "forming" while its 15 minutes run (audit, 1 Dec). When nothing traded after it, the data
  * has no newer bar and live code kept treating a long-closed bar as forming — entries and exits came 30–90 min late

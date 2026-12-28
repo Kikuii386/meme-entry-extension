@@ -6,7 +6,8 @@ import { bkkDay } from '../core/strategy';
 
 const KEY = 'netStats';
 export const NET_WINDOW_MS = 15 * 60_000;
-const FLUSH_MS = 3_000;
+/** the worker lives 30 s after its last event; a scan writes them with its own results (v0.8.8) */
+const FLUSH_MS = 25_000;
 
 interface Saved {
   /** [minute since the epoch, host, requests] */

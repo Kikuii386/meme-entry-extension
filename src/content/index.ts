@@ -3,6 +3,7 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
+import { sharedChange } from '../shared/share';
 import { chartPriceNow, chartTf, DEX_SILENT, parseChartPayload, type ChartIssue } from '../core/chartData';
 import { HELD_TEXT, toHeld } from '../shared/trades';
 import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult } from '../shared/pageProtocol';
@@ -21,7 +22,8 @@ import { HOST_TAG, Overlay } from './overlay';
 //  - the overlay lives in a closed Shadow DOM; there is no floating panel
 //  - the verdict comes from the background; this script only places the table and asks the page
 //    script (src/page) to read the chart's candles and draw our lines
-//  - SPA navigation: Navigation API events + URL polling as the fallback
+//  - SPA navigation: Navigation API events; a visible tab also looks every 5 s
+//  - a hidden tab does nothing: no timer, no storage event (v0.8.8). What it missed is looked up when it is shown
 //  - one overlay only: a second copy of this script does nothing, and a copy whose extension was
 //    reloaded (context gone) tears itself down
 
@@ -32,8 +34,8 @@ const LOADING_MAX_MS = 15_000;
 const REFRESH_CHART_MS = 3_000;
 /** a load of this long or more is noted in Diagnostics */
 const SLOW_MS = 10_000;
-/** while the chart cannot be read: look again this often */
-const CHART_POLL_MS = 2_000;
+/** a visible tab's one timer: the URL, a chart that could not be read, the refresh */
+const BEAT_MS = 5_000;
 /** a Sold / Closed press, or the Entered box, waits this long for a price of now (v0.8.5) */
 const PRESS_PRICE_MS = 3_000;
 const NOTE_MS = 60_000;
@@ -51,6 +53,9 @@ let loadedAt = 0;
 let level = 0;
 /** the pair this tab asked to preload while hidden (once) */
 let preloaded: PairRef | null = null;
+/** when the last load started (ms), and what the chart said at the last complete one: nothing new = nothing to do */
+let triedAt = 0;
+let lastData = '';
 /** something changed while the tab was hidden: load when it is shown again */
 let dirty = false;
 let seq = 0;
@@ -77,13 +82,14 @@ function logOnce(key: string, message: string): void {
 }
 
 let stopped = false;
-const timers: ReturnType<typeof setInterval>[] = [];
+let beat: ReturnType<typeof setInterval> | undefined;
 
 /** Extension reloaded / uninstalled: stop everything, remove the overlay and our drawings. */
 function stop(): void {
   if (stopped) return;
   stopped = true;
-  timers.forEach(clearInterval);
+  clearInterval(beat);
+  chrome.storage?.sync?.onChanged.removeListener(onSync);
   clearTimeout(limit);
   window.removeEventListener('popstate', checkUrl);
   overlay.destroy();
@@ -182,18 +188,81 @@ function place(my: number, q: FullResult, at: number, from: number | null = null
   overlay.set({ model: tableModel(q), full: q, dataFrom: from });
 }
 
-/** the tab is shown again: load what it missed, or refresh data older than a minute (v0.8.4) */
-function onVisible(): void {
+/** what matters here of chrome.storage.sync; the scanner's sh:* results change every cycle and do not */
+let syncSig = '';
+async function readSync(): Promise<string> {
+  const all = await chrome.storage.sync.get(null);
+  settings = normalizeSettings(all.settings);
+  toggles = normalizeToggles(all[TOGGLES_KEY]);
+  return JSON.stringify(Object.entries(all).filter(([k]) => k === 'settings' || k === TOGGLES_KEY || OURS.test(k)).sort());
+}
+const OURS = /^(trade|w|rc):/;
+
+/** settings (costs, stop, overlay) affect the plan and the drawings → load again; a press or Watch elsewhere: the card follows */
+function onSync(changes: Record<string, chrome.storage.StorageChange>): void {
+  if (stopped) return;
+  if (changes[TOGGLES_KEY]) {
+    toggles = normalizeToggles(changes[TOGGLES_KEY].newValue);
+    overlay.set({ toggles });
+    const { full, model } = overlay.state;
+    if (full && model) void draw(full, model.state);
+  }
+  if (changes.settings) {
+    settings = normalizeSettings(changes.settings.newValue);
+    overlay.set({ opacity: settings.overlay.opacity });
+    if (current) void load(current);
+  } else if (current && Object.keys(changes).some((k) => OURS.test(k))) void reload(current); // a running load starts over, its requests are shared
+  else if (current && sharedChange(changes, [overlay.state.full?.trade?.id, overlay.state.full?.watchId])) void load(current);
+}
+
+/** visible: one timer and the synced changes */
+function wake(): void {
+  beat ??= setInterval(onBeat, BEAT_MS);
+  chrome.storage.sync.onChanged.addListener(onSync);
+}
+function onBeat(): void {
+  checkUrl();
+  if (stopped || !current || loading) return;
+  if (Date.now() - triedAt >= REFRESH_MS) void load(current, { chartWaitMs: REFRESH_CHART_MS, refresh: true });
+  else void pollChart();
+}
+/** hidden: a running load is dropped (it starts again when the tab is shown) */
+async function rest(): Promise<void> {
+  clearInterval(beat);
+  clearTimeout(limit);
+  beat = limit = undefined;
+  if (loading) {
+    seq++;
+    loading = false;
+    dirty = true;
+  }
+  const sig = await readSync();
+  if (visible()) return;
+  syncSig = sig;
+  chrome.storage.sync.onChanged.removeListener(onSync);
+}
+
+/** the tab is shown: load what it missed, or refresh data older than a minute (v0.8.4) */
+async function onVisible(): Promise<void> {
+  if (stopped) return;
+  if (!contextAlive()) return stop();
+  if (!visible()) return rest();
+  wake();
+  const sig = await readSync();
+  if (sig !== syncSig) dirty = true;
+  syncSig = sig;
+  overlay.set({ opacity: settings.overlay.opacity, toggles });
+  checkUrl();
   if (stopped || !visible() || !current || loading) return;
   if (dirty || Date.now() - loadedAt > REFRESH_MS) void load(current, { chartWaitMs: REFRESH_CHART_MS });
 }
 
 /** what an export says about the chart: timeframe, Volume, how many bars from when */
-function readOf(p: unknown): { sig: string; tf: string | null; bars: number } {
+function readOf(p: unknown): { sig: string; tf: string | null; bars: number; data: string } {
   const x = p as { resolution?: unknown; bars?: unknown[][]; noVolume?: boolean } | undefined;
-  if (!x || !Array.isArray(x.bars) || !x.bars.length) return { sig: '', tf: null, bars: 0 };
+  if (!x || !Array.isArray(x.bars) || !x.bars.length) return { sig: '', tf: null, bars: 0, data: '' };
   const res = String(x.resolution);
-  return { sig: [res, !!x.noVolume, x.bars.length, x.bars[0]?.[0]].join('|'), tf: chartTf(res), bars: x.bars.length };
+  return { sig: [res, !!x.noVolume, x.bars.length, x.bars[0]?.[0]].join('|'), tf: chartTf(res), bars: x.bars.length, data: [res, !!x.noVolume, x.bars.at(-1)![0], x.bars.at(-1)![4], Math.floor(Date.now() / 900_000)].join('|') };
 }
 
 /** 15 s after a card appeared without its complete answer: what is known, and that Dexscreener is what is missing */
@@ -229,9 +298,10 @@ async function pollChart(): Promise<void> {
  * when it is shown. A new pair's card appears at once: what is stored ("Data from 13:50", no request), then the first
  * Dexscreener answer ("Safety checking"), the filters, and the complete analysis on the chart's own candles. GeckoTerminal
  * is never asked (v0.8.7): a chart that cannot be read is a reason on the card (`issue`), at the latest after 15 s.
+ * `refresh`: the minute's look at a complete card — the same last bar and price as last time = nothing to do (v0.8.8).
  * A refresh Dexscreener does not answer keeps the last card, lines and arrows, marked "Data from 08:52" (v0.8.4).
  */
-async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<void> {
+async function load(ref: PairRef, opts: { chartWaitMs?: number; refresh?: boolean } = {}): Promise<void> {
   const my = ++seq;
   loading = false;
   reloadAfter = false;
@@ -260,6 +330,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   }
   dirty = false;
   loading = true;
+  triedAt = Date.now();
   if (!overlay.state.model) overlay.set({ model: loadingModel() });
   if (level < 4) limit ??= setTimeout(() => giveUp(ref), LOADING_MAX_MS);
   const t0 = Date.now();
@@ -290,6 +361,10 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     chartMs = Date.now() - t0;
     read = readOf(payload);
     lastRead = read.sig;
+    if (opts.refresh && level === 4 && read.data && read.data === lastData) {
+      loadedAt = Date.now();
+      return;
+    }
     const p = payload as { resolution?: unknown; bars?: unknown; noVolume?: boolean } | undefined;
     overlay.set({ anchor });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
@@ -308,6 +383,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     const model = tableModel(full);
     loadedAt = Date.now();
     level = 4;
+    lastData = full.issue ? '' : read.data;
     overlay.set({ model, full, dataFrom: full.from ?? null });
     await draw(full, model.state);
   } catch (e) {
@@ -315,6 +391,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     if (my === seq) {
       shown = ref;
       noteSlow();
+      lastData = '';
       const kept = keep();
       if (kept) {
         const full = { ...kept, issue: dexIssue(e) };
@@ -425,7 +502,7 @@ async function act(a: Action, value?: number, soldT?: number): Promise<void> {
   try {
     const id = full?.trade?.id;
     if (a === 'switch15') {
-      await bridge.call({ op: 'resolution', to: '15' }); // the chart says when it changed (onChartChanged), pollChart else
+      await bridge.call({ op: 'resolution', to: '15' }); // the chart says when it changed (onChartChanged), the 5 s look else
       return;
     }
     if (a === 'retry') {
@@ -484,7 +561,7 @@ function reload(ref: PairRef): Promise<void> {
 const sameRef = (a: PairRef | null, b: PairRef | null) =>
   !!a && !!b && a.chain === b.chain && a.pair.toLowerCase() === b.pair.toLowerCase();
 
-/** Dexscreener is a SPA: poll the URL instead of relying on page events (isolated world can't hook history). */
+/** Dexscreener is a SPA: is this another pair now? (Navigation API events, and every 5 s) */
 function checkUrl(): void {
   if (stopped) return;
   if (!contextAlive()) return stop();
@@ -504,31 +581,18 @@ function checkUrl(): void {
   void load(ref);
 }
 
-async function loadSettings(): Promise<void> {
-  try {
-    settings = normalizeSettings((await chrome.storage.sync.get('settings')).settings);
-    overlay.set({ opacity: settings.overlay.opacity });
-  } catch {
-    /* defaults */
-  }
-}
-
 async function init(): Promise<void> {
   if (!claimInstance(window as unknown as Record<string, unknown>, () => !stopped && contextAlive())) return;
   // overlays left by an earlier (now dead) copy of the extension, and the old floating panel
   for (const el of document.querySelectorAll(`${HOST_TAG}, meme-entry-panel`)) el.remove();
-  await loadSettings();
-  try {
-    toggles = normalizeToggles((await chrome.storage.sync.get(TOGGLES_KEY))[TOGGLES_KEY]);
-    overlay.set({ toggles });
-  } catch {
-    /* defaults: all off */
-  }
+  syncSig = await readSync().catch(() => ''); // defaults
+  overlay.set({ opacity: settings.overlay.opacity, toggles });
   bridge.onChartChanged(() => {
     // symbol / interval changed on the chart: our drawings are already gone; analyse again once the
     // chart has its new bars (or right after the running load)
     if (!current) return;
-    if (loading) reloadAfter = true;
+    if (!visible()) dirty = true;
+    else if (loading) reloadAfter = true;
     else setTimeout(() => current && void load(current, { chartWaitMs: REFRESH_CHART_MS }), 800);
   });
   chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
@@ -538,30 +602,12 @@ async function init(): Promise<void> {
     return true; // async answer
   });
   checkUrl();
-  timers.push(setInterval(checkUrl, 800));
   window.addEventListener('popstate', checkUrl);
-  // Navigation API (Chrome 102+) fires on SPA route changes; polling stays as the fallback
+  // Navigation API (Chrome 102+) fires on SPA route changes
   const nav = (window as unknown as { navigation?: EventTarget }).navigation;
-  nav?.addEventListener?.('navigatesuccess', () => setTimeout(checkUrl, 0));
-  // settings (costs, strategy, overlay) affect the verdict, the plan and the drawings → re-run
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (stopped) return;
-    if (area === 'sync' && changes[TOGGLES_KEY]) {
-      toggles = normalizeToggles(changes[TOGGLES_KEY].newValue);
-      overlay.set({ toggles });
-      const { full, model } = overlay.state;
-      if (full && model) void draw(full, model.state);
-    }
-    if (area === 'sync' && changes.settings) void loadSettings().then(() => current && load(current));
-    // a press or Watch / Unwatch on another computer (or the popup): the open card follows
-    // (a running load starts over, its requests are shared)
-    else if (area === 'sync' && current && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void reload(current);
-  });
-  timers.push(setInterval(() => {
-    if (current && visible() && !loading) void load(current, { chartWaitMs: REFRESH_CHART_MS });
-  }, REFRESH_MS));
-  timers.push(setInterval(() => void pollChart(), CHART_POLL_MS));
+  for (const e of ['navigatesuccess', 'currententrychange']) nav?.addEventListener?.(e, checkUrl);
   document.addEventListener('visibilitychange', onVisible);
+  if (visible()) wake();
 }
 
 init().catch((e) => reportError('content: init', e));
