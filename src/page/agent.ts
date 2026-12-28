@@ -5,7 +5,10 @@
 //  1. on its own window, 2. on a same-origin chart iframe's window (Dexscreener: about:blank iframe),
 //  3. otherwise it forwards the request into the chart iframe, where this same script answers.
 // The chart iframe can be rewritten with document.open(), which drops window listeners: the listener
-// is re-added every second (adding the same function twice is a no-op).
+// is re-added at every look (adding the same function twice is a no-op).
+//
+// Timers (v0.8.8): the chart's own symbol / interval events tell of a change; a look every 5 s is the fallback. None in a
+// hidden tab, none in a frame whose chart the top window reaches itself, none after 15 s without a chart (until asked).
 
 import {
   CHART_METHODS, EXPORT_OPTIONS, PAGE_ORIGIN, exportToBars, findChartApi, findChartFrame, type TvChart,
@@ -16,7 +19,8 @@ import {
 } from '../shared/pageProtocol';
 
 export const SHAPE_TIMEOUT_MS = 3000;
-const CHANGE_CHECK_MS = 1500;
+export const LOOK_MS = 5000;
+const GIVE_UP_MS = 15_000;
 
 type Win = Window & typeof globalThis;
 
@@ -114,8 +118,7 @@ export function createAgent(win: Win): Agent {
    * the content script syncs again (signal arrows go away on a chart coarser than 15m and come back
    * unchanged from the cache). Either way the content script is told.
    */
-  const checkChange = (): void => {
-    const found = locate();
+  const checkChange = (found = locate()): void => {
     if (!found) return;
     const sym = read(found.chart, 'symbol');
     const res = read(found.chart, 'resolution');
@@ -129,7 +132,7 @@ export function createAgent(win: Win): Agent {
       watched = found.chart;
       for (const m of [CHART_METHODS.onSymbol, CHART_METHODS.onInterval] as const) {
         try {
-          found.chart[m]?.().subscribe(null, () => setTimeout(checkChange, 0));
+          found.chart[m]?.().subscribe(null, () => setTimeout(() => checkChange(), 0));
         } catch {
           /* optional API */
         }
@@ -286,6 +289,7 @@ export function createAgent(win: Win): Agent {
     if (!found) throw new Error('chart not found');
     lastSymbol ??= read(found.chart, 'symbol');
     lastRes ??= read(found.chart, 'resolution');
+    wake();
     if (req.op === 'export') return exportBars(found.chart);
     if (req.op === 'resolution') {
       if (typeof found.chart.setResolution !== 'function') throw new Error('setResolution unavailable');
@@ -320,15 +324,50 @@ export function createAgent(win: Win): Agent {
     );
   };
 
-  win.addEventListener('message', onMessage);
-  const relisten = setInterval(() => win.addEventListener('message', onMessage), 1000);
-  const watch = setInterval(checkChange, CHANGE_CHECK_MS);
+  /** the top window reads this frame's chart by itself: only answer when asked */
+  const led = (() => {
+    try {
+      return !isTop && !!win.top?.document;
+    } catch {
+      return false; // another origin
+    }
+  })();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let since = 0;
+  const rest = (): void => {
+    clearInterval(timer);
+    timer = undefined;
+  };
+  const listen = (): void => {
+    win.addEventListener('message', onMessage);
+    win.document.addEventListener('visibilitychange', onShow);
+  };
+  const look = (): void => {
+    listen();
+    const found = locate();
+    if (found) {
+      since = Date.now();
+      checkChange(found);
+    } else if (Date.now() - since >= GIVE_UP_MS) rest();
+  };
+  function wake(): void {
+    if (timer || led || win.document.visibilityState === 'hidden') return;
+    since = Date.now();
+    timer = setInterval(look, LOOK_MS);
+    look();
+  }
+  function onShow(): void {
+    if (win.document.visibilityState === 'hidden') rest();
+    else wake();
+  }
+  listen();
+  wake();
 
   return {
     stop() {
-      clearInterval(relisten);
-      clearInterval(watch);
+      rest();
       win.removeEventListener('message', onMessage);
+      win.document.removeEventListener('visibilitychange', onShow);
       clear();
     },
     handle,

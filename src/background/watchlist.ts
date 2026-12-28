@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../core/settings';
 import { analyzeChart, bkkDay, entryWarning, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
 import { closeSlot, liveSeries, withLivePrice } from '../core/candles';
-import { atOrBelow, EXIT, exitStatus, isSellBar, liveWarmup, type PendingKind, type WarnKind } from '../core/exits';
+import { atOrBelow, EXIT, exitStatus, isSellBar, liveWarmup, RSI_WARMUP_BARS, type PendingKind, type WarnKind } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiTraded } from '../core/indicators';
 import {
@@ -34,7 +34,7 @@ import {
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { lookupCanonical } from './address';
-import { fetchCandles, fetchPairs, GT_PAGE, pruneStoredCandles, requestCounts, storedCandles } from './api';
+import { fetchCandles, fetchPairs, isWholeHistory, pruneStoredCandles, requestCounts, storedCandles } from './api';
 import type { Fresh } from './cache';
 import { runSafety } from './analyze';
 import { isScanner, publish } from './share';
@@ -54,19 +54,27 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * What a scan cycle found out, not written yet (v0.8.8: it was 250 of the 342 writes per 15 min): one write at the end of
+ * the cycle, or at once with a sell state, a signal or an edit. Read through getList / holdStates; if the worker dies
+ * first, the next cycle works it out again from the stored candles.
+ */
+let laterState: Record<string, unknown> | null = null;
+let laterHold: Record<string, HoldState> | null = null;
+
 /** the list: what the user chose (sync, one key per coin) joined with this computer's scan state */
 export async function getList(): Promise<WatchItem[]> {
   const all = (await chrome.storage.sync.get(null)) as Record<string, unknown>;
   const defs = Object.entries(all).filter(([k]) => k.startsWith(WATCH_PREFIX)).map(([, v]) => v);
-  const st = (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
+  const st = laterState ?? (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
   return joinItems(defs, st && typeof st === 'object' ? (st as Record<string, unknown>) : {});
 }
 export async function getMeta(): Promise<WlMeta> {
   const r = await chrome.storage.local.get(KEYS.wlMeta);
   return normalizeMeta(r[KEYS.wlMeta]);
 }
-/** run `fn` on the list, then write back: changed coins to sync (by key), the scan state to local */
-function mutate<T>(fn: (list: WatchItem[]) => T): Promise<T> {
+/** run `fn` on the list, then write back: changed coins to sync (by key), the scan state to local (`later`: with the cycle) */
+function mutate<T>(fn: (list: WatchItem[]) => T, later: (out: T) => boolean = () => false): Promise<T> {
   return locked(async () => {
     const list = await getList();
     const before = new Map(list.map((w) => [w.id, JSON.stringify(splitItem(w).def)]));
@@ -81,7 +89,12 @@ function mutate<T>(fn: (list: WatchItem[]) => T): Promise<T> {
     const gone = [...before.keys()].filter((id) => !list.some((w) => w.id === id)).map((id) => `${WATCH_PREFIX}${id}`);
     await syncSet(set);
     if (gone.length) await chrome.storage.sync.remove(gone);
+    if (later(out)) {
+      laterState = state;
+      return out;
+    }
     await safeSet({ [KEYS.watchState]: state });
+    laterState = null;
     await syncAlarm(list.length);
     return out;
   });
@@ -109,6 +122,17 @@ function patchMeta(p: Partial<WlMeta> | ((m: WlMeta) => Partial<WlMeta>)): Promi
   return locked(async () => {
     const m = await getMeta();
     await safeSet({ [KEYS.wlMeta]: { ...m, ...(typeof p === 'function' ? p(m) : p) } });
+  });
+}
+/** the end of a cycle: everything it kept back, in one write */
+function writeCycle(p: Partial<WlMeta> | null): Promise<void> {
+  return locked(async () => {
+    const set = {
+      ...(laterState ? { [KEYS.watchState]: laterState } : {}), ...(laterHold ? { [KEYS.holdState]: laterHold } : {}),
+      ...(p ? { [KEYS.wlMeta]: { ...(await getMeta()), ...p } } : {}),
+    };
+    if (Object.keys(set).length) await safeSet(set);
+    laterState = laterHold = null;
   });
 }
 const patchBulk = (fn: (b: BulkProgress) => BulkProgress) => patchMeta((m) => (m.bulk ? { bulk: fn(m.bulk) } : {}));
@@ -202,15 +226,16 @@ export function unwatchToken(c: { chain: string; pair: string; token?: string | 
  */
 async function readCandles(
   chainId: string, pair: string, priority: Priority, fresh: boolean, fix: (canon: string) => Promise<unknown>, retry429 = true,
+  need: { keep?: number; from?: number } = {},
 ): Promise<PoolRead> {
   try {
-    return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh, retry429)), pair };
+    return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh, retry429, need)), pair };
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 404 || isEvmAddr(pair)) throw e;
     const canon = await lookupCanonical(chainId, pair, priority);
     if (!canon || canon === pair) throw e;
     await fix(canon);
-    return { ...(await fetchCandles(chainId, canon, '15m', priority, fresh, retry429)), pair: canon };
+    return { ...(await fetchCandles(chainId, canon, '15m', priority, fresh, retry429, need)), pair: canon };
   }
 }
 
@@ -492,12 +517,12 @@ class CycleReads {
   can(chainId: string, pair: string): boolean {
     return this.left > 0 && this.limited < 2 && this.outages < 2 && !this.done.has(poolKey(chainId, pair));
   }
-  async read(chainId: string, pair: string, priority: Priority, fix: (canon: string) => Promise<unknown>): Promise<PoolRead> {
+  async read(chainId: string, pair: string, priority: Priority, fix: (canon: string) => Promise<unknown>, need: { keep?: number; from?: number }): Promise<PoolRead> {
     this.done.add(poolKey(chainId, pair));
     for (;;) {
       this.left--;
       try {
-        return await readCandles(chainId, pair, priority, true, fix, false);
+        return await readCandles(chainId, pair, priority, true, fix, false, need);
       } catch (e) {
         if (!is429(e) && isRetryable(e)) this.outages++;
         if (!is429(e) || ++this.limited >= 2) throw e;
@@ -505,6 +530,11 @@ class CycleReads {
     }
   }
 }
+
+/** the bars an entry looks at: 288 before the first bar of the Bangkok day, the day itself, and room (v0.8.8) */
+const WATCH_BARS = { keep: 288 + 96 + 36 };
+/** a held trade: every bar since Entered, and RSI's warm-up before it */
+const heldBars = (t: UserTrade) => ({ from: t.entryT / 1000 - RSI_WARMUP_BARS * 900 });
 
 /** what a scan cycle hands to the parts that read pools */
 interface Cycle {
@@ -548,7 +578,7 @@ let lastPublish = 0;
 async function runScan(gen: number, force: boolean): Promise<void> {
   const mine = () => gen === scanGen;
   try {
-    await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังดึงราคา…' });
+    await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังสแกน…' }); // the one write at the start: "Scanning…" in the panel
     const settings = await loadSettings();
     const scanner = await isScanner();
     const t0 = Date.now();
@@ -583,11 +613,10 @@ async function runScan(gen: number, force: boolean): Promise<void> {
         w.ch24 = p.priceChange?.h24 ?? w.ch24;
         w.supply = supplyOf(p) ?? w.supply;
       }
-    });
+    }, () => true);
     if (lastPublish && Date.now() - lastPublish > PUBLISH_MAX_AGE_MS) await share();
 
     // 1) held trades, ahead of everything else
-    await patchMeta({ scanStatus: 'กำลังเช็คไม้ที่ถือ…' });
     const before = await holdStates();
     const held = await scanHoldings(settings, force, cy);
     if (rulesChanged(before, await holdStates())) await share();
@@ -602,15 +631,14 @@ async function runScan(gen: number, force: boolean): Promise<void> {
       await mutate((items) => {
         const x = items.find((i) => i.id === w.id);
         if (x) applySafety(x, p);
-      });
+      }, () => true);
     }
 
     // 3) watched pairs: Ready to buy first, then the longest unread
     const now = new Map((await getList()).map((w) => [w.id, w])); // with this cycle's prices
     const queue = planCharts(list.map((w) => now.get(w.id) ?? w).filter((w) => w.setup && w.safe !== 'fail'), Infinity);
     let watched = 0;
-    for (const [k, w] of queue.entries()) {
-      await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${queue.length})…` });
+    for (const w of queue) {
       const src = await watchedCandles(w, cy, settings);
       if (!src) continue; // not read this cycle: still due, the last result stays
       watched++;
@@ -644,23 +672,17 @@ async function runScan(gen: number, force: boolean): Promise<void> {
           out.push(res.warnAlert);
         }
         return out;
-      });
+      }, (out) => !out.length && !changed);
       // looked up again right before sending (v0.8.4): entered meanwhile, here or on another computer → nothing goes out
       if (fresh.length && heldTrade(await openTrades(), w)) await dropHeldWatching();
       else for (const a of fresh) await emit(a);
       if (changed) await share();
     }
-    if (mine()) {
-      await patchMeta({
-        ...(held || list.length ? { lastCycle: cycle(held, watched), lastScan: Date.now() } : {}),
-        scanning: false,
-        scanStatus: '',
-      });
-    }
+    await writeCycle(mine() ? { ...(held || list.length ? { lastCycle: cycle(held, watched), lastScan: Date.now() } : {}), scanning: false, scanStatus: '' } : null);
     await share();
   } catch (e) {
     void logError('scan', e);
-    if (mine()) await patchMeta({ scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` }).catch(() => undefined);
+    await writeCycle(mine() ? { scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` } : null).catch(() => undefined);
   } finally {
     await flushNet();
     if (mine()) {
@@ -688,7 +710,7 @@ async function watchedCandles(w: WatchItem, cy: Cycle, settings: Settings): Prom
     const probe = entryWarning(withLivePrice(liveSeries(stored.value, 900, stored.at / 1000), 900, px, Date.now() / 1000));
     if (!probe || w.entryWarnDay === bkkDay(probe.t) || !cy.reads.can(w.chain, w.pair)) return asIs;
     // Buy below looks reached: one read decides (a failed one leaves what is stored)
-    return cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c)).then((data) => ({ data, fresh: true }), () => asIs);
+    return cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c), WATCH_BARS).then((data) => ({ data, fresh: true }), () => asIs);
   }
   if (!cy.reads.can(w.chain, w.pair)) return null;
   const key = poolKey(w.chain, w.pair);
@@ -696,7 +718,7 @@ async function watchedCandles(w: WatchItem, cy: Cycle, settings: Settings): Prom
   const tries = fails[key]?.[0] === slot ? fails[key][1] : 0;
   if (!cy.force && tries >= FAILS_PER_CLOSE) return null;
   try {
-    return { data: await cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c)), fresh: true };
+    return { data: await cy.reads.read(w.chain, w.pair, 'low', (c) => retargetWatch(w.id, c), WATCH_BARS), fresh: true };
   } catch (e) {
     if (is429(e)) return null;
     const keep = Object.fromEntries(Object.entries(fails).filter(([, v]) => v[0] === slot));
@@ -705,13 +727,15 @@ async function watchedCandles(w: WatchItem, cy: Cycle, settings: Settings): Prom
   }
 }
 
-async function holdStates(): Promise<Record<string, HoldState>> {
+/** what the last scan saw of the held trades */
+export async function holdStates(): Promise<Record<string, HoldState>> {
+  if (laterHold) return laterHold;
   const v = (await chrome.storage.local.get(KEYS.holdState))[KEYS.holdState];
   return v && typeof v === 'object' ? (v as Record<string, HoldState>) : {};
 }
 /** a rule became due / was done, or a warning came or went */
 function rulesChanged(a: Record<string, HoldState>, b: Record<string, HoldState>): boolean {
-  const sig = (s: HoldState | undefined) => `${s?.pending ?? ''}|${s?.warn?.kind ?? ''}`;
+  const sig = (s: HoldState | undefined) => `${s?.pending ?? ''}|${s?.warn?.kind ?? ''}|${s?.unreadable ?? ''}`;
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].some((id) => sig(a[id]) !== sig(b[id]));
 }
 
@@ -791,7 +815,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
     const live = cy ? livePrice(cy, t0.chain, t0.pair) : null;
     try {
       const fix = (canon: string) => retargetTrade(t0.id, canon);
-      const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'mid', fresh, fix), fresh: true };
+      const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'mid', fresh, fix, true, heldBars(t0)), fresh: true };
       if (cy) await checkBlind(t0, src?.data.at ?? null, live, prev[t0.id], settings);
       if (!src) {
         if (prev[t0.id]) holdState[t0.id] = prev[t0.id]; // never read yet and no read now: nothing new to say
@@ -801,8 +825,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
       t = { ...t0, pair: r.pair };
       const { value, at } = r;
       n++;
-      // fewer bars than a full page = the pool's whole history; a full page is a cut window (RSI warm-up)
-      const warmup = liveWarmup(value.length < GT_PAGE);
+      const warmup = liveWarmup(isWholeHistory(value));
       const cs = liveSeries(value, 900, at / 1000); // a newest bar that closed before the read is a closed bar
       if (cs.length < 2) continue;
       const rsi = rsiTraded(cs);
@@ -856,7 +879,12 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
     }
   }
   if (cy) await pruneBlind(new Set(trades.map((t) => t.id)));
-  await safeSet({ [KEYS.holdState]: holdState });
+  // a sell state (due, warned, unreadable) is written at once, prices with the cycle
+  if (cy && !rulesChanged(prev, holdState)) laterHold = holdState;
+  else {
+    laterHold = null;
+    await safeSet({ [KEYS.holdState]: holdState });
+  }
   return n;
 }
 
@@ -864,7 +892,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
 async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (canon: string) => Promise<unknown>): Promise<{ data: PoolRead; fresh: boolean } | null> {
   const stored = await storedCandles(t.chain, t.pair, '15m');
   const asIs = stored && { data: { ...stored, pair: t.pair }, fresh: false };
-  const read = async () => ({ data: await cy.reads.read(t.chain, t.pair, 'mid', fix), fresh: true });
+  const read = async () => ({ data: await cy.reads.read(t.chain, t.pair, 'mid', fix, heldBars(t)), fresh: true });
   if (cy.force || !stored || closeSlot(stored.at) < closeSlot(Date.now())) {
     if (!cy.reads.can(t.chain, t.pair)) return asIs;
     try {
@@ -877,7 +905,7 @@ async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (ca
   const px = livePrice(cy, t.chain, t.pair);
   if (px == null || !cy.reads.can(t.chain, t.pair)) return asIs;
   const probe = withLivePrice(liveSeries(stored.value, 900, stored.at / 1000), 900, px, Date.now() / 1000);
-  const w = exitStatus(probe, rsiTraded(probe), toHeld(t), settings.stopPct / 100, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(stored.value.length < GT_PAGE) }).warning;
+  const w = exitStatus(probe, rsiTraded(probe), toHeld(t), settings.stopPct / 100, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(isWholeHistory(stored.value)) }).warning;
   if (!w || (await wasClaimed(`${t.pair}|${w.t}|${w.kind}Warn`))) return asIs;
   // a level looks reached: one read decides (a failed one leaves what is stored)
   return read().catch(() => asIs);
@@ -906,7 +934,7 @@ export async function checkChart(
 ): Promise<ChartCheck> {
   try {
     if (src?.error) throw src.error;
-    const { value: cs, at } = src?.data ?? (await readCandles(w.chain, w.pair, 'low', fresh, (canon) => retargetWatch(w.id, canon)));
+    const { value: cs, at } = src?.data ?? (await readCandles(w.chain, w.pair, 'low', fresh, (canon) => retargetWatch(w.id, canon), true, WATCH_BARS));
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
     const ch = analyzeChart(cs, { dataAt: at / 1000 });
     if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };

@@ -122,29 +122,61 @@ export const CANDLES_FULL_EVERY_MS = 86_400_000;
 const STORE_PREFIX = 'gtc:';
 const STORE_KEEP_MS = 3 * 86_400_000;
 
-/** a pool's stored bars: `full` = when its last full page came, `at` = last read, `b` = [t, o, h, l, c, v] oldest first */
+/**
+ * A pool's stored bars, [t, o, h, l, c, v] oldest first: the last full page (`full` = when it came), and next to it
+ * (v0.8.8) only the bars that are new or changed since, so a 15m close writes a few bars, not the page again.
+ */
 interface Stored {
   full: number;
+  /** last read */
   at: number;
   b: number[][];
+  /** the page is a window of a longer history */
+  cut?: boolean;
+  /** … because only the newest bars were kept (`keep`) */
+  trim?: boolean;
 }
+const NEW = ':new';
+/** candle arrays that do not start at the pool's first bar (RSI warm-up, exits.ts liveWarmup) */
+const windows = new WeakSet<readonly Candle[]>();
+export const isWholeHistory = (cs: readonly Candle[]) => !windows.has(cs);
+const marked = (cs: Candle[], cut: boolean) => {
+  if (cut) windows.add(cs);
+  return cs;
+};
 
 const gtUrl = (net: string, pool: string, tf: (typeof TFS)[TfKey], limit: number) =>
   `https://api.geckoterminal.com/api/v2/networks/${enc(net)}/pools/${enc(pool)}/ohlcv/${tf.tf}?aggregate=${tf.agg}&limit=${limit}&currency=usd`;
 
-async function readStored(key: string): Promise<{ full: number; at: number; bars: Candle[] } | null> {
+const rowsOf = (s: Stored | undefined): Candle[] =>
+  (Array.isArray(s?.b) ? s.b : []).filter((r) => Array.isArray(r) && r.length === 6 && r.every(Number.isFinite)).map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
+interface Read {
+  full: number;
+  at: number;
+  /** the stored page, and with the newer bars */
+  page: Candle[];
+  bars: Candle[];
+  cut: boolean;
+  trim: boolean;
+}
+async function readStored(key: string): Promise<Read | null> {
   try {
-    const s = (await chrome.storage.local.get(key))[key] as Stored | undefined;
-    if (!s || !Array.isArray(s.b) || !Number.isFinite(s.full)) return null;
-    const bars = s.b.filter((r) => Array.isArray(r) && r.length === 6 && r.every(Number.isFinite)).map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
-    return bars.length ? { full: s.full, at: Number.isFinite(s.at) ? s.at : 0, bars } : null;
+    const got = (await chrome.storage.local.get([key, key + NEW])) as Record<string, Stored | undefined>;
+    const s = got[key], n = got[key + NEW];
+    const page = rowsOf(s);
+    if (!s || !page.length || !Number.isFinite(s.full)) return null;
+    const newer = n?.full === s.full ? rowsOf(n) : [];
+    const bars = newer.length ? [...page.filter((c) => c.t < newer[0].t), ...newer].slice(-GT_PAGE) : page;
+    const at = Math.max(Number.isFinite(s.at) ? s.at : 0, newer.length && Number.isFinite(n!.at) ? n!.at : 0);
+    // bars stored before v0.8.8 have no `cut`: a full page is a window
+    return { full: s.full, at, page, bars, cut: s.cut === true || bars.length >= GT_PAGE, trim: s.trim === true };
   } catch {
     return null;
   }
 }
-async function writeStored(key: string, full: number, bars: Candle[]): Promise<void> {
+const pack = (bars: Candle[]) => bars.map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]);
+async function writeStored(key: string, s: Stored): Promise<void> {
   try {
-    const s: Stored = { full, at: Date.now(), b: bars.map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]) };
     await chrome.storage.local.set({ [key]: s });
   } catch {
     /* a full store just means the next read is a full page */
@@ -154,7 +186,11 @@ async function writeStored(key: string, full: number, bars: Candle[]): Promise<v
 /** drop stored bars of pools nobody read for 3 days (a coin removed from Watching) */
 export async function pruneStoredCandles(now = Date.now()): Promise<number> {
   const all = (await chrome.storage.local.get(null)) as Record<string, Stored>;
-  const old = Object.entries(all).filter(([k, v]) => k.startsWith(STORE_PREFIX) && !(now - (v?.at ?? 0) < STORE_KEEP_MS)).map(([k]) => k);
+  const old = Object.keys(all).filter((k) => {
+    if (!k.startsWith(STORE_PREFIX)) return false;
+    const base = k.endsWith(NEW) ? k.slice(0, -NEW.length) : k;
+    return !(now - Math.max(all[base]?.at ?? 0, all[base + NEW]?.at ?? 0) < STORE_KEEP_MS);
+  });
   if (old.length) await chrome.storage.local.remove(old);
   return old.length;
 }
@@ -164,7 +200,7 @@ const candleKey = (chain: string, pool: string, tfKey: TfKey) => `gt:${CHAIN_TO_
 /** the pool's stored candles and when they were read, without any request (v0.8.3); null when nothing is stored */
 export async function storedCandles(chain: string, pool: string, tfKey: TfKey): Promise<Fresh<Candle[]> | null> {
   const s = await readStored(STORE_PREFIX + candleKey(chain, pool, tfKey));
-  return s && s.at > 0 ? { value: s.bars, at: s.at } : null;
+  return s && s.at > 0 ? { value: marked(s.bars, s.cut), at: s.at } : null;
 }
 
 /**
@@ -175,8 +211,10 @@ export async function storedCandles(chain: string, pool: string, tfKey: TfKey): 
  * GT_INCR bars missed, or a short page that does not overlap). The result equals a full read. TTL follows the
  * timeframe; `fresh` skips the in-memory cache (Scan now, v0.7.5). `retry429: false` hands a 429 straight back (the
  * scanner decides what comes next; the host queue has paused itself all the same).
+ * `keep` (v0.8.8): store only that many newest bars of a full page — what the rules of a watched pool look at. `from`
+ * (unix s): bars back to here are needed (a held trade); a page that was cut shorter is read in full again.
  */
-export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high', fresh = false, retry429 = true): Promise<Fresh<Candle[]>> {
+export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority: Priority = 'high', fresh = false, retry429 = true, o: { keep?: number; from?: number } = {}): Promise<Fresh<Candle[]>> {
   const net = CHAIN_TO_GT[chain] || chain;
   const tf = TFS[tfKey];
   const key = candleKey(chain, pool, tfKey);
@@ -187,11 +225,14 @@ export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority
     const full = async () => {
       counts.candlesFull++;
       const bars = await get(GT_PAGE);
-      await writeStored(STORE_PREFIX + key, Date.now(), bars);
-      return bars;
+      const kept = o.keep ? bars.slice(-o.keep) : bars;
+      const trim = kept.length < bars.length, cut = trim || bars.length >= GT_PAGE;
+      const at = Date.now();
+      await writeStored(STORE_PREFIX + key, { full: at, at, b: pack(kept), ...(cut ? { cut } : {}), ...(trim ? { trim } : {}) });
+      return marked(bars, bars.length >= GT_PAGE);
     };
     const now = Date.now();
-    if (!stored || now - stored.full > CANDLES_FULL_EVERY_MS) return full();
+    if (!stored || now - stored.full > CANDLES_FULL_EVERY_MS || (o.from != null && stored.trim && stored.bars[0].t > o.from)) return full();
     const last = stored.bars[stored.bars.length - 1].t;
     if (Math.ceil((now / 1000 - last) / tf.sec) + 2 > GT_INCR) return full(); // more bars than one small page holds
     const page = await get(GT_INCR);
@@ -200,8 +241,11 @@ export function fetchCandles(chain: string, pool: string, tfKey: TfKey, priority
     const byT = new Map(stored.bars.map((c) => [c.t, c]));
     for (const c of page) byT.set(c.t, c);
     const bars = [...byT.values()].sort((a, b) => a.t - b.t).slice(-GT_PAGE);
-    await writeStored(STORE_PREFIX + key, stored.full, bars);
-    return bars;
+    // only what differs from the stored page
+    const was = new Map(stored.page.map((c) => [c.t, c]));
+    const first = bars.findIndex((c) => { const x = was.get(c.t); return c.t >= stored.page[0].t && !(x && x.c === c.c && x.v === c.v && x.o === c.o && x.h === c.h && x.l === c.l); });
+    await writeStored(STORE_PREFIX + key + NEW, { full: stored.full, at: Date.now(), b: pack(first < 0 ? bars.slice(-1) : bars.slice(first)) });
+    return marked(bars, stored.cut || bars.length >= GT_PAGE);
   });
 }
 

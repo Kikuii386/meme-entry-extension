@@ -15,7 +15,7 @@ import { unsentSells } from './outbox';
 import { readShare, shareView } from './share';
 import { KEYS, loadSettings } from './storage';
 import { closedTrades, openTrades } from './trades';
-import { getList } from './watchlist';
+import { getList, holdStates } from './watchlist';
 
 export const SEEN_MAX = 50;
 const SEEN = 'seen:';
@@ -66,8 +66,8 @@ async function seen(ref: PairRef): Promise<Seen | null> {
 
 /** Holding and Watching as the side panel shows them: a viewer sees the scanner's results (v0.8.3) unless its own scan is newer */
 export async function popupState(): Promise<PopupState> {
-  const r = await chrome.storage.local.get([KEYS.holdState, KEYS.wlMeta]);
-  const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
+  const r = await chrome.storage.local.get(KEYS.wlMeta);
+  const hs = await holdStates();
   const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
   const meta = normalizeMeta(r[KEYS.wlMeta]);
   const list = await getList();

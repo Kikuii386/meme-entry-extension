@@ -164,15 +164,15 @@ describe('page agent', () => {
     const arrows: ShapeSpec[] = Array.from({ length: 5 }, (_, k) => ({ key: `e:${k}`, shape: 'arrow_up', time: k, price: 1, overrides: {} }));
     await agent.handle({ op: 'sync', shapes: [...LINES, ...arrows] }); // switch on
     await agent.handle({ op: 'sync', shapes: LINES }); // switch off
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     chart.res = '60';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     chart.res = '15';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     chart.sym = 'WIF/SOL';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     chart.sym = 'Bonk/SOL';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     await agent.handle({ op: 'sync', shapes: [...LINES, ...arrows] });
     await agent.handle({ op: 'clear' });
     expect(chart.shapes.get('user1')).toBe('trend_line');
@@ -191,10 +191,10 @@ describe('page agent', () => {
     await agent.handle({ op: 'sync', shapes: LINES });
     const events: unknown[] = [];
     window.addEventListener('message', (e) => { if ((e.data as { kind?: string })?.kind === 'evt') events.push(e.data); });
-    await vi.advanceTimersByTimeAsync(1600); // first check records the symbol
+    await vi.advanceTimersByTimeAsync(5100); // first check records the symbol
     expect(chart.shapes.size).toBe(4);
     chart.sym = 'WIF/SOL';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     expect([...chart.shapes.keys()]).toEqual(['user1']);
     expect(agent.ownIds()).toEqual([]);
     expect(events).toEqual([expect.objectContaining({ kind: 'evt', type: 'chart-changed' })]);
@@ -208,9 +208,9 @@ describe('page agent', () => {
     await agent.handle({ op: 'sync', shapes: LINES });
     const events: unknown[] = [];
     window.addEventListener('message', (e) => { if ((e.data as { kind?: string })?.kind === 'evt') events.push(e.data); });
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     chart.res = '60';
-    await vi.advanceTimersByTimeAsync(1600);
+    await vi.advanceTimersByTimeAsync(5100);
     expect(chart.shapes.size).toBe(3);
     expect(events).toHaveLength(1);
     agent.stop();
@@ -257,7 +257,7 @@ describe('page agent', () => {
     const spy = vi.spyOn(window, 'addEventListener');
     const agent = setup(chart);
     const before = spy.mock.calls.filter((c) => c[0] === 'message').length;
-    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(5100);
     expect(spy.mock.calls.filter((c) => c[0] === 'message').length).toBeGreaterThan(before);
     spy.mockRestore();
     agent.stop();

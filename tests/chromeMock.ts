@@ -13,6 +13,8 @@ export interface ChromeEnv {
   failSync: ((obj: Record<string, unknown>) => Error | null) | null;
   alarms: Map<string, { name: string; periodInMinutes?: number }>;
   notifications: { id: string; title: string; message: string }[];
+  /** listeners a page has on one area / on all of them */
+  heard: () => { sync: number; local: number; all: number };
   /** return an Error to make the next storage.set throw it (e.g. simulate "QUOTA_BYTES quota exceeded") */
   failSet: ((obj: Record<string, unknown>) => Error | null) | null;
 }
@@ -22,11 +24,17 @@ export function installChromeMock(): ChromeEnv {
   const sync: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
   const listeners: Listener[] = [];
+  const byArea: Record<string, ((c: Parameters<Listener>[0]) => void)[]> = { local: [], sync: [], session: [] };
+  const fire = (c: Parameters<Listener>[0], area: string) => { listeners.forEach((l) => l(c, area)); [...byArea[area]].forEach((l) => l(c)); };
   const alarms = new Map<string, { name: string; periodInMinutes?: number }>();
   const notifications: { id: string; title: string; message: string }[] = [];
   const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
-  const env: ChromeEnv = { store, sync, session, syncWrites: 0, failSync: null, alarms, notifications, failSet: null };
+  const env: ChromeEnv = { store, sync, session, syncWrites: 0, failSync: null, alarms, notifications, failSet: null, heard: () => ({ sync: byArea.sync.length, local: byArea.local.length, all: listeners.length }) };
   const area = (data: Record<string, unknown>, name: 'local' | 'sync' | 'session') => ({
+    onChanged: {
+      addListener: (l: (c: Parameters<Listener>[0]) => void) => { if (!byArea[name].includes(l)) byArea[name].push(l); },
+      removeListener: (l: (c: Parameters<Listener>[0]) => void) => { byArea[name] = byArea[name].filter((x) => x !== l); },
+    },
     async get(keys?: string | string[] | null) {
       const ks = keys == null ? Object.keys(data) : Array.isArray(keys) ? keys : [keys];
       const out: Record<string, unknown> = {};
@@ -45,7 +53,7 @@ export function installChromeMock(): ChromeEnv {
         changes[k] = { oldValue: clone(data[k]), newValue: clone(v) };
         data[k] = clone(v);
       }
-      listeners.forEach((l) => l(changes, name));
+      fire(changes, name);
     },
     async remove(keys: string | string[]) {
       const changes: Record<string, { newValue?: unknown; oldValue?: unknown }> = {};
@@ -53,7 +61,7 @@ export function installChromeMock(): ChromeEnv {
         if (k in data) changes[k] = { oldValue: clone(data[k]) };
         delete data[k];
       }
-      if (Object.keys(changes).length) listeners.forEach((l) => l(changes, name));
+      if (Object.keys(changes).length) fire(changes, name);
     },
   });
   const chromeMock = {

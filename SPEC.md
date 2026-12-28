@@ -201,8 +201,8 @@ Chrome extension (Manifest V3) ที่ทำงานบนหน้า Dexscr
 ### Content script / page script
 - แตะหน้าเว็บผ่าน `src/content/anchors.ts` ที่เดียว: ทุก anchor มีหลายวิธีเรียงลำดับ ใช้วิธีแรกที่เจอ ถ้าไม่เจอเลย → ป้ายสำรอง · `npm run check:anchors` เปิดหน้า pair จริง (Playwright + Chrome) รายงานว่าเจอ anchor ไหน — **รันก่อนทุก release**
 - ตารางอยู่ใน Shadow DOM (closed) ที่ `:host { all: initial }`
-- page script หากราฟใหม่ทุกครั้งก่อนใช้ (object เปลี่ยนเมื่อเปลี่ยน symbol / TF) · iframe ของกราฟถูก `document.open()` ได้ → ใส่ listener ซ้ำทุก 1 วิ (ซ้ำ = no-op) · รับ message เฉพาะ origin `https://dexscreener.com` และ channel ของเรา
-- ตรวจจับการเปลี่ยนหน้าใน SPA: Navigation API + poll URL ทุก 0.8 วิเป็น fallback · เปลี่ยน symbol / TF บนกราฟ → ลบเส้นของเรา + วิเคราะห์ใหม่
+- page script หากราฟใหม่ทุกครั้งก่อนใช้ (object เปลี่ยนเมื่อเปลี่ยน symbol / TF) · iframe ของกราฟถูก `document.open()` ได้ → ใส่ listener ซ้ำทุกครั้งที่ดู (ทุก 5 วิ, ซ้ำ = no-op) · รับ message เฉพาะ origin `https://dexscreener.com` และ channel ของเรา
+- ตรวจจับการเปลี่ยนหน้าใน SPA: Navigation API + event ของกราฟเอง (symbol / interval) · แท็บที่เห็นอยู่ดูซ้ำทุก 5 วิเป็น fallback, แท็บที่ซ่อนไม่มี timer (v0.8.8, v0.3-spec §5) · เปลี่ยน symbol / TF บนกราฟ → ลบเส้นของเรา + วิเคราะห์ใหม่
 - **กันฉีดซ้ำ**: script ชุดที่สองไม่ทำงานถ้าชุดแรกยังอยู่; ตอน mount ลบตารางอื่น (และแผงลอยรุ่นเก่า) ทิ้ง; ถ้า extension ถูก reload (context หาย) script เก่าหยุด ลบตารางและเส้นของตัวเอง
 
 ### Storage

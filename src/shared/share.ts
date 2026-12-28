@@ -106,6 +106,21 @@ export function decodeShare(all: Record<string, unknown>): Shared | null {
   return out;
 }
 
+/** the scanner's state (due rule, warning / signal; no prices) of one trade or watched coin before and after a storage change (v0.8.8) */
+export function sharedChange(changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, ids: readonly unknown[]): boolean {
+  const of = (side: 'oldValue' | 'newValue') => {
+    for (const c of Object.values(changes)) {
+      const v = c[side] as { h?: unknown[][]; w?: unknown[][] } | undefined;
+      const h = v?.h?.find?.((r) => ids.includes(r[0])), w = v?.w?.find?.((r) => ids.includes(r[0]));
+      if (h) return `${h[1]}|${h[2]}`;
+      if (w) return `${w[1]}`;
+    }
+    return null;
+  };
+  const b = of('newValue');
+  return b != null && of('oldValue') !== b;
+}
+
 /** how this computer stands: what the side panel and Diagnostics say about it */
 export interface ShareView {
   role: 'scanner' | 'viewer';

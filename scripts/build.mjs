@@ -30,7 +30,9 @@ const options = {
   format: 'iife',
   target: 'chrome116',
   sourcemap: watch ? 'inline' : false,
+  // v0.8.8: shorter syntax, less to load in every tab; names and lines stay, so an error report is still readable
   minify: false,
+  minifySyntax: !watch,
   logLevel: 'info',
   legalComments: 'none',
 };
