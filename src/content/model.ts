@@ -66,6 +66,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** signed % that fits the fixed % column: one decimal below ±100%, none above (+118%) */
 export const fitPct = (frac: number) => fmtSignedPct(frac, Math.abs(frac) >= 1 ? 0 : 1);
 
+/** the filters are not read yet (v0.8.6) */
+const SAFETY_CHECKING: Row = { label: 'Safety', value: 'checking', valueTone: 'wait' };
+/** the safety row of a card; filters still on their way → "checking" */
+const safetyOf = (r: Pick<FullResult, 'safety' | 'checking'>): Row => (r.checking ? SAFETY_CHECKING : safetyRow(r.safety));
+
 function safetyRow(items: CheckItem[]): Row {
   const fails = items.filter((x) => x.status === 'fail').length;
   const unknown = items.filter((x) => x.status === 'unknown').length;
@@ -135,24 +140,60 @@ export function loadingModel(): TableModel {
 /** the candles are still on their way (v0.8.4): said on the card, nothing is judged from them */
 const WAITING: Row = { label: 'Candles', value: 'waiting', valueTone: 'wait' };
 
+/** the last known price ("MC  $81.9M"), while there is no analysis to show (v0.8.6) */
+function priceRow(r: FullResult, price: number | null | undefined, entry?: number): Row[] {
+  if (!price || !(price > 0)) return [];
+  const { fmt, mc } = valueFmt(r);
+  const gain = entry ? price / entry - 1 : null;
+  return [{ label: mc ? 'MC' : 'Price', value: fmt(price), ...(gain != null ? { extra: fitPct(gain), extraTone: gain < 0 ? 'down' as const : 'up' as const } : {}) }];
+}
+
+/** An Entry signal that is not confirmed: the filters are on their way, or the data is old. Never the green Entry, no lines. */
+function unconfirmed(r: FullResult, rows: Row[]): TableModel {
+  const reason = r.checking && !r.stored ? 'Checking safety' : 'Checking';
+  return { state: 'wait', rows: [{ label: VERDICT.entry.word, value: reason, labelTone: 'wait' }, ...rows], badge: [{ text: VERDICT.entry.word, tone: 'wait' }, { text: reason }], shortcut: null };
+}
+
+/** What the last scan said about a watched coin (v0.8.6), until a fresh answer comes */
+function scanModel(r: FullResult): TableModel {
+  const s = r.scan!;
+  const { fmt } = valueFmt(r);
+  const safety: Row = !r.checking ? safetyRow(r.safety)
+    : s.safe === 'pass' ? { label: 'Safety', value: 'Passed', valueTone: 'up' }
+      : s.safe === 'fail' ? { label: 'Safety', value: 'Failed', valueTone: 'down' } : { label: 'Safety', value: 'Unknown', valueTone: 'wait' };
+  const price = priceRow(r, s.price);
+  const buy: Row[] = s.buyBelow ? [{ label: 'Buy below', value: fmt(s.buyBelow), ...(s.price ? { extra: fmtSignedPct(s.buyBelow / s.price - 1), extraTone: 'muted' as const } : {}) }] : [];
+  const make = (state: State, reason: string, rows: Row[]): TableModel =>
+    ({ state, rows: [verdictRow(state, reason), ...rows], badge: [{ text: VERDICT[state].word, tone: VERDICT[state].tone }, ...(reason ? [{ text: reason }] : [])], shortcut: null });
+  if (s.safe === 'fail' || s.sig === 'no-trade') return make('no-trade', s.safeNote.split(',')[0] || 'Safety', [safety]);
+  if (s.sig === 'entry') return unconfirmed(r, [...price, ...buy, safety]);
+  if (s.thin) return make('wait', THIN_TEXT, [...price, safety]);
+  if (s.deep) return make('wait', TOO_DEEP_TEXT, [...price, safety]);
+  if (s.sig === 'wait' && buy.length) return make('wait', '', [...price, ...buy, safety]);
+  return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, ...price, WAITING, safety] };
+}
+
 /**
  * A refresh that came back without candles keeps what the last good one said (v0.8.4): the new trade state, filters and
  * pair data, with the old candles' analysis. The exit rules' result stays only while the trade is unchanged (a press
  * changes it). Null when the new result stands on its own.
  */
 export function keepLast(prev: FullResult | null, next: FullResult): FullResult | null {
-  if (!prev?.chart || !next.candleError || prev.ctx.pair.pairAddress !== next.ctx.pair.pairAddress || prev.ctx.pair.chainId !== next.ctx.pair.chainId) return null;
+  if (!prev || (!prev.chart && !prev.scan) || !next.candleError || prev.ctx.pair.pairAddress !== next.ctx.pair.pairAddress || prev.ctx.pair.chainId !== next.ctx.pair.chainId) return null;
+  // stored data stays marked as such: an old Entry in it is still not confirmed (v0.8.6)
+  if (!prev.chart) return { ...next, scan: prev.scan, stored: true, candleError: undefined, missing: [], exit: null };
   const same = JSON.stringify(prev.trade) === JSON.stringify(next.trade);
   return {
     ...next, chart: prev.chart, chartScale: prev.chartScale, candleSource: prev.candleSource, chartNote: prev.chartNote, candleError: undefined,
     missing: prev.missing, verdict: prev.verdict, asOf: { ...next.asOf, candles: prev.asOf.candles }, exit: same ? prev.exit : null,
+    ...(prev.stored ? { stored: true } : {}),
   };
 }
 
 export function tableModel(r: FullResult): TableModel {
   if (r.trade) return holdingModel(r);
   const { fmt, mc } = valueFmt(r);
-  const safety = safetyRow(r.safety);
+  const safety = safetyOf(r);
   const fails = r.safety.filter((x) => x.status === 'fail');
   const make = (state: State, reason: string, rows: Row[], shortcut: Action | null = null): TableModel => ({
     state,
@@ -163,7 +204,8 @@ export function tableModel(r: FullResult): TableModel {
   const watch: Action = r.watchId ? 'unwatch' : 'watch';
 
   if (fails.length) return make('no-trade', fails[0].ui?.reason ?? fails[0].label, [safety]);
-  if (r.waiting) return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, WAITING, safety] };
+  if (r.scan && !r.chart) return scanModel(r);
+  if (r.waiting) return { ...loadingModel(), loading: undefined, rows: [...loadingModel().rows, ...priceRow(r, Number(r.ctx.pair.priceUsd)), WAITING, safety] };
   if (!Number.isFinite(r.ageH)) return make('incomplete', 'Pool age', [safety]);
   const sources = missingSources(r);
   if (candlesMissing(r)) return make('incomplete', sourcesText(['Candles', ...sources.filter((s) => s !== 'Candles')]), [safety]);
@@ -175,6 +217,7 @@ export function tableModel(r: FullResult): TableModel {
   if (ch.thin) return make('wait', THIN_TEXT, [dropRow(d), safety], watch);
   if (ch.entry) {
     const entry = ch.price ?? 0;
+    if (r.checking || r.stored) return unconfirmed(r, [...priceRow(r, entry), { label: 'Buy below', value: fmt(d.buyBelow) }, dropRow(d), safety]);
     return make('entry', 'Drop 15m', [
       { label: entryLabel(mc), value: fmt(entry) },
       dropRow(d),
@@ -203,11 +246,12 @@ function holdingModel(r: FullResult): TableModel {
   const x = r.exit;
   // "Sold n/10" while the capital is short, "Sold n/9" once it is back (v0.6.0)
   const { n: sold, of, capital } = salesOf(t.entry, t.sold.map((s) => s.px));
-  const p = x?.pending ?? null;
-  const w = x?.warning ?? null;
+  // stored data (v0.8.6): the last scan's rule, without its bar time
+  const p = x?.pending ?? (r.scan?.pending ? { kind: r.scan.pending, t: null, rsi: null } : null);
+  const w = x?.warning ?? r.scan?.warn ?? null;
   // a due rule first; else the forming bar's warning in ochre ("Stop reached  Sold 0/10  closes 18:30")
   const head: Row = p
-    ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${of}`, labelTone: PENDING[p.kind].tone, extra: bkkClock(p.t), extraTone: 'muted' }
+    ? { label: PENDING[p.kind].word, value: `Sold ${sold}/${of}`, labelTone: PENDING[p.kind].tone, ...(p.t != null ? { extra: bkkClock(p.t), extraTone: 'muted' as const } : {}) }
     : w
       ? { label: WARN_WORD[w.kind], value: `Sold ${sold}/${of}`, labelTone: 'wait', extra: `closes ${bkkClock(w.closeT)}`, extraTone: 'wait' }
       : { label: VERDICT.holding.word, value: `Sold ${sold}/${of}` };
@@ -218,8 +262,9 @@ function holdingModel(r: FullResult): TableModel {
   if (sold >= 1) rows.push({ label: 'Floor', value: fmt(floorPrice(t.entry, t.sold[0]?.px)) });
   // owner, 2 Dec: the last 10% is kept only when the capital is back
   if (sold >= 1) rows.push({ label: 'Capital back', value: `${Math.round(capital * 100)}%` });
-  rows.push(r.waiting ? WAITING : sellRow('Next sell', x?.rsiNow));
-  rows.push(safetyRow(r.safety));
+  if (r.scan && !r.chart) rows.push(...priceRow(r, r.scan.price, t.entry));
+  else rows.push(r.waiting ? WAITING : sellRow('Next sell', x?.rsiNow));
+  rows.push(safetyOf(r));
   // its buttons (Sold 10%, Closed) come from topActions, on the row under Safety
   return { state: 'holding', rows, badge: [{ text: head.label, tone: head.labelTone }, { text: head.value }], shortcut: null };
 }
@@ -324,16 +369,17 @@ export interface DrawContext {
   closedHere: readonly ClosedTrade[];
 }
 
-const ray = (key: string, time: number, price: number, text: string, color: string, linestyle: number): ShapeSpec =>
-  ({ key, shape: 'horizontal_line', time, price, text, overrides: { ...LABEL, linecolor: color, textcolor: color, linestyle } });
+const ray = (key: string, time: number, price: number, text: string, color: string, linestyle: number, linewidth = 1): ShapeSpec =>
+  ({ key, shape: 'horizontal_line', time, price, text, overrides: { ...LABEL, linecolor: color, textcolor: color, linestyle, linewidth } });
 
 /**
  * Lines and the user's own arrows (v0.3 spec §6), in the chart's unit, only when the unit is known:
  *  Wait     `Buy below` dashed, wait color
- *  Entry    Entry (muted, dashed) and `Stop −50%` (down, solid)
- *  Holding  the same for the held trade, `Floor` once a part was sold (half of the first gain), and the trade's presses:
+ *  Entry    `Buy now` at the Buy below price: one thick solid line, up color (owner, 28 Dec) — no Entry, no Stop
+ *  Holding  `My entry` (text, solid), `Stop −50%` (down, solid), `Floor` once a part was sold (half of the first gain), and the trade's presses:
  *           arrow up at Entered, arrow down at each Sold — drawn from the recorded times, never computed
  *  Closed trades (switch): the same arrows for the pair's closed trades, the result only on the close
+ * Each kind of line has its own key: the page script removes what the new state does not list.
  * Signal arrows (Entry signals / Sell signals) come from arrows.ts.
  */
 export function chartShapes(r: FullResult, state: State, s: OverlaySettings, ctx: DrawContext): ShapeSpec[] {
@@ -346,15 +392,12 @@ export function chartShapes(r: FullResult, state: State, s: OverlaySettings, ctx
   if (state === 'wait' && ch?.barTime && ch.drop && !ch.drop.tooDeep) {
     out.push(ray('line:buy', ch.barTime, ch.drop.buyBelow * f, 'Buy below', TOKENS.wait, 2));
   }
-  if (state === 'entry' && ch?.barTime && ch.price) {
-    out.push(ray('line:entry', ch.barTime, ch.price * f, 'Entry', TOKENS.muted, 2));
-    out.push(ray('line:stop', ch.barTime, stopPrice(ch.price, r.stopFrac) * f, stopText, TOKENS.down, 0));
-  }
+  if (state === 'entry' && ch?.barTime && ch.drop) out.push(ray('line:buynow', ch.barTime, ch.drop.buyBelow * f, 'Buy now', TOKENS.up, 0, 3));
   const t = r.trade;
   if (state === 'holding' && t) {
     const anchor = at(t.entryT) ?? ch?.barTime;
     if (anchor) {
-      out.push(ray('line:entry', anchor, t.entry * f, 'Entry', TOKENS.muted, 2));
+      out.push(ray('line:mine', anchor, t.entry * f, 'My entry', TOKENS.text, 0));
       out.push(ray('line:stop', anchor, stopPrice(t.entry, r.stopFrac) * f, stopText, TOKENS.down, 0));
       if (t.sold.length) out.push(ray('line:floor', anchor, floorPrice(t.entry, t.sold[0].px) * f, 'Floor', TOKENS.muted, 0));
     }

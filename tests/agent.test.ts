@@ -4,6 +4,10 @@
 import { PageBridge } from '../src/content/bridge';
 import { createAgent, SHAPE_TIMEOUT_MS } from '../src/page/agent';
 import type { DrawResult, ShapeSpec } from '../src/shared/pageProtocol';
+import { chartShapes, type State } from '../src/content/model';
+import { DEFAULT_OVERLAY } from '../src/core/settings';
+import type { FullResult } from '../src/background/analyze';
+import type { UserTrade } from '../src/shared/trades';
 import { fixture } from './helpers';
 
 const ORIGIN = 'https://dexscreener.com';
@@ -61,6 +65,33 @@ describe('page agent', () => {
   afterEach(() => {
     vi.useRealTimers();
     delete (window as unknown as Record<string, unknown>).tradingViewApi;
+  });
+
+  it('Wait → Entry → Held → Closed: only the lines of the state are left on the chart (v0.8.6)', async () => {
+    const chart = fakeChart();
+    const agent = setup(chart);
+    const texts = new Map<string, string>();
+    const create = chart.createShape.getMockImplementation()!;
+    chart.createShape.mockImplementation((p: unknown, o: { shape: string; text?: string }) => {
+      const id = create(p, o) as string;
+      texts.set(id, o.text ?? '');
+      return id;
+    });
+    const trade: UserTrade = { id: 'u1', chain: 'solana', pair: 'P', symbol: 'X/SOL', entry: 0.9, entryT: 900_000, sold: [{ t: 1_000_000, px: 1 }], undo: null };
+    const r = {
+      chartScale: { unit: 'price-usd', factor: 1 }, stopFrac: 0.5, trade: null,
+      chart: { bars: 300, barTime: 900, price: 0.88, drop: { ch3d: -0.14, ch24h: -0.1, hit: true, tooDeep: false, buyBelow: 0.87 } },
+    } as unknown as FullResult;
+    const at = async (state: State, trade: UserTrade | null) => {
+      await agent.handle({ op: 'sync', shapes: chartShapes({ ...r, trade }, state, DEFAULT_OVERLAY, { barTimes: [], showClosed: false, closedHere: [] }) });
+      return [...chart.shapes.keys()].map((id) => texts.get(id)).sort();
+    };
+    expect(await at('wait', null)).toEqual(['Buy below']);
+    expect(await at('entry', null)).toEqual(['Buy now']);
+    expect(await at('holding', trade)).toEqual(['Floor', 'My entry', 'Stop −50%']);
+    expect(await at('wait', null)).toEqual(['Buy below']); // Closed
+    expect(await at('no-trade', null)).toEqual([]);
+    agent.stop();
   });
 
   it('draws locked, unsaved shapes on top and keeps their ids', async () => {

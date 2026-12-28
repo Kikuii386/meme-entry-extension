@@ -20,7 +20,7 @@ The trader wants three things, in this order: **the verdict, the prices to act o
 - There is **no floating panel**. Delete any existing one; do not keep it behind a setting.
 - The table sits **inside the chart's top-right corner, left of the price scale and below the chart toolbar**. Compute the position from the chart iframe's bounding rect (`iframe[id^="tradingview_"]`), offset for the price scale (~72 px) and toolbar (~44 px), plus a 12–16 px inset. Track it with `ResizeObserver` on the iframe and a `scroll`/`resize` listener, not a polling timer.
 - Our UI lives in a **Shadow DOM** host with `:host { all: initial; }` so Dexscreener's CSS cannot touch it.
-- The card appears at once (owner, v0.8.4): `Loading…`, then what is known with `Candles  waiting`; the badge stands in until the chart is found. Hide the table while the chart is too small. A failed refresh keeps the card and drawings, with `Data from 08:52` in `--wait` as the last row. Never cover the price scale, the chart toolbar or the TradingView legend.
+- The card appears at once (owner, v0.8.4): stored data marked `Data from 13:50` in `--wait` (v0.8.6), else `Loading…`, then what is known with `Safety  checking` / `Candles  waiting`; an Entry that is not confirmed is `Entry  Checking` in `--wait`, never green; the badge stands in until the chart is found. Hide the table while the chart is too small. A failed refresh keeps the card and drawings, with `Data from 08:52` in `--wait` as the last row. Never cover the price scale, the chart toolbar or the TradingView legend.
 
 ## 2. Look: borrow the chart's own palette
 
@@ -117,7 +117,8 @@ What to draw (all `lock: true`, `disableSelection: true`, `disableSave: true`, `
 | Shape | When | Style |
 |---|---|---|
 | `horizontal_line` | Wait | `Buy below`, `--wait`, dashed |
-| `horizontal_line` | Entry, Holding | `Entry` `--muted` dashed · `Stop −50%` `--down` solid 1 px |
+| `horizontal_line` | Entry | `Buy now` at the Buy below price, `--up`, solid 3 px; no Entry or Stop line (v0.8.6) |
+| `horizontal_line` | Holding | `My entry` `--text` solid 1 px · `Stop −50%` `--down` solid 1 px |
 | `horizontal_line` | Holding after a sale | `Floor`, `--muted` |
 | `arrow_up` / `arrow_down` | Holding (always), closed trades (switch) | `--text`: arrow up at the `Entered` press, arrow down at each `Sold` press, the result (`+18%`) only on the close — from the recorded times, never computed |
 | `arrow_up` | `Entry signals` switch | `--up` at each day's signal bar |

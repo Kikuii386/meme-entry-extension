@@ -36,6 +36,13 @@ let shown: PairRef | null = null;
 let carded: PairRef | null = null;
 /** when the card's data last loaded completely (ms); 0 = never for this pair */
 let loadedAt = 0;
+/**
+ * How much the card on screen knows (v0.8.6): 0 nothing · 1 the pair (first Dexscreener answer) · 2 the filters ·
+ * 3 the chart, or stored data · 4 everything. A lesser answer never replaces a better one, except stored data.
+ */
+let level = 0;
+/** the pair this tab asked to preload while hidden (once) */
+let preloaded: PairRef | null = null;
 /** something changed while the tab was hidden: load when it is shown again */
 let dirty = false;
 let seq = 0;
@@ -109,14 +116,14 @@ function clearOurs(): void {
  * (v0.7.5). Our shapes are removed only by their own ids; the user's drawings are never touched.
  */
 async function draw(full: FullResult, state: State): Promise<void> {
-  const unit = full.chartScale?.unit ?? null;
+  const unit = settings.overlay.draw ? full.chartScale?.unit ?? null : null; // switched off: our lines go too
   const pairAddr = full.ctx.pair.pairAddress;
   const scope = unit ? `${pairAddr.toLowerCase()}|${unit}` : null;
   if (scope !== drawnScope) {
     await bridge.call({ op: 'clear' }, 2000).catch(() => undefined);
     drawnScope = scope;
   }
-  if (!unit || !settings.overlay.draw) {
+  if (!unit) {
     const wanted = settings.overlay.draw && (state === 'entry' || state === 'holding' || state === 'wait');
     overlay.set({ drawIssue: wanted && !unit ? 'chart unit unknown' : null });
     return;
@@ -155,6 +162,13 @@ async function toggle(kind: keyof ArrowToggles): Promise<void> {
 
 const visible = () => document.visibilityState === 'visible';
 
+/** show an answer on the way to the complete one, unless the card already knows more */
+function place(my: number, q: FullResult, at: number, from: number | null = null): void {
+  if (my !== seq || at < level || (at === level && !overlay.state.full?.stored)) return;
+  level = at;
+  overlay.set({ model: tableModel(q), full: q, dataFrom: from });
+}
+
 /** the tab is shown again: load what it missed, or refresh data older than a minute (v0.8.4) */
 function onVisible(): void {
   if (stopped || !visible() || !current || loading) return;
@@ -162,9 +176,10 @@ function onVisible(): void {
 }
 
 /**
- * Analyse the pair and show it. v0.8.4: a hidden tab does nothing (it loads when it is shown); a new pair's card appears
- * at once as "Loading…", then with what is known without candles ("Candles waiting"), then complete — it never waits for
- * GeckoTerminal; a refresh that fails keeps the last card, lines and arrows, marked "Data from 08:52".
+ * Analyse the pair and show it. A hidden tab only asks for the Dexscreener part to be read ahead, once (v0.8.6); it loads
+ * when it is shown. A new pair's card appears at once: what is stored ("Data from 13:50", no request), then the first
+ * Dexscreener answer ("Safety checking"), the filters, and the complete analysis — it never waits for GeckoTerminal.
+ * A refresh that fails keeps the last card, lines and arrows, marked "Data from 08:52" (v0.8.4).
  */
 async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<void> {
   const my = ++seq;
@@ -172,6 +187,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   reloadAfter = false;
   if (!sameRef(ref, carded)) {
     carded = ref;
+    level = 0;
     loadedAt = 0;
     lastPayload = null;
     const anchor = findChartFrame(document)?.el ?? null;
@@ -183,16 +199,27 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   }
   if (!visible()) {
     dirty = true;
+    if (!sameRef(ref, preloaded)) {
+      preloaded = ref;
+      void send({ type: 'pair:preload', ref }).catch(() => undefined);
+    }
     return;
   }
   dirty = false;
   loading = true;
   if (!overlay.state.model) overlay.set({ model: loadingModel() });
-  const complete = () => overlay.state.full && !overlay.state.full.waiting;
-  if (!complete()) {
+  // what stays when this load fails: a complete card, or stored data
+  const keep = () => (level === 4 || overlay.state.full?.stored ? overlay.state.full : null);
+  const markOld = () => overlay.set({ dataFrom: overlay.state.dataFrom ?? (loadedAt || null) });
+  let filters = false;
+  if (level < 4) {
+    const quiet = () => undefined; // the complete answer reports what went wrong
+    void send({ type: 'card:stored', ref }).then((s) => s && place(my, s.full, s.at != null ? 3 : 1, s.at), quiet);
+    void send({ type: 'analyze:full', ref, quick: 'pair' }).then((q) => place(my, q, 1), quiet);
     void send({ type: 'analyze:full', ref, quick: true }).then((q) => {
-      if (my === seq && !complete()) overlay.set({ model: tableModel(q), full: q });
-    }, () => undefined); // the complete answer reports what went wrong
+      filters = true;
+      place(my, q, q.waiting ? 2 : 3.5); // not waiting = a filter failed: No trade, whatever the chart says
+    }, quiet);
   }
   try {
     // first load of a pair: wait up to ~10 s for the chart; refreshes don't wait
@@ -202,26 +229,33 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     overlay.set({ anchor });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
     else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
+    // the filters are slow: the chart's own candles meanwhile, an Entry only as "Checking safety"
+    if (level < 4 && payload !== undefined && !filters) {
+      void send({ type: 'analyze:full', ref, chart: payload, quick: 'pair' }).then((q) => place(my, q, q.chart ? 3 : 1), () => undefined);
+    }
     const full = await send({ type: 'analyze:full', ref, chart: payload });
     if (my !== seq) return;
     shown = ref;
-    const kept = keepLast(complete() ? overlay.state.full : null, full);
+    const kept = keepLast(keep(), full);
     if (kept) {
-      overlay.set({ model: tableModel(kept), full: kept, dataFrom: overlay.state.dataFrom ?? loadedAt });
-      await draw(kept, tableModel(kept).state); // from the chart's last bars
+      overlay.set({ model: tableModel(kept), full: kept });
+      markOld();
+      if (!kept.stored) await draw(kept, tableModel(kept).state); // from the chart's last bars
       return;
     }
     lastPayload = typeof p?.resolution === 'string' && Array.isArray(p.bars) ? { resolution: p.resolution, bars: p.bars as number[][] } : null;
     const model = tableModel(full);
     loadedAt = Date.now();
+    level = 4;
     overlay.set({ model, full, dataFrom: null });
     await draw(full, model.state);
   } catch (e) {
     if (!contextAlive()) return stop();
     if (my === seq) {
       shown = ref;
-      if (complete()) overlay.set({ dataFrom: overlay.state.dataFrom ?? loadedAt });
+      if (keep()) markOld();
       else {
+        level = 0;
         overlay.set({ model: errorModel(), full: null, note: null });
         clearOurs();
       }

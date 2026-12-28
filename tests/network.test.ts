@@ -90,6 +90,54 @@ describe('429 → the host queue pauses', () => {
   });
 });
 
+describe('RateQueue with several slots (v0.8.6, Dexscreener)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const slow = (log: string[], name: string, ms: number) => async () => {
+    log.push(`${name}@${Date.now() - t0}`);
+    await new Promise((r) => setTimeout(r, ms));
+  };
+  let t0 = 0;
+  beforeEach(() => { t0 = Date.now(); });
+
+  it('starts are 210 ms apart, at most 4 at once; the last slot is kept for the page on screen', async () => {
+    const q = new RateQueue('dex', 210, 30_000, undefined, 4);
+    const log: string[] = [];
+    for (let i = 1; i <= 6; i++) void q.run(slow(log, `scan${i}`, 5_000), 'low');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual(['scan1@0', 'scan2@210', 'scan3@420']);
+    void q.run(slow(log, 'page', 100), 'high');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log.at(-1)).toBe('page@1000');
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(log.at(-1)).toBe('scan4@5000');
+  });
+  it('a 429 pauses every slot', async () => {
+    const q = new RateQueue('dex', 210, 30_000, undefined, 4);
+    const log: string[] = [];
+    void q.run(slow(log, 'a', 5_000), 'high');
+    q.run(async () => { throw new HttpError(429, 'https://a.b'); }, 'high').catch(() => undefined);
+    void q.run(slow(log, 'b', 1), 'high');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(log).toEqual(['a@0']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual(['a@0', 'b@30210']);
+  });
+  it('one slot (GeckoTerminal): one at a time; a waiting task can be raised; busy / idle is reported once', async () => {
+    const q = new RateQueue('gt', 100);
+    const busy: boolean[] = [];
+    q.onBusyChange = (b) => busy.push(b);
+    const log: string[] = [];
+    void q.run(slow(log, 'a', 1_000), 'low');
+    void q.run(slow(log, 'b', 10), 'low', 'b');
+    void q.run(slow(log, 'c', 10), 'low', 'c');
+    q.raise('c', 'high');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(log).toEqual(['a@0', 'c@1000', 'b@1100']);
+    expect(busy).toEqual([true, false]);
+  });
+});
+
 describe('API client end-to-end (fake timers)', () => {
   const realFetch = globalThis.fetch;
   beforeEach(() => {

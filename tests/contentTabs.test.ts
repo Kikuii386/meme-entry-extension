@@ -92,7 +92,9 @@ describe('hidden tabs', () => {
       await tick();
       vi.clearAllTimers(); // one window plays every tab: the hidden one stops watching the URL
     }
-    expect(sent).toEqual([]);
+    expect(analyses()).toEqual([]);
+    // each asks once for its Dexscreener part to be read ahead (v0.8.6), whatever changes meanwhile
+    expect(sent.map((m) => m.type)).toEqual(Array.from({ length: 9 }, () => 'pair:preload'));
     vis = 'visible';
     await tab(PAIR);
     await tick(1000);
@@ -102,7 +104,7 @@ describe('hidden tabs', () => {
     vis = 'hidden';
     await tab(PAIR);
     await tick(120_000);
-    expect(sent).toEqual([]);
+    expect(sent.map((m) => m.type)).toEqual(['pair:preload']);
     expect(host()).toBeNull();
     show('visible');
     await tick();

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Chart overlay (skill .claude/skills/dexscreener-native-ui §3, §5, §7): the four table states render
 // the exact strings, no emoji / ALL-CAPS anywhere, the badge appears when the chart iframe is missing.
+import { TOKENS } from '../src/content/tokens';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullResult } from '../src/background/analyze';
@@ -275,15 +276,13 @@ describe('drawings', () => {
 
   const CTX = { barTimes: [] as number[], showClosed: false, closedHere: [] };
 
-  it('Entry: Entry (dashed muted) and Stop −50% (solid down) in the chart unit; nothing with drawing off or unit unknown', async () => {
+  it('Entry: one thick green "Buy now" at the Buy below price in the chart unit, no Entry or Stop line (v0.8.6); nothing with drawing off or unit unknown', async () => {
     const r = await result();
     const scaled = { ...r, chartScale: { unit: 'mcap-usd' as const, factor: 1e9 } };
     const shapes = chartShapes(scaled, 'entry', DEFAULT_OVERLAY, CTX);
-    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:entry', 'horizontal_line', 'Entry'], ['line:stop', 'horizontal_line', 'Stop −50%']]);
-    expect(shapes[0].price).toBeCloseTo(r.chart!.price! * 1e9, 0);
-    expect(shapes[1].price).toBeCloseTo(r.chart!.price! * 0.5 * 1e9, 0);
-    expect(shapes[0].overrides).toMatchObject({ linecolor: '#787B86', linestyle: 2 });
-    expect(shapes[1].overrides).toMatchObject({ linecolor: '#F23645', linestyle: 0 });
+    expect(shapes.map((s) => [s.key, s.shape, s.text])).toEqual([['line:buynow', 'horizontal_line', 'Buy now']]);
+    expect(shapes[0].price).toBeCloseTo(r.chart!.drop!.buyBelow * 1e9, 0);
+    expect(shapes[0].overrides).toMatchObject({ linecolor: TOKENS.up, textcolor: TOKENS.up, linestyle: 0, linewidth: 3 });
     expect(chartShapes(scaled, 'no-trade', DEFAULT_OVERLAY, CTX)).toEqual([]);
     expect(chartShapes(scaled, 'entry', { ...DEFAULT_OVERLAY, draw: false }, CTX)).toEqual([]);
     expect(chartShapes({ ...r, chartScale: null }, 'entry', DEFAULT_OVERLAY, CTX)).toEqual([]);
@@ -308,7 +307,7 @@ describe('drawings', () => {
     const shapes = chartShapes(scaled, 'wait', DEFAULT_OVERLAY, CTX);
     expect(shapes).toHaveLength(1);
     expect(shapes[0]).toMatchObject({ key: 'line:buy', shape: 'horizontal_line', text: 'Buy below', price: r.chart!.drop!.buyBelow });
-    expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2 });
+    expect(shapes[0].overrides).toMatchObject({ linecolor: '#F7A600', textcolor: '#F7A600', linestyle: 2, linewidth: 1 });
   });
 
   it('expanded view: the six filters and the data sources', async () => {
@@ -568,7 +567,8 @@ describe('the user\'s trades and the arrow switches on the chart (v0.3 spec §6)
     const trade: UserTrade = { id: 'u1', chain: 'solana', pair: 'P', symbol: 'JOB', entry: 0.86, entryT, sold: [{ t: (cs.at(-4)!.t + 30) * 1000, px: 0.9 }], undo: null };
     const r = { ...(await analyze(world(), undefined, trade)).r, chartScale: { unit: 'price-usd' as const, factor: 1 } };
     const shapes = chartShapes(r, 'holding', DEFAULT_OVERLAY, { barTimes, showClosed: false, closedHere: [] });
-    expect(shapes.map((s) => s.key)).toEqual(['line:entry', 'line:stop', 'line:floor', 'u:u1:in', 'u:u1:s1']);
+    expect(shapes.map((s) => s.key)).toEqual(['line:mine', 'line:stop', 'line:floor', 'u:u1:in', 'u:u1:s1']);
+    expect(shapes[0]).toMatchObject({ text: 'My entry', price: 0.86, overrides: { linecolor: TOKENS.text, linestyle: 0, linewidth: 1 } });
     expect(shapes.find((s) => s.key === 'line:floor')?.price).toBeCloseTo(0.88, 12); // entry 0.86, first sale 0.9 → 0.88
     expect(shapes.find((s) => s.key === 'line:floor')).toMatchObject({ text: 'Floor' });
     expect(shapes.find((s) => s.key === 'u:u1:in')).toMatchObject({ shape: 'arrow_up', time: cs.at(-10)!.t, price: 0.86 });

@@ -5,7 +5,7 @@
 import { parseChartPayload, type ChartPayload } from '../core/chartData';
 import type { ParsedInput } from '../core/parse';
 import type { DiagInfo } from '../shared/diag';
-import type { HoldState, PairRef, PopupState, Request, Response } from '../shared/messages';
+import type { PairRef, Request, Response } from '../shared/messages';
 import { normalizeMeta } from '../shared/watch';
 import { runFull, runSafety } from './analyze';
 import { cache, fetchPriceNow, queues } from './api';
@@ -17,9 +17,10 @@ import {
   addLinks, addRef, ALARM, bulkAdd, clearList, getList, notify, onNotificationClick, dropHeldWatching, fillTradeTokens, processBulk, recoverAfterRestart, removeItem, scanNow, scheduledScan, syncAlarm, unwatchToken, updateItem,
 } from './watchlist';
 import { pairAndToken } from './address';
-import { applyTrade, closedTrades, mergeRecentIntoHistory, openTrades, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
+import { applyTrade, closedTrades, mergeRecentIntoHistory, persistTradeMerges, TRADE_PREFIX, tradeFor } from './trades';
 import { noteShareMeta, readShare, release, shareView } from './share';
 import { netStats } from './netstats';
+import { popupState, preload, remember, storedCard } from './stored';
 import { SHARE_META } from '../shared/share';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
@@ -77,25 +78,6 @@ for (const q of Object.values(queues)) {
   };
 }
 
-async function popupState(): Promise<PopupState> {
-  const r = await chrome.storage.local.get([KEYS.holdState, KEYS.wlMeta]);
-  const hs = (r[KEYS.holdState] && typeof r[KEYS.holdState] === 'object' ? r[KEYS.holdState] : {}) as Record<string, HoldState>;
-  const holdings = (await openTrades()).map((trade) => ({ trade, state: hs[trade.id] ?? null }));
-  const meta = normalizeMeta(r[KEYS.wlMeta]);
-  const list = await getList();
-  const shared = await readShare();
-  const share = await shareView(shared);
-  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share };
-  // a viewer shows the scanner's results (v0.8.3), unless its own Scan now is newer
-  if (share.role === 'scanner' || !shared || !shared.meta.at || (meta.lastScan ?? 0) > shared.meta.at) return local;
-  return {
-    ...local,
-    holdings: holdings.map(({ trade }) => ({ trade, state: shared.holds[trade.id] ?? null })),
-    list: list.map((w) => ({ ...w, ...shared.watch[w.id] })),
-    lastScan: shared.meta.at,
-  };
-}
-
 /** what the popup may see of the Telegram setup — the token only masked */
 async function telegramView() {
   const c = await loadTelegram();
@@ -126,6 +108,7 @@ async function diagnostics(): Promise<DiagInfo> {
 }
 
 async function handle(req: Request, sender?: chrome.runtime.MessageSender): Promise<unknown> {
+  if (req.type === 'card:stored') return storedCard(req.ref); // storage only: the card does not wait for the start-up work
   await ready;
   switch (req.type) {
     case 'analyze:safety':
@@ -142,10 +125,12 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
         }
       }
       const held = await tradeFor(req.ref);
-      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held, req.quick === true);
+      const { candles: _c, ...res } = await runFull(toInput(req.ref), settings, 'high', chart, held, req.quick === 'pair' ? 'pair' : req.quick ? 'safety' : 'full');
       const w = (await getList()).find((x) => x.chain === res.ctx.pair.chainId && x.pair.toLowerCase() === res.ctx.pair.pairAddress.toLowerCase());
       const closedHere = (await closedTrades()).filter((c) => samePair(c, res.ctx.pair.chainId, res.ctx.pair.pairAddress));
-      return { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
+      const out = { ...res, watchId: w?.id ?? null, closedHere, watchFull: !w && (await getList()).length >= MAX_WL };
+      void remember(out);
+      return out;
     }
     case 'wl:add':
       return addRef(req.ref);
@@ -170,6 +155,8 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     }
     case 'pair:price':
       return fetchPriceNow(req.ref.chain, req.ref.pair);
+    case 'pair:preload':
+      return preload(req.ref);
     case 'pop:state':
       return popupState();
     case 'wl:addLinks':
