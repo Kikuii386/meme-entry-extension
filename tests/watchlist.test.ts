@@ -109,7 +109,7 @@ describe('scan budget', () => {
 describe('watchlist fail-safe', () => {
   beforeEach(() => vi.resetModules());
 
-  it('a Drop shows ✅ only when the filters fully passed; otherwise 🟡 (incl. unknown) — unknown is rechecked before the alert (v0.7.3)', async () => {
+  it('a Drop shows ✅ only when the filters fully passed; otherwise 🟡 (incl. unknown) — every coin is rechecked before the alert (v0.7.3, v0.8.4)', async () => {
     installChromeMock();
     mockFetch({ price: '0.002', candles: liveCandles() });
     const wl = await import('../src/background/watchlist');
@@ -118,7 +118,7 @@ describe('watchlist fail-safe', () => {
       normalizeItem({ chain: 'solana', pair: PUMP_PAIR, symbol: 'JOB', safe, created: Date.now() - 5 * 86400_000 })!;
     const ok = await wl.checkChart(item('pass'));
     expect(ok.status).toMatch(/^✅ Drop 15m/);
-    expect(ok.safety).toBeUndefined(); // known: no recheck
+    expect(ok.safety?.safe).toBe('pass'); // an alert would go out → rechecked, although it passed before (v0.8.4)
     for (const safe of ['warn', null] as const) {
       // an alert would go out → rechecked first; the fixture passes every filter → a plain ✅ Entry
       const r = await wl.checkChart(item(safe));

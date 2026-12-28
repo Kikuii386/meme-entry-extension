@@ -30,6 +30,8 @@ export interface UserTrade {
   undo: UndoStep | null;
   /** token supply at Entered (market cap ÷ price) — only to show values as market cap */
   supply?: number;
+  /** token address (v0.8.4): no entry alert for the same token in another pool; older trades get it looked up once */
+  token?: string;
 }
 
 export interface ClosedTrade {
@@ -69,6 +71,15 @@ export const toHeld = (t: UserTrade): HeldTrade => ({
 
 export const samePair = (t: { chain: string; pair: string }, chain: string, pair: string) =>
   t.chain === chain && t.pair.toLowerCase() === pair.toLowerCase();
+
+/** is this coin held: the same pair, or the same token in another pool of the chain (v0.8.4) */
+export function heldTrade(
+  trades: readonly Pick<UserTrade, 'chain' | 'pair' | 'token' | 'symbol'>[], c: { chain: string; pair?: string; token?: string | null },
+): Pick<UserTrade, 'chain' | 'pair' | 'token' | 'symbol'> | null {
+  const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  return trades.find((t) => t.chain === c.chain && (same(t.pair, c.pair) || same(t.token, c.token))) ?? null;
+}
+export const HELD_TEXT = 'Already in Holding';
 
 /** the silent "Sold n/9" (or n/10) confirmation key: with the press time, so Undo then Sold again is confirmed again (owner, 1 Dec) */
 export const soldAlertKey = (t: { pair: string; id: string }, n: number, at: number) => `${t.pair}|${t.id}|sold${n}|${at}`;
@@ -132,8 +143,8 @@ export function normalizeTrade(x: unknown): UserTrade | null {
   const id = str(r.id), chain = str(r.chain), pair = str(r.pair);
   const entry = pos(r.entry), entryT = pos(r.entryT);
   if (!id || !chain || !pair || !entry || !entryT) return null;
-  const supply = pos(r.supply);
-  return { id, chain, pair, symbol: str(r.symbol) || '?', entry, entryT, sold: normSold(r.sold), undo: normUndo(r.undo), ...(supply ? { supply } : {}) };
+  const supply = pos(r.supply), token = str(r.token);
+  return { id, chain, pair, symbol: str(r.symbol) || '?', entry, entryT, sold: normSold(r.sold), undo: normUndo(r.undo), ...(supply ? { supply } : {}), ...(token ? { token } : {}) };
 }
 
 export function normalizeClosed(x: unknown): ClosedTrade | null {
@@ -151,10 +162,10 @@ export function normalizeClosed(x: unknown): ClosedTrade | null {
 
 export type PressResult = { trade: UserTrade | null } | { error: string };
 
-export function pressEntered(p: { id: string; chain: string; pair: string; symbol: string; entry: number; at: number; supply?: number | null }): PressResult {
+export function pressEntered(p: { id: string; chain: string; pair: string; symbol: string; entry: number; at: number; supply?: number | null; token?: string | null }): PressResult {
   if (!pos(p.entry)) return { error: 'Entry price' };
   const supply = pos(p.supply);
-  return { trade: { id: p.id, chain: p.chain, pair: p.pair, symbol: p.symbol, entry: p.entry, entryT: p.at, sold: [], undo: { kind: 'entered' }, ...(supply ? { supply } : {}) } };
+  return { trade: { id: p.id, chain: p.chain, pair: p.pair, symbol: p.symbol, entry: p.entry, entryT: p.at, sold: [], undo: { kind: 'entered' }, ...(supply ? { supply } : {}), ...(p.token ? { token: p.token } : {}) } };
 }
 
 export function pressSold(t: UserTrade, px: number, at: number): PressResult {

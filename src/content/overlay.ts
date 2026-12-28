@@ -8,6 +8,7 @@ import { LAYOUT } from './anchors';
 import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
 import { inputValue, parseCompact, supplyOf } from '../core/format';
+import { bkkClock } from '../core/strategy';
 import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
@@ -52,6 +53,8 @@ export interface OverlayState {
   note: string | null;
   editing: Editing | null;
   toggles: ArrowToggles;
+  /** the last refresh failed: the card shows data from then (ms), "Data from 08:52" (v0.8.4) */
+  dataFrom: number | null;
 }
 
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
@@ -81,7 +84,7 @@ export class Overlay {
   private raf = 0;
   state: OverlayState = {
     model: null, full: null, expanded: false, anchor: null, fallback: false, opacity: 0.82,
-    drawIssue: null, backtest: null, note: null, editing: null, toggles: DEFAULT_TOGGLES,
+    drawIssue: null, backtest: null, note: null, editing: null, toggles: DEFAULT_TOGGLES, dataFrom: null,
   };
 
   constructor(private cb: OverlayCallbacks, private doc: Document = document) {
@@ -207,7 +210,7 @@ export class Overlay {
     }
     this.mount();
     // visible state for scripts (check:anchors, screenshots); carries nothing beyond the verdict word
-    this.host.dataset.state = s.model.state;
+    this.host.dataset.state = s.model.loading ? 'loading' : s.model.state;
     this.host.dataset.surface = p.mode;
     this.wrap.style.setProperty('--opacity', String(s.opacity));
     if (p.mode === 'badge') {
@@ -256,7 +259,7 @@ export class Overlay {
       class: 'tbl' + (s.expanded ? ' expanded' : ''),
       style,
       on: { click: this.toggle, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(e); } } },
-    }, this.rowsTable(s.model!.rows), this.renderShortcut());
+    }, this.rowsTable([...s.model!.rows, ...this.dataFromRow()]), this.renderShortcut(), s.note ? h('div', { class: 'acts note muted' }, s.note) : null);
     box.tabIndex = 0;
     box.dataset.at = at;
     box.setAttribute('role', 'button');
@@ -277,7 +280,8 @@ export class Overlay {
     }
     if (a === 'entered' || a === 'edit') {
       const s = this.state;
-      const px = (a === 'edit' ? s.full?.trade?.entry : s.full?.chart?.price) ?? 0;
+      // an old price is not offered as the entry (v0.8.4): the box starts empty
+      const px = (a === 'edit' ? s.full?.trade?.entry : s.dataFrom == null ? s.full?.chart?.price : 0) ?? 0;
       const supply = (a === 'edit' ? s.full?.trade?.supply : undefined) ?? supplyOf(s.full?.ctx.pair);
       const mc = (s.full?.displayUnit ?? 'mcap') === 'mcap' && supply != null && supply > 0;
       this.set({ editing: { kind: a, value: inputValue(px, supply, mc ? 'mcap' : 'price'), exact: px > 0 ? px : undefined, supply: mc ? supply! : undefined } });
@@ -340,13 +344,18 @@ export class Overlay {
       if (more.length) parts.push(h('div', { class: 'acts three' }, more.map((x) => this.button(x.action, x.disabled))));
     }
     // the arrow switches live in the popup (Settings → Chart); the card follows them through storage
-    if (s.note) parts.push(h('div', { class: 'acts note muted' }, s.note));
     return h('div', { class: 'more' }, parts);
+  }
+
+  /** "Data from 08:52" in the warn colour while the last refresh failed */
+  private dataFromRow(): Row[] {
+    const t = this.state.dataFrom;
+    return t == null ? [] : [{ label: `Data from ${bkkClock(t / 1000)}`, value: '', labelTone: 'wait' }];
   }
 
   private renderBadge(): HTMLElement {
     const b = h('div', { class: 'badge', style: `right:${BADGE_INSET}px;bottom:${BADGE_INSET}px`, on: { click: this.toggle } },
-      this.state.model!.badge.map((seg) => h('span', { class: 'seg' + cls(seg.tone) }, seg.text)));
+      [...this.state.model!.badge, ...this.dataFromRow().map((r) => ({ text: r.label, tone: r.labelTone }))].map((seg) => h('span', { class: 'seg' + cls(seg.tone) }, seg.text)));
     b.tabIndex = 0;
     b.setAttribute('role', 'button');
     return b;

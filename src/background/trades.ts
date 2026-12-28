@@ -65,6 +65,16 @@ export function retargetTrade(id: string, pair: string): Promise<boolean> {
   });
 }
 
+/** v0.8.4: token addresses for trades entered before they were stored, by trade id */
+export function setTradeTokens(tokens: ReadonlyMap<string, string>): Promise<void> {
+  if (!tokens.size) return Promise.resolve();
+  return locked(async () => {
+    const set: Record<string, unknown> = {};
+    for (const t of await storedTrades()) if (!t.token && tokens.has(t.id)) set[`${TRADE_PREFIX}${t.id}`] = { ...t, token: tokens.get(t.id) };
+    await syncSet(set);
+  });
+}
+
 export async function tradeFor(ref: PairRef): Promise<UserTrade | null> {
   return (await openTrades()).find((t) => samePair(t, ref.chain, ref.pair)) ?? null;
 }
@@ -91,7 +101,7 @@ async function write(id: string, r: PressResult): Promise<UserTrade | null> {
 }
 
 export type TradeAction =
-  | { kind: 'enter'; ref: PairRef; symbol: string; entry: number; supply?: number | null }
+  | { kind: 'enter'; ref: PairRef; symbol: string; entry: number; supply?: number | null; token?: string | null }
   | { kind: 'sold'; id: string; px: number }
   | { kind: 'edit'; id: string; entry: number }
   | { kind: 'undo'; id: string }
@@ -109,7 +119,7 @@ export function applyTrade(a: TradeAction, now = Date.now()): Promise<TradeOutco
       case 'enter': {
         if (await tradeFor(a.ref)) throw new Error('มีไม้ที่ถืออยู่ในเหรียญนี้แล้ว');
         const id = crypto.randomUUID();
-        return { trade: await write(id, pressEntered({ id, chain: a.ref.chain, pair: a.ref.pair, symbol: a.symbol, entry: a.entry, at: now, supply: a.supply })) };
+        return { trade: await write(id, pressEntered({ id, chain: a.ref.chain, pair: a.ref.pair, symbol: a.symbol, entry: a.entry, at: now, supply: a.supply, token: a.token })) };
       }
       case 'sold':
         return { trade: await write(a.id, pressSold(await getTrade(a.id), a.px, now)) };

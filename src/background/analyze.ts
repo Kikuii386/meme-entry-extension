@@ -54,6 +54,8 @@ export interface FullResult extends SafetyResult {
   watchId: string | null;
   /** the user's closed trades on this pair (the "Closed trades" arrows) */
   closedHere: ClosedTrade[];
+  /** a quick answer (v0.8.4): the candles are still on their way, nothing is judged yet */
+  waiting?: boolean;
   /** Watching holds 50 coins and this one is not among them (Closed asks before dropping it) */
   watchFull?: boolean;
 }
@@ -82,6 +84,7 @@ export async function runFull(
   priority: Priority = 'high',
   chartPayload?: ChartPayload,
   held: UserTrade | null = null,
+  quick = false,
 ): Promise<FullResult & { candles: Candle[] }> {
   const base = await runSafety(inp, settings, priority);
   const { ctx, safety } = base;
@@ -97,7 +100,7 @@ export async function runFull(
   // Skip the scarce GeckoTerminal call when a filter already failed (the verdict is ❌ anyway) —
   // unless the user holds a trade here: its stop still has to be watched.
   const chartSkipped = safety.some((s) => s.status === 'fail') && !held;
-  if (!chartSkipped) {
+  if (!chartSkipped && !quick) {
     try {
       // on the coin page: the chart's own candles (what the trader sees); otherwise / if unusable: GeckoTerminal 15m
       const fromChart = chartPayload ? candlesFromChart(chartPayload, ctx.pair, tfKey) : null;
@@ -131,5 +134,6 @@ export async function runFull(
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
     trade: held, exit, watchId: null, closedHere: [], displayUnit: settings.displayUnit,
+    ...(quick && !chartSkipped ? { waiting: true } : {}),
   };
 }

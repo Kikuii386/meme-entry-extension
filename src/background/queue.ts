@@ -1,10 +1,11 @@
 // Central per-host rate limiter. Calls run one at a time, at least `gapMs` apart;
-// an HTTP 429 pauses the whole queue for `pauseOn429Ms`. "high" priority tasks
-// (the page the user is looking at) jump ahead of "low" ones (watchlist scans).
+// an HTTP 429 pauses the whole queue for `pauseOn429Ms`. "high" priority tasks (the page the user is looking at)
+// go ahead of "mid" ones (the scan's held trades, v0.8.4), and those ahead of "low" ones (the rest of the scan).
 
 import { HttpError } from './http';
 
-export type Priority = 'high' | 'low';
+export type Priority = 'high' | 'mid' | 'low';
+const RANK: Record<Priority, number> = { high: 0, mid: 1, low: 2 };
 
 interface Task {
   fn: () => Promise<unknown>;
@@ -49,13 +50,9 @@ export class RateQueue {
   run<T>(fn: () => Promise<T>, priority: Priority = 'low'): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const task: Task = { fn, resolve: resolve as (v: unknown) => void, reject, priority };
-      if (priority === 'high') {
-        const firstLow = this.tasks.findIndex((t) => t.priority === 'low');
-        if (firstLow === -1) this.tasks.push(task);
-        else this.tasks.splice(firstLow, 0, task);
-      } else {
-        this.tasks.push(task);
-      }
+      const after = this.tasks.findIndex((t) => RANK[t.priority] > RANK[priority]);
+      if (after === -1) this.tasks.push(task);
+      else this.tasks.splice(after, 0, task);
       void this.pump();
     });
   }

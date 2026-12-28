@@ -126,6 +126,20 @@ export function entryCard(a: CardBase & { barT: number; price: number; ch3d: num
   });
 }
 
+/** a signal seen late (v0.8.4): its bar closed more than 30 min ago, the price is still at or below Buy below. `price` = now */
+export function entryOpenCard(a: CardBase & { barT: number; price: number; ch3d: number; ch24h: number; buyBelow: number; stopFrac: number; checks?: string[] }): Card {
+  return layout({
+    tier: 'entry', action: 'Entry still open', name: a.name, chain: a.chain, when: barWhen(a.barT),
+    quote: [
+      valueLine(a.price, null, a),
+      `3d ${fmtSignedPct(a.ch3d)}   24h ${fmtSignedPct(a.ch24h)}`,
+      `Buy below ${val(a.buyBelow, a)}`,
+      `Stop ${val(stopPrice(a.price, a.stopFrac), a)} (${stopPct(a.stopFrac)})`,
+    ],
+    instruction: [`Signal ${bkkClock(a.barT)}`, ...(a.checks ?? []).map(escHtml)].join('\n'),
+  });
+}
+
 /**
  * `sold` = Sold 10% presses so far (owner, 28 Nov); `of` = parts for sale with this sale counted (10 while the capital
  * is short, 9 once it is back — v0.6.0); the price is the close of the RSI bar

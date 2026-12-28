@@ -20,7 +20,7 @@ The trader wants three things, in this order: **the verdict, the prices to act o
 - There is **no floating panel**. Delete any existing one; do not keep it behind a setting.
 - The table sits **inside the chart's top-right corner, left of the price scale and below the chart toolbar**. Compute the position from the chart iframe's bounding rect (`iframe[id^="tradingview_"]`), offset for the price scale (~72 px) and toolbar (~44 px), plus a 12–16 px inset. Track it with `ResizeObserver` on the iframe and a `scroll`/`resize` listener, not a polling timer.
 - Our UI lives in a **Shadow DOM** host with `:host { all: initial; }` so Dexscreener's CSS cannot touch it.
-- Hide the table while the chart is loading or too small. Never cover the price scale, the chart toolbar or the TradingView legend.
+- The card appears at once (owner, v0.8.4): `Loading…`, then what is known with `Candles  waiting`; the badge stands in until the chart is found. Hide the table while the chart is too small. A failed refresh keeps the card and drawings, with `Data from 08:52` in `--wait` as the last row. Never cover the price scale, the chart toolbar or the TradingView legend.
 
 ## 2. Look: borrow the chart's own palette
 
