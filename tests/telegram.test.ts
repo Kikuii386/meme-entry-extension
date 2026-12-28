@@ -305,7 +305,7 @@ describe('held trades are scanned every cycle and alert their rules', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('a strong run after the entry sends Sell 10% for each RSI > 80 bar, with the bar time and the sale count (of 10 while the capital is short)', async () => {
+  it('a strong run nobody was told about sends one Sell 10% with the last bar, the sale count (of 10 while the capital is short) and since when (v0.8.8)', async () => {
     const env = installChromeMock();
     env.sync.telegram = { token: TOKEN, chatId: '-1001' };
     env.store.sendFromHere = true;
@@ -330,9 +330,9 @@ describe('held trades are scanned every cycle and alert their rules', () => {
     for (let k = 0; k < 120; k++) await vi.advanceTimersByTimeAsync(1000);
     expect(await p).toBe(1);
     const sells = texts.filter((t) => t.startsWith('<b>🟥 Sell 10% now'));
-    expect(sells.length).toBeGreaterThan(0);
+    expect(sells).toHaveLength(1);
     for (const t of sells) {
-      expect(t).toMatch(/^<b>🟥 Sell 10% now {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+%\nRSI \d+<\/blockquote>\n1st sale of 10 \(sold 0 so far\)\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
+      expect(t).toMatch(/^<b>🟥 Sell 10% now {2}RINGS\/SOL<\/b>\n<blockquote>Price <b>[\d.]+<\/b> {3}[+−]?\d+%\nRSI \d+<\/blockquote>\n1st sale of 10 \(sold 0 so far\)\nLate: \d\d:\d\d\nSolana {3}\d{1,2} [A-Z][a-z]{2}, bar \d\d:\d\d {3}#RINGS$/);
     }
     const again = texts.length;
     const p2 = wl.scanHoldings(DEFAULT_SETTINGS);

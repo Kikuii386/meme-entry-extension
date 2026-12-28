@@ -14,15 +14,17 @@ import { safetySummary } from '../core/safety';
 import { DEFAULT_SETTINGS, type Settings } from '../core/settings';
 import { analyzeChart, bkkDay, entryWarning, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import { fmtSignedPct, supplyOf, type DisplayUnit } from '../core/format';
-import { CLOSE_GRACE_SEC, liveSeries, withLivePrice } from '../core/candles';
-import { atOrBelow, EXIT, exitEvents, exitStatus, floorPrice, isSellBar, liveWarmup, type PendingKind, type WarnKind } from '../core/exits';
+import { closeSlot, liveSeries, withLivePrice } from '../core/candles';
+import { atOrBelow, EXIT, exitStatus, isSellBar, liveWarmup, type PendingKind, type WarnKind } from '../core/exits';
 import type { HoldState } from '../shared/messages';
 import { rsiTraded } from '../core/indicators';
 import {
-  CANDLES_LINE, closedOutCard, entryCard, entryOpenCard, entryReachedCard, floorReachedCard, rsiReachedCard, sell1Card, safetyLine, sellAllCard, stopCard, stopReachedCard,
+  CANDLES_LINE, closedOutCard, entryCard, entryOpenCard, entryReachedCard, floorReachedCard, rsiReachedCard, safetyLine, stopReachedCard,
 } from '../shared/alertText';
 import { HELD_TEXT, heldTrade, toHeld, type UserTrade } from '../shared/trades';
-import { cardAlert, emit, wasSent, type Alert } from './alerts';
+import { cardAlert, type Alert } from './alerts';
+import { emit, wasClaimed, wasSent } from './outbox';
+import { checkBlind, pruneBlind, tellRules } from './sells';
 import { openTrades, retargetTrade, setTradeTokens } from './trades';
 import type { Priority } from './queue';
 import type { Candle, DexPair } from '../core/types';
@@ -38,7 +40,7 @@ import { runSafety } from './analyze';
 import { isScanner, publish } from './share';
 import { flushNet } from './netstats';
 import { logError } from './errlog';
-import { errMsg, HttpError } from './http';
+import { errMsg, HttpError, isRetryable } from './http';
 import { ALERT_LOG_MAX, KEYS, loadSettings, safeSet, syncSet } from './storage';
 
 export const ALARM = 'wl-scan';
@@ -472,8 +474,6 @@ export async function scheduledScan(): Promise<void> {
   await syncAlarm();
 }
 
-/** which 15m close a read made at `atMs` covers (the close counts after its grace — the same rule as extendToRead) */
-const closeSlot = (atMs: number) => Math.floor((atMs / 1000 - CLOSE_GRACE_SEC) / 900);
 const is429 = (e: unknown) => e instanceof HttpError && e.status === 429;
 const poolKey = (chainId: string, pair: string) => `${chainId}:${pair.toLowerCase()}`;
 
@@ -481,14 +481,16 @@ const poolKey = (chainId: string, pair: string) => `${chainId}:${pair.toLowerCas
  * The GeckoTerminal reads of one cycle (v0.8.3): at most `left`, one per pool. A 429 pauses the host queue; the same
  * pool is asked once more after the pause, a second 429 ends the reads of this cycle. A pool that was not read stays
  * due (its stored candles are older than the last close), so the next cycle goes on with it, held trades first, and the
- * rules look back over every bar since: a close is judged late, never dropped.
+ * rules look back over every bar since: a close is judged late, never dropped. Two timeouts / server errors end the reads
+ * of the cycle too (v0.8.8): the other held trades are judged on what is known instead of waiting for theirs.
  */
 class CycleReads {
   private limited = 0;
+  private outages = 0;
   private done = new Set<string>();
   constructor(private left: number) {}
   can(chainId: string, pair: string): boolean {
-    return this.left > 0 && this.limited < 2 && !this.done.has(poolKey(chainId, pair));
+    return this.left > 0 && this.limited < 2 && this.outages < 2 && !this.done.has(poolKey(chainId, pair));
   }
   async read(chainId: string, pair: string, priority: Priority, fix: (canon: string) => Promise<unknown>): Promise<PoolRead> {
     this.done.add(poolKey(chainId, pair));
@@ -497,6 +499,7 @@ class CycleReads {
       try {
         return await readCandles(chainId, pair, priority, true, fix, false);
       } catch (e) {
+        if (!is429(e) && isRetryable(e)) this.outages++;
         if (!is429(e) || ++this.limited >= 2) throw e;
       }
     }
@@ -761,13 +764,13 @@ interface ChartCheck {
 /** "Entry now" goes out at most this long after the signal bar closed (owner, 28 Dec: QUADRA, bar 00:15 sent at 09:21) */
 const SIGNAL_FRESH_SEC = 30 * 60;
 
-/** the act-now card a heads-up leads to, and back (v0.8.1: one outcome per bar) */
+/** the act-now card a heads-up leads to (v0.8.1: one outcome per bar) */
 const ACT_OF: Record<WarnKind, PendingKind> = { stop: 'stop', floor: 'sellAll', rsi: 'sell1' };
-const WARN_OF: Record<PendingKind, WarnKind> = { stop: 'stop', sellAll: 'floor', sell1: 'rsi' };
 
 /**
  * Every held trade, every scan (v0.3 spec §7: each 15m bar, ahead of the watchlist, high priority): the stop,
  * sell-all and Sell 1/10 rules on GeckoTerminal 15m of the same pool, in two steps (v0.4.6):
+ * Which act-now card goes out, and what is said when the pool cannot be read: sells.ts (v0.8.8).
  *  1. the forming bar reached the stop / floor / RSI 80 → a warning, once per bar (`pair|bar|stopWarn`…)
  *  2. its close: the rule holds → Stop Hit / Sell All / Sell 10% (`pair|bar|stop`…) and the warning is edited to
  *     ⚪ confirmed (`pair|bar|stopHeld`…); it does not → the warning is edited to ⚪ struck through, "Keep holding."
@@ -785,9 +788,11 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
   let n = 0;
   for (const t0 of trades) {
     let t = t0;
+    const live = cy ? livePrice(cy, t0.chain, t0.pair) : null;
     try {
       const fix = (canon: string) => retargetTrade(t0.id, canon);
       const src = cy ? await heldCandles(t0, cy, settings, fix) : { data: await readCandles(t0.chain, t0.pair, 'mid', fresh, fix), fresh: true };
+      if (cy) await checkBlind(t0, src?.data.at ?? null, live, prev[t0.id], settings);
       if (!src) {
         if (prev[t0.id]) holdState[t0.id] = prev[t0.id]; // never read yet and no read now: nothing new to say
         continue;
@@ -806,21 +811,10 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
       const held = toHeld(t);
       const st = exitStatus(cs, rsi, held, stopFrac, { earlyRsi: settings.earlyRsi, warmup });
       const w = st.warning;
-      holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: (cy && livePrice(cy, t.chain, t.pair)) ?? cs[cs.length - 1].c, at: Date.now() };
+      holdState[t.id] = { pending: st.pending?.kind ?? null, warn: w ? { kind: w.kind, closeT: w.closeT } : null, price: live ?? cs[cs.length - 1].c, at: Date.now() };
       const vo = { name: t.symbol, chain: t.chain, supply: t.supply, unit: settings.displayUnit };
-      for (const ev of exitEvents(cs, rsi, held, stopFrac, warmup)) {
-        // one outcome per bar (v0.8.1): a warned bar already closed out as "did not hold" never gets the act-now card,
-        // whatever a later read of the same bar says (new data, a rule update — ALON 17:45, 4 Dec)
-        if (await wasSent(`${t.pair}|${ev.t}|${WARN_OF[ev.kind]}Ok`)) continue;
-        // the value on the card: the close of the bar that hit the rule (the forming bar = the price now)
-        const price = cs.find((x) => x.t === ev.t)?.c ?? cs[cs.length - 1].c;
-        const c = ev.kind === 'sell1'
-          ? sell1Card({ ...vo, barT: ev.t, price, entry: t.entry, rsi: ev.rsi ?? 0, sold: t.sold.length, of: ev.of ?? EXIT.parts })
-          : ev.kind === 'sellAll'
-            ? sellAllCard({ ...vo, barT: ev.t, price, entry: t.entry, keepLast: ev.keepLast !== false, floor: floorPrice(t.entry, t.sold[0]?.px) })
-            : stopCard({ ...vo, barT: ev.t, price, entry: t.entry, stopFrac, keepLast: ev.keepLast !== false });
-        await emit(cardAlert(`${t.pair}|${ev.t}|${ev.kind}`, c, ref, { button: true, barCloseT: ev.t + 900 }));
-      }
+      // the act-now card: one per trade, what is due now (v0.8.8, sells.ts)
+      await tellRules(t, { cs, rsi, st, warmup, dataAt: at, live }, settings);
       // a warned bar that closed (the last few closed bars, in case a scan was missed): its heads-up is edited to ⚪,
       // decided once per bar (v0.8.1) — its act-now card went out → "confirmed"; the rule did not hold → struck
       // through, "Keep holding." (`…Ok`, which also stops a later act-now for that bar)
@@ -831,7 +825,7 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
           floor: st.floor != null && atOrBelow(b.c, st.floor),
           rsi: isSellBar(b, rsi[j], t.entry),
         };
-        const acted = async (k: WarnKind) => wasSent(`${t.pair}|${b.t}|${ACT_OF[k]}`);
+        const acted = async (k: WarnKind) => wasClaimed(`${t.pair}|${b.t}|${ACT_OF[k]}`);
         for (const k of ['stop', 'floor', 'rsi'] as const) {
           const warnKey = `${t.pair}|${b.t}|${k}Warn`;
           if (!(await wasSent(warnKey))) continue;
@@ -856,10 +850,12 @@ export async function scanHoldings(settings: Settings, fresh = false, cy?: Cycle
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
+      if (cy) await checkBlind(t, (await storedCandles(t.chain, t.pair, '15m'))?.at ?? null, live, prev[t.id], settings).catch((x) => void logError('scan: holding', x, t.symbol));
       // the pool cannot be read: the Holding card says so instead of showing "–" (v0.8.2)
       holdState[t.id] = { pending: null, warn: null, price: prev[t.id]?.price ?? 0, at: Date.now(), unreadable: true };
     }
   }
+  if (cy) await pruneBlind(new Set(trades.map((t) => t.id)));
   await safeSet({ [KEYS.holdState]: holdState });
   return n;
 }
@@ -882,7 +878,7 @@ async function heldCandles(t: UserTrade, cy: Cycle, settings: Settings, fix: (ca
   if (px == null || !cy.reads.can(t.chain, t.pair)) return asIs;
   const probe = withLivePrice(liveSeries(stored.value, 900, stored.at / 1000), 900, px, Date.now() / 1000);
   const w = exitStatus(probe, rsiTraded(probe), toHeld(t), settings.stopPct / 100, { earlyRsi: settings.earlyRsi, warmup: liveWarmup(stored.value.length < GT_PAGE) }).warning;
-  if (!w || (await wasSent(`${t.pair}|${w.t}|${w.kind}Warn`))) return asIs;
+  if (!w || (await wasClaimed(`${t.pair}|${w.t}|${w.kind}Warn`))) return asIs;
   // a level looks reached: one read decides (a failed one leaves what is stored)
   return read().catch(() => asIs);
 }
@@ -924,7 +920,7 @@ export async function checkChart(
     // or below Buy below (and not too deep), else nothing goes out (the day's alert is not used up)
     const late = sig != null && Date.now() / 1000 - (sig.t + 900) > SIGNAL_FRESH_SEC;
     // one outcome per bar: a signal bar already closed out as "No entry" never gets the Entry now card
-    const decidedNo = sig != null && (await wasSent(`${w.pair}|${sig.t}|entryNo`));
+    const decidedNo = sig != null && (await wasClaimed(`${w.pair}|${sig.t}|entryNo`));
     const sendable = sig != null && !decidedNo && (!late || (d.hit && !ch.thin));
     const willAlert = (sendable && key != null && w.lastSetup !== key) || (ew != null && settings.earlyEntry && w.entryWarnDay !== bkkDay(ew.t));
     const safety = willAlert ? await recheckSafety(w, settings) : undefined;
@@ -961,7 +957,7 @@ export async function checkChart(
       const warnKey = `${w.pair}|${b.t}|entryWarn`;
       if (!(await wasSent(warnKey))) continue;
       const o = { ...vo, kind: 'entry' as const, barT: b.t, price: b.close, entry: null };
-      if (b.signal || (await wasSent(`${w.pair}|${b.t}|entry`))) {
+      if (b.signal || (await wasClaimed(`${w.pair}|${b.t}|entry`))) {
         closedOut.push(cardAlert(`${w.pair}|${b.t}|entryHeld`, closedOutCard({ ...o, held: true }), ref, { replaces: warnKey, fallback: false, barCloseT: b.t + 900 }));
       } else if (b.buyBelow != null && b.close > b.buyBelow) {
         closedOut.push(cardAlert(`${w.pair}|${b.t}|entryNo`, closedOutCard({ ...o, held: false }), ref, { replaces: warnKey, barCloseT: b.t + 900 }));

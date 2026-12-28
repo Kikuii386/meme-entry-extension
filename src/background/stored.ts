@@ -11,6 +11,7 @@ import { samePair } from '../shared/trades';
 import { MAX_WL, normalizeMeta, type WatchItem } from '../shared/watch';
 import { runFull, type FullResult, type StoredScan } from './analyze';
 import { logError } from './errlog';
+import { unsentSells } from './outbox';
 import { readShare, shareView } from './share';
 import { KEYS, loadSettings } from './storage';
 import { closedTrades, openTrades } from './trades';
@@ -72,7 +73,7 @@ export async function popupState(): Promise<PopupState> {
   const list = await getList();
   const shared = await readShare();
   const share = await shareView(shared);
-  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share };
+  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share, unsent: await unsentSells() };
   if (share.role === 'scanner' || !shared || !shared.meta.at || (meta.lastScan ?? 0) > shared.meta.at) return local;
   return {
     ...local,

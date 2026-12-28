@@ -25,7 +25,8 @@ import { popupState, preload, remember, storedCard, withLastKnown } from './stor
 import { SHARE_META } from '../shared/share';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
-import { onStorageChange, quietOldAlerts, setNotifier } from './alerts';
+import { onStorageChange, quietOldAlerts } from './alerts';
+import { flush, OUTBOX_ALARM, setNotifier } from './outbox';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendSamples, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
@@ -60,6 +61,8 @@ const ready: Promise<void> = (async () => {
   await ensureDailyBackup().catch((e) => void logError('startup', e));
 })();
 
+// alerts the last worker could not send (v0.8.8)
+void ready.then(flush);
 // held coins do not belong in Watching (v0.8.4); not part of `ready`: older trades need their token looked up first
 void ready.then(fillTradeTokens.bind(null, undefined)).then(dropHeldWatching).catch((e) => void logError('startup', e));
 
@@ -245,17 +248,19 @@ chrome.runtime.onMessage.addListener((req: Request, sender, sendResponse: (r: Re
 });
 
 // ---- watchlist scheduling (alarms survive worker restarts; the handler is idempotent) ----
-chrome.alarms.onAlarm.addListener((a) => {
+function onAlarm(a: { name: string }): void {
   if (a.name === BACKUP_SOON || a.name === BACKUP_DAILY) {
     void ready.then(() => autoBackup());
     return;
   }
+  if (a.name === OUTBOX_ALARM) return void ready.then(flush);
   if (a.name !== ALARM) return;
   void ready.then(() => {
     void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
     return scheduledScan();
   });
-});
+}
+chrome.alarms.onAlarm.addListener(onAlarm);
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'sync' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
@@ -299,5 +304,7 @@ scope.addEventListener?.('error', (ev) => void logError('worker (error)', (ev as
 
 /** for tests: resolves once start-up (migration + recovery) is done */
 export const whenReady = () => ready;
+/** for tests: an alarm fires */
+export const alarmForTests = (name: string) => onAlarm({ name });
 /** for tests: the message handler */
 export const handleForTests = handle;

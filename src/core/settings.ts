@@ -34,6 +34,8 @@ export interface Settings {
   earlyRsi: boolean;
   /** Telegram: warn when a watched coin's forming bar reaches Buy below (v0.7.0, on by default) */
   earlyEntry: boolean;
+  /** repeat an unanswered Stop / Sell all alert every 15 min, 3 times (v0.8.8, on by default) */
+  remindSell: boolean;
   /** show values as market cap (default) or price — stored values stay USD prices */
   displayUnit: DisplayUnit;
   /** side panel colours (side-panel spec §3): follow the system (default) or fixed */
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chromeNotify: false,
   earlyRsi: false,
   earlyEntry: true,
+  remindSell: true,
   displayUnit: 'mcap',
   theme: 'system',
 };
@@ -97,6 +100,7 @@ export function normalizeSettings(raw: unknown): Settings {
     chromeNotify: r.chromeNotify === true,
     earlyRsi: r.earlyRsi === true,
     earlyEntry: r.earlyEntry !== false,
+    remindSell: r.remindSell !== false,
     displayUnit: r.displayUnit === 'price' ? 'price' : 'mcap',
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'system',
   };

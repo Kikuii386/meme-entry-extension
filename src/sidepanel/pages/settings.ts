@@ -85,6 +85,11 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     void saveSettings({ earlyEntry: !S.settings.earlyEntry }).then(a.refresh);
     earlyEntry.set(S.settings.earlyEntry);
   });
+  // v0.8.8: an unanswered Stop / Sell all is said again; synced, on by default
+  const remind = switchRow('Repeat Stop and Sell all alerts', 'Every 15 min until Closed, 3 times at most', S.settings.remindSell, () => {
+    void saveSettings({ remindSell: !S.settings.remindSell }).then(a.refresh);
+    remind.set(S.settings.remindSell);
+  });
   const test = h('button', { type: 'button', class: 'ghost outline', on: { click: () => void sendTest() } });
   const tgErr = h('p', { class: 'note clay', attrs: { 'aria-live': 'polite' } });
   let sentTimer: ReturnType<typeof setTimeout> | null = null;
@@ -209,6 +214,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
       sendHere.el,
       earlyEntry.el,
       earlyRsi.el,
+      remind.el,
       h('div', { class: 'field' }, test, samples, tgErr)),
     h('nav', { class: 'links' },
       h('button', { type: 'button', class: 'ghost', on: { click: () => a.open('diag') } }, 'Diagnostics'),
@@ -228,6 +234,7 @@ export function settingsView(a: { open(p: SubPage): void; refresh(): void; setTh
     sendHere.set(!!S.tg?.sendFromHere);
     earlyRsi.set(S.settings.earlyRsi);
     earlyEntry.set(S.settings.earlyEntry);
+    remind.set(S.settings.remindSell);
     text(test, S.test === 'sending' ? 'Sending test message' : S.test === 'sent' ? 'Test message sent' : 'Send test message');
     setAttr(test, 'aria-busy', S.test === 'sending' ? 'true' : 'false');
     test.disabled = !S.tg?.ready;

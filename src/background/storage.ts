@@ -35,6 +35,10 @@ export const KEYS = {
   sendFromHere: 'sendFromHere',
   /** alerts already sent: key → ms (kept 14 days) */
   alertSent: 'alertSent',
+  /** v0.8.8: alerts Telegram has not accepted yet, and the sell cards it did (reminders) — outbox.ts */
+  outbox: 'outbox',
+  /** v0.8.8: held pools without fresh candles: what was said about them (sells.ts) */
+  blind: 'blind',
   /** rule alerts whose bar closed > 1 h before this (ms) are not sent: set on restore / install / Send switched on */
   alertQuietFrom: 'alertQuietFrom',
   /** heads-up alert key → its Telegram message (chat, topic, id), so the bar's close can edit it (local, 14 days) */
