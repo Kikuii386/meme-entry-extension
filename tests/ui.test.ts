@@ -88,8 +88,9 @@ describe('table states (exact strings)', () => {
   });
 
   it('Incomplete data when candles are missing', async () => {
-    const r = await result((w) => { w.status.gt = 503; });
-    expect(lines(tableModel(r))[0]).toBe('Incomplete data | Candles');
+    const r = await result((w) => { w.candles = null; });
+    expect(lines(tableModel(r))).toEqual(['Incomplete data | Candles', expect.stringMatching(/^MC \| \$/), 'Safety | Passed', 'Chart not loaded | ']);
+    expect(tableModel(r).badge.map((b) => b.text)).toEqual(['Incomplete data', 'Chart not loaded']);
   });
 
   it('pool < 4 days → No trade', async () => {
@@ -103,7 +104,7 @@ describe('table states (exact strings)', () => {
   });
 
   it('a failed background call → Incomplete data', () => {
-    expect(lines(errorModel())).toEqual(['Incomplete data | Dexscreener']);
+    expect(lines(errorModel())).toEqual(['Incomplete data | Dexscreener', 'Dexscreener not answering | ']);
   });
 
   it('the rendered table and expanded view: no emoji, no ALL-CAPS, no sentences', async () => {
@@ -314,7 +315,7 @@ describe('drawings', () => {
     const r = await result();
     const rows = expandedRows(r).map((x) => [x.label, x.value, x.extra].filter((v) => v != null && v !== '').join(' | '));
     for (const name of ['Coin type', 'Quote', 'Pool age', 'Liquidity', 'Liq / MC', 'Sells 24h']) expect(rows.some((x) => x.startsWith(name))).toBe(true);
-    expect(rows).toContainEqual(expect.stringMatching(/^Candles 15m \| GeckoTerminal/));
+    expect(rows).toContainEqual(expect.stringMatching(/^Candles 15m \| Chart/));
     expect(rows.some((x) => x.startsWith('Trade'))).toBe(false); // no trade held
   });
 
@@ -390,7 +391,8 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     const r = await holding({}, (w) => { (w.pair.liquidity as Record<string, number>).usd = 3000; });
     expect(tableModel(r).state).toBe('holding');
     expect(r.exit).not.toBeNull();
-    expect(lines(tableModel(r)).at(-1)).toBe('Safety | 2 checks failed');
+    expect(lines(tableModel(r)).at(-1)).toBe('Safety | Liq < $5K'); // the first failed reason (v0.8.7)
+    expect(tableModel(r).rows.at(-1)!.valueTone).toBe('down');
   });
 
   it('shortcut per state: Wait → Watch / Unwatch, Entry → Entered, No trade → none', async () => {
@@ -520,19 +522,22 @@ describe('holding card and buttons (v0.3 spec §5)', () => {
     ov.destroy();
   });
 
-  it('Entered opens a box with the current market cap; unchanged → the exact price, 1.24M → MC ÷ supply, Cancel closes, a bad value is refused', async () => {
+  it('Entered opens a box that gets the market cap of now (v0.8.7); unchanged → the exact price, 1.24M → MC ÷ supply, Cancel closes, a bad value is refused', async () => {
     const r = await result();
     const supply = Number(r.ctx.pair.marketCap) / Number(r.ctx.pair.priceUsd);
     const got: [string, number | undefined][] = [];
-    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onToggle() {} });
+    const now = r.chart!.price! * 1.1;
+    const ov = new Overlay({ onAction: (a, v) => got.push([a, v]), onEnter: async () => now, onToggle() {} });
     ov.set({ model: tableModel(r), full: r, fallback: true, expanded: true });
     const btn = [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Entered')!;
     btn.click();
+    expect(ov.element.querySelector<HTMLInputElement>('.acts.edit input')!.value).toBe('');
+    await vi.advanceTimersByTimeAsync(1);
     const input = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;
     expect(input.value).toMatch(/^\d+(\.\d+)?[KMBT]$/); // e.g. 188.55M, no "$"
     expect(input.getAttribute('aria-label')).toBe('Entry MC');
     [...ov.element.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!.click();
-    expect(got).toEqual([['entered', r.chart!.price!]]); // confirmed unchanged: the exact price, not the rounded MC
+    expect(got).toEqual([['entered', now]]); // confirmed unchanged: the exact price, not the rounded MC
     got.length = 0;
     btn.click();
     const input2 = ov.element.querySelector<HTMLInputElement>('.acts.edit input')!;

@@ -20,10 +20,9 @@ describe('fail-safe: missing or malformed data never gives ✅', () => {
 
   const cases: [string, (w: World) => void, RegExp][] = [
     ['pair without quote token', (w) => { delete w.pair.quoteToken; }, /quote/],
-    ['GeckoTerminal down (HTTP 503)', (w) => { w.status.gt = 503; }, /แท่งเทียน \(GeckoTerminal\)/],
-    ['GeckoTerminal malformed', (w) => { w.gt = { data: { attributes: { ohlcv_list: [[1, 2]] } } }; }, /แท่งเทียน \(GeckoTerminal\)/],
-    ['GeckoTerminal returns no bars', (w) => { w.candles = []; }, /แท่งเทียน/],
-    ['too few bars', (w) => { w.candles = w.candles!.slice(-20); }, /มีแค่ \d+ แท่ง/],
+    ['chart not readable', (w) => { w.candles = null; }, /แท่งเทียน \(กราฟ\): Chart not loaded/],
+    ['chart has no bars', (w) => { w.candles = []; }, /แท่งเทียน/],
+    ['too few bars', (w) => { w.candles = w.candles!.slice(-20); }, /Chart has 20 bars, needs 290/],
     ['pair without pairCreatedAt', (w) => { delete w.pair.pairCreatedAt; }, /อายุ pool/],
     ['pair without txns', (w) => { delete w.pair.txns; }, /ซื้อ\/ขาย/],
     ['pair without market cap / FDV', (w) => { delete w.pair.marketCap; delete w.pair.fdv; }, /Market Cap/],

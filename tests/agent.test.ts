@@ -94,6 +94,23 @@ describe('page agent', () => {
     agent.stop();
   });
 
+  it('"Switch to 15m" sets the timeframe, reading never does; a chart without Volume still gives its bars, marked (v0.8.7)', async () => {
+    const chart = Object.assign(fakeChart(), { setResolution: vi.fn(async () => true) });
+    const agent = setup(chart);
+    expect(await agent.handle({ op: 'export' })).not.toHaveProperty('noVolume');
+    const d = fixture('tv-export-bonk.json');
+    chart.exportData = async () => ({ ...d, schema: d.schema.filter((s: { plotTitle?: string }) => s.plotTitle !== 'Volume') });
+    const r = (await agent.handle({ op: 'export' })) as { noVolume?: boolean; bars: number[][] };
+    expect([r.noVolume, r.bars.length]).toEqual([true, 300]);
+    expect(chart.setResolution).not.toHaveBeenCalled();
+    await agent.handle({ op: 'resolution', to: '15' });
+    expect(chart.setResolution.mock.calls).toEqual([['15']]);
+    agent.stop();
+    const old = setup(fakeChart());
+    await expect(old.handle({ op: 'resolution', to: '15' })).rejects.toThrow('setResolution unavailable');
+    old.stop();
+  });
+
   it('draws locked, unsaved shapes on top and keeps their ids', async () => {
     const chart = fakeChart();
     const agent = setup(chart);

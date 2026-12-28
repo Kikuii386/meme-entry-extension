@@ -140,7 +140,8 @@ export function createAgent(win: Win): Agent {
   async function exportBars(chart: TvChart, timeoutMs = 5000) {
     if (typeof chart.exportData !== 'function') throw new Error('exportData unavailable');
     const d = await withTimeout(chart.exportData({ ...EXPORT_OPTIONS }), timeoutMs);
-    const bars = exportToBars(d);
+    const full = exportToBars(d);
+    const bars = full ?? exportToBars(d, false); // Volume switched off on the chart: the bars are still the price
     if (!bars) throw new Error('exportData columns not found');
     let description: string | undefined;
     try {
@@ -148,7 +149,7 @@ export function createAgent(win: Win): Agent {
     } catch {
       /* optional */
     }
-    return { resolution: String(chart.resolution?.() ?? ''), bars, at: Date.now(), description };
+    return { resolution: String(chart.resolution?.() ?? ''), bars, at: Date.now(), description, ...(full ? {} : { noVolume: true }) };
   }
 
   const sleep = (ms: number) => new Promise<void>((r) => win.setTimeout(r, ms));
@@ -186,6 +187,7 @@ export function createAgent(win: Win): Agent {
       for (;;) {
         try {
           const r = await exportBars(chart, HISTORY.exportMs);
+          if (r.noVolume) throw new Error('no volume'); // the backtest needs it
           if (r.bars.length > count) {
             count = r.bars.length;
             grewAt = Date.now();
@@ -285,6 +287,11 @@ export function createAgent(win: Win): Agent {
     lastSymbol ??= read(found.chart, 'symbol');
     lastRes ??= read(found.chart, 'resolution');
     if (req.op === 'export') return exportBars(found.chart);
+    if (req.op === 'resolution') {
+      if (typeof found.chart.setResolution !== 'function') throw new Error('setResolution unavailable');
+      void found.chart.setResolution(req.to);
+      return {};
+    }
     if (req.op === 'history') return history(found.chart); // `found` is looked up fresh for every request
     if (req.op === 'sync') return sync(found.chart, Array.isArray(req.shapes) ? req.shapes.filter((x) => x && typeof x.key === 'string') : []);
     throw new Error('unknown op');

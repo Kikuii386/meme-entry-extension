@@ -3,6 +3,7 @@
 // at once ("Loading…"), shows what is known while the candles are on their way, and a failed refresh keeps the last card,
 // lines and arrows of the pair with "Data from hh:mm" — whose price Sold / Closed never record.
 import type { FullResult } from '../src/background/analyze';
+import { NOT_LOADED } from '../src/core/chartData';
 import { installChromeMock } from './chromeMock';
 import { analyze, liveCandles, PAIR, world } from './world';
 
@@ -134,8 +135,8 @@ describe('hidden tabs', () => {
 });
 
 describe('the card appears at once', () => {
-  it('Loading… → what is known, "Candles waiting" (GeckoTerminal paused by a 429) → complete', async () => {
-    h.bars = null; // the chart cannot be read: candles from GeckoTerminal
+  it('Loading… → what is known, "Candles waiting" → after 15 s the reason (v0.8.7) → complete when the answer comes', async () => {
+    h.bars = null;
     let quick!: () => void, full!: () => void;
     answer = (m) => new Promise((r) => { if (m.quick) quick = () => r({ ...good, chart: null, exit: null, waiting: true }); else full = () => r(good); });
     await tab(PAIR);
@@ -146,8 +147,11 @@ describe('the card appears at once', () => {
     await tick();
     expect(text()).toContain('Candleswaiting');
     expect(text()).toContain('SafetyPassed');
-    await tick(70_000); // the queue's 429 pause
+    await tick(14_800);
     expect(text()).toContain('Candleswaiting');
+    await tick(200);
+    expect(text()).toContain('Dexscreener not answeringRetry');
+    expect(text()).not.toMatch(/Loading|waiting/);
     full();
     await tick();
     expect(text()).toContain('Drop 15m');
@@ -168,7 +172,7 @@ describe('a failed refresh', () => {
   const drawOps = () => h.ops.filter((o) => o.op === 'clear' || o.op === 'sync');
   it.each([
     ['the background fails', async (): Promise<unknown> => { throw new Error('HTTP 500'); }],
-    ['no candles (429)', async (): Promise<unknown> => ({ ...held(good), chart: null, exit: null, chartScale: null, candleSource: null, candleError: 'HTTP 429' })],
+    ['the chart is not readable', async (): Promise<unknown> => ({ ...held(good), chartScale: null, issue: NOT_LOADED, stored: true, from: NOW })], // what withLastKnown answers (v0.8.7)
   ])('%s: card, lines and arrows stay, "Data from 08:52"; Sold and Closed are refused', async (_n, fail) => {
     answer = async (m) => (m.type === 'analyze:full' ? held(good) : null);
     await tab(PAIR);
@@ -179,10 +183,11 @@ describe('a failed refresh', () => {
     h.ops.length = 0;
     h.bars = null;
     answer = async (m) => (m.type === 'analyze:full' ? fail() : null);
-    await tick(61_000);
+    await tick(65_000);
     expect(text().startsWith(before.slice(0, before.indexOf('Sold 10%')))).toBe(true);
     expect(text()).toContain('Data from 08:52');
-    expect(host()!.shadowRoot!.querySelector('td.wait')?.textContent).toBe('Data from 08:52');
+    expect(host()!.shadowRoot!.querySelector('tr:last-child td.wait')?.textContent).toBe('Data from 08:52');
+    expect(button('Retry')).toBeTruthy();
     expect(drawOps().some((o) => o.op === 'clear')).toBe(false);
     for (const o of drawOps()) expect(JSON.stringify(o.shapes)).toBe(shapes);
     sent = [];
@@ -205,7 +210,7 @@ describe('a failed refresh', () => {
     const sold = { ...held(good) };
     sold.trade = { ...sold.trade!, sold: [{ t: NOW, px: 0.002 }] };
     h.bars = null;
-    answer = async (m) => (m.type === 'analyze:full' ? { ...sold, chart: null, exit: null, chartScale: null, candleError: 'HTTP 429' } : null);
+    answer = async (m) => (m.type === 'analyze:full' ? { ...sold, chart: null, exit: null, chartScale: null, issue: NOT_LOADED, stored: true, from: NOW, scan: { price: 0.002 } } : null);
     await chrome.storage.sync.set({ 'trade:u1': sold.trade });
     await tick();
     expect(text()).toContain('Sold 1/10');

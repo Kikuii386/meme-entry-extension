@@ -1,5 +1,5 @@
 // Candles read from the Dexscreener chart (TradingView exportData): mapping, unit check, aggregation,
-// and the fallback to GeckoTerminal whenever the chart's data can't be trusted.
+// and the reason whenever the chart's data can't be used.
 import { exportToBars } from '../src/content/anchors';
 import {
   aggregate, candlesFromChart, detectScale, parseChartPayload, resolutionSec, tfFromResolution, type ChartPayload,
@@ -18,9 +18,10 @@ describe('exportData → bars', () => {
     expect(bars.every((b) => b.length === 6 && b.every(Number.isFinite))).toBe(true);
   });
 
-  it('a missing column → null (the caller falls back to GeckoTerminal)', () => {
+  it('a missing column → null; without Volume the bars are still the price when asked so (v0.8.7)', () => {
     const noVol = { ...bonk, schema: bonk.schema.filter((s: { plotTitle?: string }) => s.plotTitle !== 'Volume') };
     expect(exportToBars(noVol)).toBeNull();
+    expect(exportToBars(noVol, false)![0]).toEqual([...bonk.data[0].slice(0, 5), 0]);
   });
 
   it('the payload from the page is validated', () => {
@@ -83,7 +84,7 @@ describe('aggregation', () => {
 describe('candlesFromChart', () => {
   it('uses the chart as it is when the TF matches, converted to USD price', () => {
     const r = candlesFromChart(bonkPayload(), bonk.pair, '15m');
-    if (!('candles' in r)) throw new Error(r.error);
+    if (!('candles' in r)) throw new Error(r.issue.text);
     expect(r.scale.unit).toBe('mcap-usd');
     expect(r.candles).toHaveLength(300);
     expect(r.candles[299].c).toBeCloseTo(Number(bonk.pair.priceUsd), 7);
@@ -93,18 +94,28 @@ describe('candlesFromChart', () => {
     // each 15m bar as three 5m bars
     const bars5 = p.bars.flatMap(([t, o, h, l, c, v]) => [[t, o, h, l, o, v / 3], [t + 300, o, h, l, c, v / 3], [t + 600, c, c, c, c, v / 3]]);
     const r = candlesFromChart({ ...p, resolution: '5', bars: bars5 }, bonk.pair, '15m');
-    if (!('candles' in r)) throw new Error(r.error);
+    if (!('candles' in r)) throw new Error(r.issue.text);
     expect(r.candles).toHaveLength(300);
     expect(r.candles.every((c) => c.t % 900 === 0)).toBe(true);
     expect(r.fromTf).toBe('5');
   });
   it('refuses a coarser chart, too few bars, or an unknown unit', () => {
-    // v0.3 spec §4: a chart coarser than 15m → GeckoTerminal; the expanded view says "Chart TF 1h"
-    expect(candlesFromChart({ ...bonkPayload(), resolution: '60' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 1h' });
-    expect(candlesFromChart({ ...bonkPayload(), resolution: '240' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 4h' });
-    expect(candlesFromChart({ ...bonkPayload(), resolution: '1D' }, bonk.pair, '15m')).toEqual({ error: 'Chart TF 1D' });
-    expect(candlesFromChart({ ...bonkPayload(), bars: bonkPayload().bars.slice(-40) }, bonk.pair, '15m')).toEqual({ error: 'Chart 40 bars' });
-    expect(candlesFromChart(bonkPayload(), { ...bonk.pair, marketCap: 1, fdv: 1 }, '15m')).toEqual({ error: 'Chart unit unknown' });
+    const issue = (p: Partial<ChartPayload>, pair = bonk.pair) => {
+      const r = candlesFromChart({ ...bonkPayload(), ...p }, pair, '15m');
+      return 'issue' in r ? [r.issue.text, r.issue.act] : null;
+    };
+    expect(issue({ resolution: '60' })).toEqual(['Chart is on 1h', 'switch15']);
+    expect(issue({ resolution: '10' })).toEqual(['Chart is on 10m', 'switch15']); // does not divide 15m
+    expect(issue({ resolution: '1D', noVolume: true })).toEqual(['Chart is on D', 'switch15']);
+    expect(issue({ resolution: '1W' })).toEqual(['Chart is on W', 'switch15']);
+    expect(issue({ bars: bonkPayload().bars.slice(-120) })).toEqual(['Chart has 120 bars, needs 290', undefined]);
+    // 300 bars of 5m are 100 of 15m; a pool with few trades has fewer bars, the empty ones count
+    const five = bonkPayload().bars.map((b, i) => [900 * 2_000_000 + i * 300, ...b.slice(1)]);
+    expect(issue({ resolution: '5', bars: five })).toEqual(['Chart has 100 bars, needs 290', 'switch15']);
+    expect(issue({ bars: bonkPayload().bars.filter((_, i) => i === 0 || i % 3 === 2) })).toBeNull();
+    expect(issue({ noVolume: true })).toEqual(['Turn on Volume', undefined]);
+    expect(issue({ bars: [] })).toEqual(['Chart not loaded', 'retry']);
+    expect(issue({}, { ...bonk.pair, marketCap: 1, fdv: 1 })).toEqual(['Chart unit unknown', 'retry']);
   });
 });
 
@@ -139,13 +150,12 @@ describe('analysis with chart candles (background)', () => {
     expect(r.verdict.cls).toBe('go');
   });
 
-  it('chart candles in an unknown unit → GeckoTerminal, and the reason is kept', async () => {
+  it('chart candles in an unknown unit → the reason, no verdict, and still no GeckoTerminal call (v0.8.7)', async () => {
     const w = world();
     const { bars, resolution, at } = chartOf(w, 1234.5);
     const { r, calls } = await analyze(w, { resolution, bars, at });
-    expect(r.candleSource).toBe('geckoterminal');
-    expect(r.chartNote).toBe('Chart unit unknown');
-    expect(r.chartScale).toBeNull();
-    expect(calls.some((u) => u.includes('geckoterminal'))).toBe(true);
+    expect(r).toMatchObject({ candleSource: null, chart: null, chartScale: null, issue: { text: 'Chart unit unknown' } });
+    expect(r.verdict.cls).not.toBe('go');
+    expect(calls.some((u) => u.includes('geckoterminal'))).toBe(false);
   });
 });

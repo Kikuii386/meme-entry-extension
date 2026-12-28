@@ -46,6 +46,7 @@ export const CHART_METHODS = {
   onInterval: 'onIntervalChanged',
   getRange: 'getVisibleRange',
   setRange: 'setVisibleRange',
+  setResolution: 'setResolution',
 } as const;
 
 /** exportData options: bar time + the main series' OHLC (+ the Volume study the chart shows). */
@@ -82,6 +83,8 @@ export interface TvChart {
   exportData?(opts: Record<string, unknown>): Promise<{ schema: { type?: string; plotTitle?: string; sourceType?: string }[]; data: ArrayLike<number>[] }>;
   symbol?(): string;
   resolution?(): string;
+  /** change the timeframe — only on the card's "Switch to 15m" click */
+  setResolution?(res: string): Promise<unknown> | void;
   symbolExt?(): { description?: string } | null;
   /** the visible time range, unix seconds (the backtest's history read saves and restores it) */
   getVisibleRange?(): { from: number; to: number };
@@ -117,17 +120,17 @@ export function findChartApi(win: unknown): { chart: TvChart; via: string } | nu
   return null;
 }
 
-/** Map exportData's columns to [t, o, h, l, c, v] rows. null if a column is missing. */
-export function exportToBars(d: { schema: { type?: string; plotTitle?: string; sourceType?: string }[]; data: ArrayLike<number>[] }): number[][] | null {
+/** Map exportData's columns to [t, o, h, l, c, v] rows. null if a column is missing; `volume: false` = without that column, v = 0. */
+export function exportToBars(d: { schema: { type?: string; plotTitle?: string; sourceType?: string }[]; data: ArrayLike<number>[] }, volume = true): number[][] | null {
   const sc = d.schema;
   const time = sc.findIndex((x) => x.type === 'time');
   const series = (t: string) => sc.findIndex((x) => x.sourceType === 'series' && x.plotTitle === t);
   const o = series(EXPORT_PLOTS.open), h = series(EXPORT_PLOTS.high), l = series(EXPORT_PLOTS.low), c = series(EXPORT_PLOTS.close);
   const v = sc.findIndex((x) => x.sourceType === 'study' && EXPORT_PLOTS.volume.test(x.plotTitle ?? ''));
-  if ([time, o, h, l, c, v].some((i) => i < 0)) return null;
+  if ([time, o, h, l, c, ...(volume ? [v] : [])].some((i) => i < 0)) return null;
   const out: number[][] = [];
   for (const r of d.data) {
-    const row = [r[time], r[o], r[h], r[l], r[c], r[v]].map(Number);
+    const row = [r[time], r[o], r[h], r[l], r[c], volume ? r[v] : 0].map(Number);
     if (row.every(Number.isFinite)) out.push(row);
   }
   return out;

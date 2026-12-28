@@ -4,7 +4,7 @@
 import { TOGGLE_ROWS } from '../../content/overlay';
 import { costPct, STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
-import { browserName, cycleLine, diagText, netLine, shareLine } from '../../shared/diag';
+import { browserName, cycleLine, diagText, netLine, shareLine, slowText } from '../../shared/diag';
 import { h, setAttr, type Child } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import { LIMITATIONS } from '../../core/safety';
@@ -305,7 +305,7 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
   const update = () => {
     const d = S.diag;
     copy.disabled = !d;
-    clear.disabled = !d?.errors.length;
+    clear.disabled = !d?.errors.length && !d?.slow?.length;
     text(msg, S.diagMsg);
     info.replaceChildren(...[
       h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
@@ -315,6 +315,7 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
       d ? h('p', { class: 'note' }, netLine(d.net)) : null,
       d?.telegram ? h('p', { class: 'note' }, `Telegram ${d.telegram.ready ? 'set' : 'not set'}  from this computer ${d.telegram.sendFromHere ? 'On' : 'Off'}${d.telegram.status.lastError ? `  last error ${d.telegram.status.lastError}` : ''}`) : null,
       d?.backup ? h('p', { class: 'note' }, `Backup ${d.backup.set ? 'set' : 'not set'}  last ok ${d.backup.lastOkAt ? new Date(d.backup.lastOkAt).toLocaleString('en-GB') : 'never'}${d.backup.lastError ? `  last error ${d.backup.lastError}` : ''}`) : null,
+      ...(d?.slow ?? []).map((s) => h('p', { class: 'note' }, `slow load ${new Date(s.at).toLocaleString('en-GB')}  ${slowText(s)}`)),
     ].filter((x): x is HTMLParagraphElement => !!x));
     log.replaceChildren(...(d?.errors ?? []).map((e) =>
       h('div', { class: 'log-e' }, h('span', { class: 'muted num' }, new Date(e.last).toLocaleString('en-GB')), h('span', null, `${e.source}  ${e.message}${e.count > 1 ? `  ×${e.count}` : ''}`))));

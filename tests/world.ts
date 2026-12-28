@@ -53,7 +53,14 @@ export function serve(w: World) {
   return calls;
 }
 
-export async function analyze(w: World, chart?: unknown, held: UserTrade | null = null): Promise<{ r: FullResult; calls: string[] }> {
+/** the world's candles as the 15m chart of the page, in USD (the pair's price follows them); null candles = no chart */
+export function chartOf(w: World, over: Record<string, unknown> = {}): unknown {
+  if (!w.candles) return undefined;
+  if (w.candles.length && w.pair.priceUsd !== 'NaN') w.pair.priceUsd = String(w.candles[w.candles.length - 1].c);
+  return { resolution: '15', at: Date.now(), bars: w.candles.map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]), ...over };
+}
+
+export async function analyze(w: World, chart: unknown = chartOf(w), held: UserTrade | null = null): Promise<{ r: FullResult; calls: string[] }> {
   installChromeMock();
   const calls = serve(w);
   const { runFull } = await import('../src/background/analyze');

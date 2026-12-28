@@ -37,7 +37,7 @@ const session = () => chrome.storage.session as chrome.storage.StorageArea | und
 let chain: Promise<unknown> = Promise.resolve();
 /** keep an analysis for later; one that lacks its candles never replaces a complete one */
 export function remember(r: FullResult, now = Date.now()): Promise<void> {
-  if (r.candleError || r.checking) return Promise.resolve();
+  if (r.issue || r.checking) return Promise.resolve();
   const run = chain.then(async () => {
     const area = session();
     if (!area) return;
@@ -127,6 +127,25 @@ export async function storedCard(ref: PairRef): Promise<StoredCard | null> {
       waiting: true, ...(fresh ? {} : { checking: true }), ...(scan ? { scan } : {}), ...now,
     },
   };
+}
+
+/**
+ * The chart cannot be read (v0.8.7): a held / watched coin shows what is known last — the last analysis of this browser or
+ * the last scan, the newer one — with its time. The pair, the filters and the trade stay those of the new answer.
+ */
+export async function withLastKnown(r: FullResult): Promise<FullResult> {
+  if (!r.issue || (!r.trade && !r.watchId)) return r;
+  const { chainId: chain, pairAddress: pair } = r.ctx.pair;
+  const [view, old] = await Promise.all([popupState(), seen({ chain, pair })]);
+  const hold = r.trade ? view.holdings.find((x) => x.trade.id === r.trade!.id)?.state ?? null : null;
+  const w = r.trade ? undefined : view.list.find((x) => x.id === r.watchId);
+  const scan = r.trade ? holdScan(hold) : w && (w.sig === 'entry' || w.sig === 'wait') ? watchScan(w) : null;
+  const scanAt = (r.trade ? hold?.at : w?.checked) ?? 0;
+  if (old?.r.chart && (!scan || old.at >= scanAt)) {
+    const same = JSON.stringify(old.r.trade) === JSON.stringify(r.trade); // a press since then: the old rule result is void
+    return { ...r, chart: old.r.chart, exit: same ? old.r.exit : null, candleSource: old.r.candleSource, asOf: { ...r.asOf, candles: old.r.asOf.candles }, stored: true, from: old.at };
+  }
+  return scan ? { ...r, scan, stored: true, from: scanAt || null } : r;
 }
 
 // ---------- hidden tabs ----------

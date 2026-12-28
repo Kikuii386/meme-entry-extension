@@ -3,7 +3,7 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
-import { chartPriceNow, parseChartPayload } from '../core/chartData';
+import { chartPriceNow, chartTf, DEX_SILENT, parseChartPayload, type ChartIssue } from '../core/chartData';
 import { HELD_TEXT, toHeld } from '../shared/trades';
 import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
@@ -13,7 +13,7 @@ import {
   chartMarks, DEFAULT_TOGGLES, scaleHeld, normalizeToggles, TOGGLES_KEY,
   type ArrowToggles,
 } from './arrows';
-import { chartShapes, errorModel, keepLast, loadingModel, pressNote, tableModel, type Action, type State } from './model';
+import { chartShapes, errorModel, loadingModel, pressNote, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -26,7 +26,15 @@ import { HOST_TAG, Overlay } from './overlay';
 //    reloaded (context gone) tears itself down
 
 const REFRESH_MS = 60_000;
-/** a Sold / Closed press waits this long for a price of now (v0.8.5) */
+/** "Loading…" stays at most this long, then what is known or the reason (v0.8.7) */
+const LOADING_MAX_MS = 15_000;
+/** a refresh waits this long for a chart that does not answer (the card stays as it is meanwhile) */
+const REFRESH_CHART_MS = 3_000;
+/** a load of this long or more is noted in Diagnostics */
+const SLOW_MS = 10_000;
+/** while the chart cannot be read: look again this often */
+const CHART_POLL_MS = 2_000;
+/** a Sold / Closed press, or the Entered box, waits this long for a price of now (v0.8.5) */
 const PRESS_PRICE_MS = 3_000;
 const NOTE_MS = 60_000;
 
@@ -51,13 +59,16 @@ let loading = false;
 let reloadAfter = false;
 let settings: Settings = normalizeSettings(undefined);
 /** the chart's last export (its own bars, in its unit) — signal arrows and press times use these */
-let lastPayload: { resolution: string; bars: number[][] } | null = null;
+let lastPayload: { resolution: string; bars: number[][]; noVolume?: boolean } | null = null;
+/** what the last load read from the chart (readable or not): something else there = load again */
+let lastRead = '';
+let limit: ReturnType<typeof setTimeout> | undefined;
 /** Entry signals / Sell signals / Closed trades switches (chrome.storage.sync, all coins) */
 let toggles: ArrowToggles = DEFAULT_TOGGLES;
 const logged = new Set<string>();
 
 const bridge = new PageBridge();
-const overlay = new Overlay({ onAction: (a, v, soldT) => void act(a, v, soldT), onToggle: (k) => void toggle(k) });
+const overlay = new Overlay({ onAction: (a, v, soldT) => void act(a, v, soldT), onEnter: enterPrice, onToggle: (k) => void toggle(k) });
 
 function logOnce(key: string, message: string): void {
   if (logged.has(key)) return;
@@ -73,6 +84,7 @@ function stop(): void {
   if (stopped) return;
   stopped = true;
   timers.forEach(clearInterval);
+  clearTimeout(limit);
   window.removeEventListener('popstate', checkUrl);
   overlay.destroy();
   document.removeEventListener('visibilitychange', onVisible);
@@ -89,7 +101,7 @@ async function readChart(my: number, deadline: number): Promise<{ anchor: HTMLIF
     if (my === seq && anchor && overlay.state.anchor !== anchor) overlay.set({ anchor }); // the card moves into the chart as soon as there is one
     if (anchor) {
       try {
-        const payload = await bridge.call<{ bars?: unknown[] }>({ op: 'export' }, 5000);
+        const payload = await bridge.call<{ bars?: unknown[] }>({ op: 'export' }, Math.min(5000, Math.max(1500, deadline - Date.now())));
         // right after a symbol / interval change the chart can still be empty — keep trying
         if (Array.isArray(payload?.bars) && payload.bars.length > 0) return { anchor, payload };
       } catch {
@@ -134,9 +146,10 @@ async function draw(full: FullResult, state: State): Promise<void> {
   const f = full.chartScale?.factor;
   const t = full.trade;
   const held = t && f && f > 0 ? { trade: scaleHeld(toHeld(t), f), stopFrac: full.stopFrac } : null;
-  const arrows = chartMarks(lastPayload, toggles, held);
+  const arrows = chartMarks(lastPayload?.noVolume ? null : lastPayload, toggles, held);
+  // what was known earlier (v0.8.7) draws only the user's own trade, never a Buy below / Buy now
   const shapes = [
-    ...chartShapes(full, state, settings.overlay, { barTimes, showClosed: toggles.closed, closedHere: full.closedHere }),
+    ...chartShapes(full, full.stored && state !== 'holding' ? 'incomplete' : state, settings.overlay, { barTimes, showClosed: toggles.closed, closedHere: full.closedHere }),
     ...arrows,
   ];
   try {
@@ -172,14 +185,51 @@ function place(my: number, q: FullResult, at: number, from: number | null = null
 /** the tab is shown again: load what it missed, or refresh data older than a minute (v0.8.4) */
 function onVisible(): void {
   if (stopped || !visible() || !current || loading) return;
-  if (dirty || Date.now() - loadedAt > REFRESH_MS) void load(current);
+  if (dirty || Date.now() - loadedAt > REFRESH_MS) void load(current, { chartWaitMs: REFRESH_CHART_MS });
+}
+
+/** what an export says about the chart: timeframe, Volume, how many bars from when */
+function readOf(p: unknown): { sig: string; tf: string | null; bars: number } {
+  const x = p as { resolution?: unknown; bars?: unknown[][]; noVolume?: boolean } | undefined;
+  if (!x || !Array.isArray(x.bars) || !x.bars.length) return { sig: '', tf: null, bars: 0 };
+  const res = String(x.resolution);
+  return { sig: [res, !!x.noVolume, x.bars.length, x.bars[0]?.[0]].join('|'), tf: chartTf(res), bars: x.bars.length };
+}
+
+/** 15 s after a card appeared without its complete answer: what is known, and that Dexscreener is what is missing */
+function giveUp(ref: PairRef): void {
+  if (stopped || level === 4 || !sameRef(ref, carded)) return;
+  const known = overlay.state.full;
+  const full = known && { ...known, issue: DEX_SILENT };
+  overlay.set({ full, model: full ? tableModel(full) : errorModel() });
+}
+
+const dexIssue = (e: unknown): ChartIssue =>
+  (/ไม่พบเหรียญนี้/.test(String(e)) ? { ...DEX_SILENT, text: 'Pair not found on Dexscreener' } : DEX_SILENT);
+
+let polling = false;
+/** The chart could not be read: once it can, or shows something else (Volume on, more bars), the card follows by itself. */
+async function pollChart(): Promise<void> {
+  const issue = overlay.state.full?.issue;
+  if (stopped || polling || loading || !current || !visible() || !issue || issue.kind === 'dex') return;
+  const ref = current;
+  polling = true;
+  try {
+    const { sig } = readOf(await bridge.call({ op: 'export' }, 1500));
+    if (sig && sig !== lastRead && sameRef(ref, current) && !loading) void load(ref);
+  } catch {
+    /* still not there */
+  } finally {
+    polling = false;
+  }
 }
 
 /**
  * Analyse the pair and show it. A hidden tab only asks for the Dexscreener part to be read ahead, once (v0.8.6); it loads
  * when it is shown. A new pair's card appears at once: what is stored ("Data from 13:50", no request), then the first
- * Dexscreener answer ("Safety checking"), the filters, and the complete analysis — it never waits for GeckoTerminal.
- * A refresh that fails keeps the last card, lines and arrows, marked "Data from 08:52" (v0.8.4).
+ * Dexscreener answer ("Safety checking"), the filters, and the complete analysis on the chart's own candles. GeckoTerminal
+ * is never asked (v0.8.7): a chart that cannot be read is a reason on the card (`issue`), at the latest after 15 s.
+ * A refresh Dexscreener does not answer keeps the last card, lines and arrows, marked "Data from 08:52" (v0.8.4).
  */
 async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<void> {
   const my = ++seq;
@@ -190,6 +240,9 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     level = 0;
     loadedAt = 0;
     lastPayload = null;
+    lastRead = '';
+    clearTimeout(limit);
+    limit = undefined;
     const anchor = findChartFrame(document)?.el ?? null;
     overlay.set({
       model: visible() ? loadingModel() : null, full: null, expanded: false, drawIssue: null, backtest: null, note: null, editing: null, dataFrom: null,
@@ -208,6 +261,15 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   dirty = false;
   loading = true;
   if (!overlay.state.model) overlay.set({ model: loadingModel() });
+  if (level < 4) limit ??= setTimeout(() => giveUp(ref), LOADING_MAX_MS);
+  const t0 = Date.now();
+  let chartMs = 0;
+  let read = readOf(undefined);
+  const noteSlow = () => {
+    const ms = Date.now() - t0;
+    if (ms < SLOW_MS) return;
+    void send({ type: 'diag:slow', load: { at: Date.now(), step: chartMs * 2 >= ms ? 'chart' : 'dexscreener', ms, tf: read.tf, bars: read.bars } }).catch(() => undefined);
+  };
   // what stays when this load fails: a complete card, or stored data
   const keep = () => (level === 4 || overlay.state.full?.stored ? overlay.state.full : null);
   const markOld = () => overlay.set({ dataFrom: overlay.state.dataFrom ?? (loadedAt || null) });
@@ -225,10 +287,13 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     // first load of a pair: wait up to ~10 s for the chart; refreshes don't wait
     const { anchor, payload } = await readChart(my, Date.now() + (sameRef(ref, shown) ? (opts.chartWaitMs ?? 0) : FIND_TIMEOUT_MS));
     if (my !== seq) return;
-    const p = payload as { resolution?: unknown; bars?: unknown } | undefined;
+    chartMs = Date.now() - t0;
+    read = readOf(payload);
+    lastRead = read.sig;
+    const p = payload as { resolution?: unknown; bars?: unknown; noVolume?: boolean } | undefined;
     overlay.set({ anchor });
     if (!anchor) logOnce('chart-not-found', 'chart iframe not found — showing the badge');
-    else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available — candles from GeckoTerminal');
+    else if (payload === undefined) logOnce('chart-api-not-found', 'chart API / exportData not available');
     // the filters are slow: the chart's own candles meanwhile, an Entry only as "Checking safety"
     if (level < 4 && payload !== undefined && !filters) {
       void send({ type: 'analyze:full', ref, chart: payload, quick: 'pair' }).then((q) => place(my, q, q.chart ? 3 : 1), () => undefined);
@@ -236,27 +301,28 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
     const full = await send({ type: 'analyze:full', ref, chart: payload });
     if (my !== seq) return;
     shown = ref;
-    const kept = keepLast(keep(), full);
-    if (kept) {
-      overlay.set({ model: tableModel(kept), full: kept });
-      markOld();
-      if (!kept.stored) await draw(kept, tableModel(kept).state); // from the chart's last bars
-      return;
-    }
-    lastPayload = typeof p?.resolution === 'string' && Array.isArray(p.bars) ? { resolution: p.resolution, bars: p.bars as number[][] } : null;
+    noteSlow();
+    if (typeof p?.resolution === 'string' && Array.isArray(p.bars)) lastPayload = { resolution: p.resolution, bars: p.bars as number[][], noVolume: p.noVolume };
+    // not readable just now: a held trade's lines stay as they are, on the last bars and unit
+    else if (full.trade) full.chartScale ??= overlay.state.full?.chartScale ?? null;
     const model = tableModel(full);
     loadedAt = Date.now();
     level = 4;
-    overlay.set({ model, full, dataFrom: null });
+    overlay.set({ model, full, dataFrom: full.from ?? null });
     await draw(full, model.state);
   } catch (e) {
     if (!contextAlive()) return stop();
     if (my === seq) {
       shown = ref;
-      if (keep()) markOld();
-      else {
+      noteSlow();
+      const kept = keep();
+      if (kept) {
+        const full = { ...kept, issue: dexIssue(e) };
+        overlay.set({ full, model: tableModel(full) });
+        markOld();
+      } else {
         level = 0;
-        overlay.set({ model: errorModel(), full: null, note: null });
+        overlay.set({ model: errorModel(dexIssue(e)), full: null, note: null });
         clearOurs();
       }
       reportError('content: load', e);
@@ -264,7 +330,7 @@ async function load(ref: PairRef, opts: { chartWaitMs?: number } = {}): Promise<
   } finally {
     if (my === seq) {
       loading = false;
-      if (reloadAfter && current) setTimeout(() => current && void load(current, { chartWaitMs: 3000 }), 800);
+      if (reloadAfter && current) setTimeout(() => current && void load(current, { chartWaitMs: REFRESH_CHART_MS }), 800);
     }
   }
 }
@@ -301,7 +367,7 @@ function onHistory(req: HistoryRequest, reply: (r: HistoryResult) => void): void
 
 const ACTION_FAILED: Record<Action, string> = {
   watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed', closeDrop: 'Closed failed',
-  edit: 'Edit failed', editSold: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
+  edit: 'Edit failed', editSold: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed', switch15: 'Switch failed', retry: 'Retry failed',
 };
 
 /** a note goes away by itself: it is about the press just made */
@@ -315,7 +381,7 @@ function note(text: string | null): void {
 const within = <T>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p.catch(() => null), sleep(Math.max(0, ms)).then(() => null)]);
 
 /**
- * The price a Sold / Closed press records (v0.8.5; owner: USELESS sold at MC $82M was recorded as $77.25M from the
+ * The price a Sold / Closed press records, and the Entered box offers (v0.8.5; owner: USELESS sold at MC $82M was recorded as $77.25M from the
  * card's last analysis): the chart's forming bar, else the pair read from Dexscreener now. Both are asked at once.
  * Nothing within 3 s → null, no press. Never the cached analysis.
  */
@@ -333,6 +399,12 @@ async function pressPrice(ref: PairRef, full: FullResult): Promise<number | null
     }
   }
   return within(dex, end - Date.now());
+}
+/** the Entered box is open: the price of now for it, or null */
+async function enterPrice(): Promise<number | null> {
+  const ref = current, full = overlay.state.full;
+  const px = ref && full ? await pressPrice(ref, full) : null;
+  return sameRef(ref, current) ? px : null;
 }
 /** one Sold / Closed at a time: a second click while the price is being read is not a second sale */
 let pressing = false;
@@ -352,6 +424,16 @@ async function act(a: Action, value?: number, soldT?: number): Promise<void> {
   note(null);
   try {
     const id = full?.trade?.id;
+    if (a === 'switch15') {
+      await bridge.call({ op: 'resolution', to: '15' }); // the chart says when it changed (onChartChanged), pollChart else
+      return;
+    }
+    if (a === 'retry') {
+      note('Retrying');
+      await load(ref, { chartWaitMs: FIND_TIMEOUT_MS });
+      if (sameRef(ref, current)) note(null);
+      return;
+    }
     if (a === 'watch') {
       const r = await send({ type: 'wl:add', ref });
       note(r.kind === 'full' ? 'Watchlist full' : r.kind === 'held' ? HELD_TEXT : null);
@@ -390,7 +472,13 @@ async function act(a: Action, value?: number, soldT?: number): Promise<void> {
   } finally {
     if (press) pressing = false;
   }
-  if (sameRef(ref, current)) await load(ref);
+  if (sameRef(ref, current)) await reload(ref);
+}
+
+/** the trade or Watching changed: an unfinished card starts over, so what is stored (the new trade) shows at once (v0.8.7) */
+function reload(ref: PairRef): Promise<void> {
+  if (level < 4) level = 0;
+  return load(ref);
 }
 
 const sameRef = (a: PairRef | null, b: PairRef | null) =>
@@ -441,7 +529,7 @@ async function init(): Promise<void> {
     // chart has its new bars (or right after the running load)
     if (!current) return;
     if (loading) reloadAfter = true;
-    else setTimeout(() => current && void load(current, { chartWaitMs: 3000 }), 800);
+    else setTimeout(() => current && void load(current, { chartWaitMs: REFRESH_CHART_MS }), 800);
   });
   chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
     const m = msg as Partial<HistoryRequest> | null;
@@ -466,12 +554,13 @@ async function init(): Promise<void> {
     }
     if (area === 'sync' && changes.settings) void loadSettings().then(() => current && load(current));
     // a press or Watch / Unwatch on another computer (or the popup): the open card follows
-    // (a running load may wait for GeckoTerminal: start over, its requests are shared)
-    else if (area === 'sync' && current && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void load(current);
+    // (a running load starts over, its requests are shared)
+    else if (area === 'sync' && current && Object.keys(changes).some((k) => /^(trade|w|rc):/.test(k))) void reload(current);
   });
   timers.push(setInterval(() => {
-    if (current && visible() && !loading) void load(current);
+    if (current && visible() && !loading) void load(current, { chartWaitMs: REFRESH_CHART_MS });
   }, REFRESH_MS));
+  timers.push(setInterval(() => void pollChart(), CHART_POLL_MS));
   document.addEventListener('visibilitychange', onVisible);
 }
 
