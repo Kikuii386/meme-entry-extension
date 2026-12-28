@@ -25,6 +25,8 @@ export interface HoldState {
   /** last price (USD) */
   price: number;
   at: number;
+  /** the pool could not be read by the last scan (v0.8.2) */
+  unreadable?: boolean;
 }
 
 /** everything the popup shows */

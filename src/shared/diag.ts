@@ -1,3 +1,5 @@
+import type { CycleStats } from './watch';
+
 // Shared shapes for the local error log and the diagnostics copy (popup).
 
 export const ERROR_LOG_MAX = 100;
@@ -39,6 +41,14 @@ export function browserName(ua: string): Browser {
   return 'other';
 }
 
+/** the last scan cycle (v0.8.2): how long it took and the requests it made, by kind */
+function cycleLine(meta: unknown): string {
+  const c = (meta as { lastCycle?: CycleStats | null } | null)?.lastCycle;
+  if (!c) return 'last cycle: -';
+  const r = c.requests;
+  return `last cycle: ${Math.round(c.ms / 1000)} s · held ${c.held} · watched ${c.watched} · requests: candles ${r.candles} (full ${r.candlesFull}), pairs ${r.pairs}, tokens ${r.tokens}`;
+}
+
 /** Plain-text diagnostics the user can paste into a chat/issue. Contains no wallet or personal data. */
 export function diagText(d: DiagInfo, now = Date.now()): string {
   const iso = (t: number) => new Date(t).toISOString();
@@ -49,6 +59,7 @@ export function diagText(d: DiagInfo, now = Date.now()): string {
     `settings: ${JSON.stringify(d.settings)}`,
     `watchlist: ${d.watchlist.count} (${Object.entries(d.watchlist.byChain).map(([c, n]) => `${c} ${n}`).join(', ') || '-'}) · ❌ ${d.watchlist.unsafe}`,
     `meta: ${JSON.stringify(d.meta)}`,
+    cycleLine(d.meta),
     `queues: ${Object.entries(d.queues).map(([k, q]) => `${k} pending=${q.pending} wait=${q.waitMs}ms`).join(' · ')} · cache=${d.cacheEntries}`,
     `telegram: ${d.telegram ? `ready=${d.telegram.ready} fromHere=${d.telegram.sendFromHere} lastOk=${d.telegram.status.lastOkAt ? iso(d.telegram.status.lastOkAt) : '-'} lastError=${d.telegram.status.lastError ?? '-'}` : '-'}`,
     `backup: ${d.backup ? `set=${d.backup.set} lastOk=${d.backup.lastOkAt ? iso(d.backup.lastOkAt) : '-'} lastError=${d.backup.lastError ?? '-'}` : '-'}`,

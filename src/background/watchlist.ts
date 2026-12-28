@@ -7,6 +7,7 @@
 //  - price alerts are cleared in the same write that queues the notification
 //  - notification ids are derived from the alert, so a repeat replaces instead of duplicating
 
+import { needsCanonical } from '../core/address';
 import { fmtPrice } from '../core/format';
 import { parseMany, parsePairLinks, type ParsedInput } from '../core/parse';
 import { safetySummary } from '../core/safety';
@@ -22,14 +23,15 @@ import {
 } from '../shared/alertText';
 import { toHeld } from '../shared/trades';
 import { cardAlert, emit, wasSent, type Alert } from './alerts';
-import { openTrades } from './trades';
+import { openTrades, retargetTrade } from './trades';
 import type { DexPair } from '../core/types';
 import type { PairRef } from '../shared/messages';
 import {
-  chartsPerCycle, joinItems, MAX_WL, normalizeItem, normalizeMeta, splitItem, WATCH_PREFIX,
+  chartsPerCycle, joinItems, MAX_WL, normalizeItem, normalizeMeta, planCharts, splitItem, WATCH_PREFIX,
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
-import { fetchCandles, fetchPairs, GT_PAGE } from './api';
+import { lookupCanonical } from './address';
+import { fetchCandles, fetchPairs, GT_PAGE, pruneStoredCandles, requestCounts } from './api';
 import { runSafety } from './analyze';
 import { logError } from './errlog';
 import { errMsg, HttpError } from './http';
@@ -113,6 +115,57 @@ export async function recoverAfterRestart(): Promise<void> {
   if (m.bulk?.pending.length) void processBulk();
   else if (m.bulk?.running) await patchBulk((b) => ({ ...b, running: false, current: '' }));
   await syncAlarm();
+}
+
+// ---------- canonical addresses (v0.8.2) ----------
+
+const isEvmAddr = (a: string) => /^0x/i.test(a);
+
+function retargetWatch(id: string, pair: string): Promise<void> {
+  return mutate((list) => {
+    const w = list.find((x) => x.id === id);
+    if (w) w.pair = pair; // the id stays: nothing keyed by it moves
+  });
+}
+
+/**
+ * Migration (owner, 24 Dec): every stored trade and watched coin on a non-EVM chain whose address is all lower case is
+ * looked up on Dexscreener and gets the canonical pairAddress (ids, presses and history stay). Returns how many changed.
+ */
+export async function repairAddresses(): Promise<number> {
+  let n = 0;
+  for (const t of await openTrades()) {
+    if (!needsCanonical(t.chain, t.pair)) continue;
+    const c = await lookupCanonical(t.chain, t.pair, 'high');
+    if (c && c !== t.pair && (await retargetTrade(t.id, c))) n++;
+  }
+  for (const w of await getList()) {
+    if (!needsCanonical(w.chain, w.pair)) continue;
+    const c = await lookupCanonical(w.chain, w.pair, 'low');
+    if (c && c !== w.pair) {
+      await retargetWatch(w.id, c);
+      n++;
+    }
+  }
+  if (n) void logError('migration', `ที่อยู่ pool ตัวพิมพ์เล็ก → ที่อยู่จริงจาก Dexscreener ${n} รายการ`);
+  return n;
+}
+
+/**
+ * Candles for a stored pool. GeckoTerminal answers 404 for an address it does not know — a lower-cased Solana address
+ * for one: look it up on Dexscreener once, store the canonical address (`fix`) and read again. EVM pools are never
+ * looked up; an address Dexscreener does not change is not read twice.
+ */
+async function readCandles(chainId: string, pair: string, priority: 'high' | 'low', fresh: boolean, fix: (canon: string) => Promise<unknown>) {
+  try {
+    return { ...(await fetchCandles(chainId, pair, '15m', priority, fresh)), pair };
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status !== 404 || isEvmAddr(pair)) throw e;
+    const canon = await lookupCanonical(chainId, pair, priority);
+    if (!canon || canon === pair) throw e;
+    await fix(canon);
+    return { ...(await fetchCandles(chainId, canon, '15m', priority, fresh)), pair: canon };
+  }
 }
 
 // ---------- alarms ----------
@@ -343,6 +396,9 @@ export const clearList = () => mutate((list) => void list.splice(0, list.length)
 
 let scanning = false;
 let scanStartedAt = 0;
+/** the address migration runs at the first scan after a worker start and then at most once an hour */
+const REPAIR_EVERY_MS = 3600_000;
+let lastRepair = 0;
 /** a replaced (stuck) scan must not clear the flag or the status of the one that replaced it */
 let scanGen = 0;
 let running: Promise<void> | null = null;
@@ -362,10 +418,22 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
   try {
     await patchMeta({ scanning: true, scanStartedAt, scanStatus: 'กำลังเช็คไม้ที่ถือ…' });
     const settings = await loadSettings();
+    const t0 = Date.now();
+    const c0 = requestCounts();
+    // what this cycle cost, for Diagnostics (owner, 24 Dec): time and requests by kind
+    const cycle = (held: number, watched: number) => {
+      const c = requestCounts();
+      return { at: Date.now(), ms: Date.now() - t0, held, watched, requests: { candles: c.candles - c0.candles, candlesFull: c.candlesFull - c0.candlesFull, pairs: c.pairs - c0.pairs, tokens: c.tokens - c0.tokens } };
+    };
+    if (Date.now() - lastRepair > REPAIR_EVERY_MS) {
+      lastRepair = Date.now();
+      await repairAddresses().catch((e) => void logError('scan', e, 'repair addresses'));
+      await pruneStoredCandles().catch(() => undefined);
+    }
     const list = await getList();
     const held = await scanHoldings(settings, freshCandles);
     if (!list.length) {
-      if (mine()) await patchMeta({ ...(held ? { lastScan: Date.now() } : {}), scanning: false, scanStatus: '' });
+      if (mine()) await patchMeta({ ...(held ? { lastScan: Date.now(), lastCycle: cycle(held, 0) } : {}), scanning: false, scanStatus: '' });
       return;
     }
     await patchMeta({ scanStatus: 'กำลังดึงราคา…' });
@@ -404,13 +472,13 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
       });
     }
 
-    // 2) chart signals: rotate through eligible coins, limited by the GeckoTerminal budget per cycle
+    // 2) chart signals, limited by the GeckoTerminal budget per cycle (held trades used part of it): Ready to buy every
+    // cycle, then the longest unread — no watched pair waits longer than 15 min while the budget allows (v0.8.2)
     const queue = list.filter((w) => w.setup && w.safe !== 'fail');
-    const meta = await getMeta();
-    // held trades already used part of the GeckoTerminal budget of this cycle
-    const count = Math.min(Math.max(0, chartsPerCycle(settings.scanIntervalMin) - held), queue.length);
+    const plan = planCharts(queue, Math.max(0, chartsPerCycle(settings.scanIntervalMin) - held));
+    const count = plan.length;
     for (let k = 0; k < count; k++) {
-      const w = queue[(meta.chartPtr + k) % queue.length];
+      const w = plan[k];
       await patchMeta({ scanStatus: `เช็คกราฟ ${w.symbol} (${k + 1}/${count})…` });
       const p = pairData.get(`${w.chain}:${w.pair.toLowerCase()}`);
       const res = await checkChart(w, p, settings.stopPct / 100, settings.displayUnit, settings, freshCandles);
@@ -444,7 +512,7 @@ async function runScan(gen: number, freshCandles: boolean): Promise<void> {
     }
     if (mine()) {
       await patchMeta({
-        chartPtr: queue.length ? (meta.chartPtr + count) % queue.length : 0,
+        lastCycle: cycle(held, count),
         lastScan: Date.now(),
         scanning: false,
         scanStatus: '',
@@ -524,10 +592,14 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
   const trades = await openTrades();
   const stopFrac = settings.stopPct / 100;
   const holdState: Record<string, HoldState> = {};
+  const prev = ((await chrome.storage.local.get(KEYS.holdState))[KEYS.holdState] ?? {}) as Record<string, HoldState>;
   let n = 0;
-  for (const t of trades) {
+  for (const t0 of trades) {
+    let t = t0;
     try {
-      const { value, at } = await fetchCandles(t.chain, t.pair, '15m', 'high', fresh);
+      const r = await readCandles(t0.chain, t0.pair, 'high', fresh, (canon) => retargetTrade(t0.id, canon));
+      t = { ...t0, pair: r.pair };
+      const { value, at } = r;
       n++;
       // fewer bars than a full page = the pool's whole history; a full page is a cut window (RSI warm-up)
       const warmup = liveWarmup(value.length < GT_PAGE);
@@ -589,6 +661,8 @@ export async function scanHoldings(settings: Settings, fresh = false): Promise<n
       }
     } catch (e) {
       void logError('scan: holding', e, t.symbol);
+      // the pool cannot be read: the Holding card says so instead of showing "–" (v0.8.2)
+      holdState[t.id] = { pending: null, warn: null, price: prev[t.id]?.price ?? 0, at: Date.now(), unreadable: true };
     }
   }
   await safeSet({ [KEYS.holdState]: holdState });
@@ -615,7 +689,7 @@ export async function checkChart(
   fresh = false,
 ): Promise<ChartCheck> {
   try {
-    const { value: cs, at } = await fetchCandles(w.chain, w.pair, '15m', 'low', fresh);
+    const { value: cs, at } = await readCandles(w.chain, w.pair, 'low', fresh, (canon) => retargetWatch(w.id, canon));
     if (!cs.length) return { status: '❔ ไม่มีแท่งเทียน', hot: false, sig: 'incomplete' };
     const ch = analyzeChart(cs, { dataAt: at / 1000 });
     if (ch.insufficient) return { status: `ข้อมูลไม่พอ (${ch.bars} แท่ง 15m)`, hot: false, sig: 'incomplete' };
