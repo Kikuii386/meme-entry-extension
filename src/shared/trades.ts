@@ -1,5 +1,5 @@
 // The user's own trades (v0.3 spec §5). The extension cannot see real orders: a trade exists because
-// `Entered` was pressed, and changes only by `Sold 1/10`, `Edit entry`, `Undo` and `Closed`.
+// `Entered` was pressed, and changes only by `Sold 1/10`, `Edit entry`, `Edit` of a sale, `Undo` and `Closed`.
 // Pure functions here; storage lives in src/background/trades.ts.
 
 import { netReturn } from '../core/backtest';
@@ -14,7 +14,7 @@ export interface SoldPress {
 }
 
 /** one step back (v0.3 spec §5: Undo = the last press, once) */
-export type UndoStep = { kind: 'entered' } | { kind: 'sold' } | { kind: 'edit'; entry: number };
+export type UndoStep = { kind: 'entered' } | { kind: 'sold' } | { kind: 'edit'; entry: number } | { kind: 'editSold'; t: number; px: number };
 
 export interface UserTrade {
   /** uuid made at `Entered` (de-duplicates across computers) */
@@ -133,6 +133,7 @@ function normUndo(v: unknown): UndoStep | null {
   if (!r) return null;
   if (r.kind === 'entered' || r.kind === 'sold') return { kind: r.kind };
   if (r.kind === 'edit' && pos(r.entry)) return { kind: 'edit', entry: pos(r.entry)! };
+  if (r.kind === 'editSold' && pos(r.t) && pos(r.px)) return { kind: 'editSold', t: pos(r.t)!, px: pos(r.px)! };
   return null;
 }
 
@@ -181,12 +182,22 @@ export function pressEdit(t: UserTrade, entry: number): PressResult {
   return { trade: { ...t, entry, undo: { kind: 'edit', entry: t.entry } } };
 }
 
+/** the price of one Sold press corrected (v0.8.5); found by its press time, which stays */
+export function pressEditSold(t: UserTrade, soldT: number, px: number): PressResult {
+  if (!pos(px)) return { error: 'Price' };
+  const old = t.sold.find((s) => s.t === soldT);
+  if (!old) return { error: 'Sale not found' };
+  if (old.px === px) return { trade: t };
+  return { trade: { ...t, sold: t.sold.map((s) => (s === old ? { ...s, px } : s)), undo: { kind: 'editSold', t: soldT, px: old.px } } };
+}
+
 /** Undo the last press once; undoing `Entered` removes the trade (trade: null). */
 export function pressUndo(t: UserTrade): PressResult {
   const u = t.undo;
   if (!u) return { error: 'Nothing to undo' };
   if (u.kind === 'entered') return { trade: null };
   if (u.kind === 'sold') return { trade: { ...t, sold: t.sold.slice(0, -1), undo: null } };
+  if (u.kind === 'editSold') return { trade: { ...t, sold: t.sold.map((s) => (s.t === u.t ? { ...s, px: u.px } : s)), undo: null } };
   return { trade: { ...t, entry: u.entry, undo: null } };
 }
 

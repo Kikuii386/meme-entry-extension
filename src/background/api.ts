@@ -72,6 +72,13 @@ export async function fetchPairs(chain: string, pairAddrs: string[], priority: P
   return { value: out, at };
 }
 
+/** a pair's USD price read now, past the 30 s cache (v0.8.5: a Sold / Closed press); null = no such pair or no price */
+export async function fetchPriceNow(chain: string, pair: string): Promise<number | null> {
+  const r = await request(queues.dex, 'Dexscreener', `${DEX}/latest/dex/pairs/${enc(chain)}/${enc(pair)}`, dexSchema, 'high', 'pairs');
+  const px = Number(r.pairs?.find((p) => p.pairAddress.toLowerCase() === pair.toLowerCase())?.priceUsd);
+  return px > 0 && Number.isFinite(px) ? px : null;
+}
+
 /** Resolve a page / CA to the pool to analyse plus aggregate liquidity over the token's pools. */
 export async function loadPoolContext(inp: ParsedInput, priority: Priority = 'high'): Promise<PoolContext> {
   let pairs: DexPair[] = [];

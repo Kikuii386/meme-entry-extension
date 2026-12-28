@@ -3,6 +3,7 @@ import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
 import { reportError, send, type PairRef } from '../shared/messages';
+import { chartPriceNow, parseChartPayload } from '../core/chartData';
 import { HELD_TEXT, toHeld } from '../shared/trades';
 import { HISTORY_BRIDGE_MS, type DrawResult, type HistoryRequest, type HistoryResult } from '../shared/pageProtocol';
 import { FIND_TIMEOUT_MS, findChartFrame } from './anchors';
@@ -12,7 +13,7 @@ import {
   chartMarks, DEFAULT_TOGGLES, scaleHeld, normalizeToggles, TOGGLES_KEY,
   type ArrowToggles,
 } from './arrows';
-import { chartShapes, errorModel, keepLast, loadingModel, tableModel, type Action, type State } from './model';
+import { chartShapes, errorModel, keepLast, loadingModel, pressNote, tableModel, type Action, type State } from './model';
 import { HOST_TAG, Overlay } from './overlay';
 
 // Content script rules (SPEC §8–9, skill §7):
@@ -25,6 +26,9 @@ import { HOST_TAG, Overlay } from './overlay';
 //    reloaded (context gone) tears itself down
 
 const REFRESH_MS = 60_000;
+/** a Sold / Closed press waits this long for a price of now (v0.8.5) */
+const PRESS_PRICE_MS = 3_000;
+const NOTE_MS = 60_000;
 
 let current: PairRef | null = null;
 let shown: PairRef | null = null;
@@ -46,7 +50,7 @@ let toggles: ArrowToggles = DEFAULT_TOGGLES;
 const logged = new Set<string>();
 
 const bridge = new PageBridge();
-const overlay = new Overlay({ onAction: (a, v) => void act(a, v), onToggle: (k) => void toggle(k) });
+const overlay = new Overlay({ onAction: (a, v, soldT) => void act(a, v, soldT), onToggle: (k) => void toggle(k) });
 
 function logOnce(key: string, message: string): void {
   if (logged.has(key)) return;
@@ -263,24 +267,60 @@ function onHistory(req: HistoryRequest, reply: (r: HistoryResult) => void): void
 
 const ACTION_FAILED: Record<Action, string> = {
   watch: 'Watch failed', unwatch: 'Unwatch failed', entered: 'Entered failed', sold: 'Sold failed', closed: 'Closed failed', closeDrop: 'Closed failed',
-  edit: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
+  edit: 'Edit failed', editSold: 'Edit failed', undo: 'Undo failed', backtest: 'Backtest failed',
 };
 
+/** a note goes away by itself: it is about the press just made */
+let noteTimer: ReturnType<typeof setTimeout> | undefined;
+function note(text: string | null): void {
+  clearTimeout(noteTimer);
+  overlay.set({ note: text });
+  if (text) noteTimer = setTimeout(() => overlay.set({ note: null }), NOTE_MS);
+}
+
+const within = <T>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p.catch(() => null), sleep(Math.max(0, ms)).then(() => null)]);
+
 /**
- * A card button (v0.3 spec §5). The trade state comes only from these presses; the price recorded
- * for Sold / Closed is the card's current price. Every press re-runs the analysis so the card follows.
+ * The price a Sold / Closed press records (v0.8.5; owner: USELESS sold at MC $82M was recorded as $77.25M from the
+ * card's last analysis): the chart's forming bar, else the pair read from Dexscreener now. Both are asked at once.
+ * Nothing within 3 s → null, no press. Never the cached analysis.
  */
-async function act(a: Action, value?: number): Promise<void> {
+async function pressPrice(ref: PairRef, full: FullResult): Promise<number | null> {
+  const end = Date.now() + PRESS_PRICE_MS;
+  const pair = full.ctx.pair;
+  const dex = within(send({ type: 'pair:price', ref: { chain: pair.chainId, pair: pair.pairAddress } }), PRESS_PRICE_MS);
+  const raw = overlay.state.anchor ? await within(bridge.call({ op: 'export' }, PRESS_PRICE_MS), PRESS_PRICE_MS / 2) : null;
+  if (raw && sameRef(ref, current)) { // moved to another coin meanwhile: the chart is not this pair's any more
+    try {
+      const px = chartPriceNow(parseChartPayload(raw), pair, Date.now() / 1000, full.chartScale);
+      if (px) return px;
+    } catch (e) {
+      reportError('content: press price', e);
+    }
+  }
+  return within(dex, end - Date.now());
+}
+/** one Sold / Closed at a time: a second click while the price is being read is not a second sale */
+let pressing = false;
+
+/**
+ * A card button (v0.3 spec §5). The trade state comes only from these presses; the price recorded for Sold / Closed is
+ * read at the press (pressPrice). Every press re-runs the analysis so the card follows.
+ */
+async function act(a: Action, value?: number, soldT?: number): Promise<void> {
   if (!current) return;
   const ref = current;
   const full = overlay.state.full;
   if (a === 'backtest') return backtest();
+  if (pressing) return;
+  const press = a === 'sold' || a === 'closed' || a === 'closeDrop';
+  pressing = press;
+  note(null);
   try {
-    const px = full?.chart?.price;
     const id = full?.trade?.id;
     if (a === 'watch') {
       const r = await send({ type: 'wl:add', ref });
-      overlay.set({ note: r.kind === 'full' ? 'Watchlist full' : r.kind === 'held' ? HELD_TEXT : null });
+      note(r.kind === 'full' ? 'Watchlist full' : r.kind === 'held' ? HELD_TEXT : null);
     } else if (a === 'unwatch') {
       if (full?.watchId) await send({ type: 'wl:remove', id: full.watchId });
     } else if (a === 'entered') {
@@ -293,20 +333,28 @@ async function act(a: Action, value?: number): Promise<void> {
       await send({ type: 'trade:act', action: { kind: 'edit', id, entry: value } });
     } else if (!id) {
       return;
+    } else if (a === 'editSold') {
+      if (!value || !soldT) return;
+      const out = await send({ type: 'trade:act', action: { kind: 'editSold', id, t: soldT, px: value } });
+      if (full && sameRef(ref, current)) note(pressNote(full, out, (out.trade?.sold.findIndex((x) => x.t === soldT) ?? -1) + 1));
     } else if (a === 'undo') {
       await send({ type: 'trade:act', action: { kind: 'undo', id } });
     } else {
-      // the card shows old data after a failed refresh: its price is never recorded (v0.8.4)
-      if (!px || overlay.state.dataFrom != null) {
-        overlay.set({ note: 'Price not loaded yet, try again' });
+      note('Reading the price');
+      const px = full ? await pressPrice(ref, full) : null;
+      if (!px) {
+        if (sameRef(ref, current)) note('Price not loaded yet, try again');
         return;
       }
-      await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px, rewatch: a !== 'closeDrop' } });
+      const out = await send({ type: 'trade:act', action: a === 'sold' ? { kind: 'sold', id, px } : { kind: 'close', id, px, rewatch: a !== 'closeDrop' } });
+      if (full && sameRef(ref, current)) note(pressNote(full, out));
     }
   } catch (e) {
-    if (sameRef(ref, current)) overlay.set({ note: ACTION_FAILED[a] });
+    if (sameRef(ref, current)) note(ACTION_FAILED[a]);
     reportError(`content: ${a}`, e);
     return;
+  } finally {
+    if (press) pressing = false;
   }
   if (sameRef(ref, current)) await load(ref);
 }

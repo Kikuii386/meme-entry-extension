@@ -5,7 +5,7 @@
 
 import { logError } from './errlog';
 import {
-  fromCompact, mergeHistory, mergeOpenTrades, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEntered, pressSold, pressUndo, RECENT_MAX,
+  fromCompact, mergeHistory, mergeOpenTrades, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEditSold, pressEntered, pressSold, pressUndo, RECENT_MAX,
   RECENT_PREFIX, samePair, toCompact, type ClosedTrade, type PressResult, type UserTrade,
 } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
@@ -104,6 +104,8 @@ export type TradeAction =
   | { kind: 'enter'; ref: PairRef; symbol: string; entry: number; supply?: number | null; token?: string | null }
   | { kind: 'sold'; id: string; px: number }
   | { kind: 'edit'; id: string; entry: number }
+  /** the price of the Sold press made at `t` (v0.8.5) */
+  | { kind: 'editSold'; id: string; t: number; px: number }
   | { kind: 'undo'; id: string }
   /** `rewatch: false` = Watching is full and the user chose to drop the coin (v0.3 spec §8.5) */
   | { kind: 'close'; id: string; px: number; rewatch?: boolean };
@@ -125,6 +127,8 @@ export function applyTrade(a: TradeAction, now = Date.now()): Promise<TradeOutco
         return { trade: await write(a.id, pressSold(await getTrade(a.id), a.px, now)) };
       case 'edit':
         return { trade: await write(a.id, pressEdit(await getTrade(a.id), a.entry)) };
+      case 'editSold':
+        return { trade: await write(a.id, pressEditSold(await getTrade(a.id), a.t, a.px)) };
       case 'undo':
         return { trade: await write(a.id, pressUndo(await getTrade(a.id))) };
       case 'close': {

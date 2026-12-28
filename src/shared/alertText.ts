@@ -261,6 +261,13 @@ export function undoSoldCard(a: CardBase & { at: number; n: number; of: number; 
   });
 }
 
+/** the price of the n-th sale was corrected (v0.8.5): the new price; `at` = when it was seen (ms) */
+export function editedSoldCard(a: CardBase & { at: number; n: number; of: number; px: number; entry: number }): Card {
+  return layout({
+    tier: 'mine', action: `You edited sold ${a.n}/${a.of}`, name: a.name, chain: a.chain, when: pressWhen(a.at), quote: [valueLine(a.px, a.entry, a)],
+  });
+}
+
 /** the Closed press with the trade's net result (one decimal) */
 export function closedCard(a: { name: string; chain: string; at: number; result: number | null }): Card {
   const r = a.result != null && Number.isFinite(a.result) ? fmtSignedPct(a.result) : '–';

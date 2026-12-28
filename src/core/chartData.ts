@@ -100,6 +100,21 @@ export function detectScale(lastClose: number, pair: Pick<DexPair, 'priceUsd' | 
   return best;
 }
 
+/**
+ * The price on the chart right now in USD (v0.8.5), for a Sold / Closed press: the close of the bar that is forming.
+ * null = not to be trusted for a press: no bar for now (no trade yet, or a stalled feed), the unit does not fit, or the
+ * chart is in SOL / ETH (the rate of the last analysis may be old). `known` = the scale the last analysis found.
+ */
+export function chartPriceNow(p: ChartPayload, pair: Parameters<typeof detectScale>[1], nowSec: number, known?: ChartScale | null): number | null {
+  const res = resolutionSec(p.resolution);
+  const last = p.bars[p.bars.length - 1];
+  if (!res || !last || last[0] + res <= nowSec) return null;
+  const s = detectScale(last[4], pair);
+  if (!s || (s.unit !== 'price-usd' && s.unit !== 'mcap-usd')) return null;
+  const px = last[4] / (known?.unit === s.unit ? known.factor : s.factor);
+  return px > 0 && Number.isFinite(px) ? px : null;
+}
+
 /** Merge bars into a coarser timeframe (UTC-aligned buckets). Drops a first bucket that is incomplete. */
 export function aggregate(cs: readonly Candle[], fromSec: number, toSec: number): Candle[] {
   if (toSec === fromSec) return cs.slice();

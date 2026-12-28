@@ -6,7 +6,7 @@
 // v0.8.1: a heads-up (`…Warn`) keeps where its Telegram message is; the close of its bar edits that message
 // (`replaces`) instead of sending a new one — a new silent message only when the edit fails or the chat changed.
 
-import { closedCard, enteredCard, pairLink, soldCard, undoSoldCard, type Card } from '../shared/alertText';
+import { closedCard, editedSoldCard, enteredCard, pairLink, soldCard, undoSoldCard, type Card } from '../shared/alertText';
 import { salesOf } from '../core/exits';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
@@ -187,6 +187,14 @@ export function pressAlerts(changes: Record<string, Change>, stopFrac: number, u
         const s = before.sold[n - 1];
         const { of } = salesOf(before.entry, before.sold.map((x) => x.px));
         out.push(cardAlert(`${after.pair}|${after.id}|undo${n}|${s?.t ?? 0}`, undoSoldCard({ ...v, at: Date.now(), n, of, px: s?.px ?? null, entry: before.entry }), ref, { silent: true }));
+      } else {
+        // the price of a sale was corrected (v0.8.5)
+        after.sold.forEach((s, i) => {
+          const was = before.sold[i];
+          if (was.t !== s.t || was.px === s.px) return;
+          const { of } = salesOf(after.entry, after.sold.slice(0, i + 1).map((x) => x.px));
+          out.push(cardAlert(`${after.pair}|${after.id}|editSold|${s.t}|${was.px}>${s.px}`, editedSoldCard({ ...v, at: Date.now(), n: i + 1, of, px: s.px, entry: after.entry }), ref, { silent: true }));
+        });
       }
     }
     if (k === KEYS.history) {

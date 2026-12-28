@@ -1,6 +1,7 @@
 // Analysis result → what the chart overlay shows (pure; tested string by string — skill §3).
 // The verdict itself is decided in the background; this only maps it to the four table states.
 import type { FullResult } from '../background/analyze';
+import type { TradeOutcome } from '../background/trades';
 import { ageShort, fmtSignedPct, fmtSignedPct0, fmtValue, supplyOf } from '../core/format';
 import type { OverlaySettings } from '../core/settings';
 import { EXIT, floorPrice, salesOf, stopPrice, WARN_WORD, type PendingKind } from '../core/exits';
@@ -16,9 +17,9 @@ export type Tone = 'up' | 'down' | 'wait' | 'muted';
 export type State = 'entry' | 'wait' | 'holding' | 'no-trade' | 'incomplete';
 
 /** buttons on the card (v0.3 spec §5) — text only, `--muted` → `--text` on hover */
-export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'undo' | 'backtest';
+export type Action = 'watch' | 'unwatch' | 'entered' | 'sold' | 'closed' | 'closeDrop' | 'edit' | 'editSold' | 'undo' | 'backtest';
 export const ACTION_LABEL: Record<Action, string> = {
-  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 10%', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', undo: 'Undo', backtest: 'Backtest',
+  watch: 'Watch', unwatch: 'Unwatch', entered: 'Entered', sold: 'Sold 10%', closed: 'Closed', closeDrop: 'Close and remove', edit: 'Edit entry', editSold: 'Edit', undo: 'Undo', backtest: 'Backtest',
 };
 
 export interface Row {
@@ -31,6 +32,8 @@ export interface Row {
   extraTone?: Tone;
   /** section heading inside the expanded view */
   head?: boolean;
+  /** a sale of the trade (its press time): `Edit` after the label corrects its price (v0.8.5) */
+  soldT?: number;
 }
 
 export interface TableModel {
@@ -233,6 +236,17 @@ export function topActions(r: FullResult, state: State): { action: Action; disab
   return [{ action: r.watchId ? 'unwatch' : 'watch' }, { action: 'entered', disabled: !r.chart?.price }];
 }
 
+/** what a press recorded (v0.8.5): "Sold 1/10 at MC $81.9M", "Closed at MC $81.9M"; `n` = which sale */
+export function pressNote(r: FullResult, out: TradeOutcome, n?: number): string | null {
+  const v = valueFmt(r);
+  const at = (px: number) => `at ${v.mc ? 'MC ' : ''}${v.fmt(px)}`;
+  if (out.closed) return `Closed ${at(out.closed.closePx)}`;
+  const t = out.trade;
+  const k = n ?? t?.sold.length ?? 0;
+  if (!t || !t.sold[k - 1]) return null;
+  return `Sold ${k}/${salesOf(t.entry, t.sold.slice(0, k).map((s) => s.px)).of} ${at(t.sold[k - 1].px)}`;
+}
+
 /** buttons inside the expanded view: Holding → Edit entry, Undo; nothing for the other states */
 export function expandedActions(r: FullResult, state: State): { action: Action; disabled?: boolean }[] {
   if (state === 'holding' && r.trade) return [{ action: 'edit' }, { action: 'undo', disabled: !r.trade.undo }];
@@ -267,7 +281,7 @@ export function expandedRows(r: FullResult, ctx: ExpandedContext = {}): Row[] {
   if (t) {
     rows.push({ label: 'Trade', value: '', head: true });
     rows.push({ label: 'Entered', value: fmt(t.entry), extra: bkkClock(t.entryT / 1000), extraTone: 'muted' });
-    t.sold.forEach((s, i) => rows.push({ label: `Sold ${i + 1}`, value: fmt(s.px), extra: bkkClock(s.t / 1000), extraTone: 'muted' }));
+    t.sold.forEach((s, i) => rows.push({ label: `Sold ${i + 1}`, value: fmt(s.px), extra: bkkClock(s.t / 1000), extraTone: 'muted', soldT: s.t }));
   }
   rows.push({ label: 'Safety', value: '', head: true });
   for (const c of r.safety) {
