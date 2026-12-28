@@ -8,7 +8,7 @@ import { LAYOUT } from './anchors';
 import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
 import { OVERLAY_CSS } from './styles';
 import { inputValue, parseCompact, supplyOf } from '../core/format';
-import { bkkClock } from '../core/strategy';
+import { bkkClock, bkkDay } from '../core/strategy';
 import { DEFAULT_TOGGLES, type ArrowToggles } from './arrows';
 
 export const HOST_TAG = 'meme-entry-overlay';
@@ -56,8 +56,16 @@ export interface OverlayState {
   note: string | null;
   editing: Editing | null;
   toggles: ArrowToggles;
-  /** the last refresh failed: the card shows data from then (ms), "Data from 08:52" (v0.8.4) */
+  /** stored data (v0.8.6), or the last refresh failed: the card shows data from then (ms), "Data from 08:52" (v0.8.4) */
   dataFrom: number | null;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "13:50", or "27 Dec" for data of another Bangkok day (ms) */
+export function dataTime(t: number, now = Date.now()): string {
+  if (bkkDay(t / 1000) === bkkDay(now / 1000)) return bkkClock(t / 1000);
+  const d = new Date(t + 7 * 3600_000);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
 const cls = (t?: Tone) => (t ? ` ${t}` : '');
@@ -215,6 +223,7 @@ export class Overlay {
     // visible state for scripts (check:anchors, screenshots); carries nothing beyond the verdict word
     this.host.dataset.state = s.model.loading ? 'loading' : s.model.state;
     this.host.dataset.surface = p.mode;
+    this.host.dataset.stage = !s.full ? 'loading' : s.full.stored ? 'stored' : s.full.waiting || s.full.checking ? 'partial' : 'complete';
     this.wrap.style.setProperty('--opacity', String(s.opacity));
     if (p.mode === 'badge') {
       // expanded from the badge: same right / bottom edges as the badge, grows upward
@@ -359,7 +368,7 @@ export class Overlay {
   /** "Data from 08:52" in the warn colour while the last refresh failed */
   private dataFromRow(): Row[] {
     const t = this.state.dataFrom;
-    return t == null ? [] : [{ label: `Data from ${bkkClock(t / 1000)}`, value: '', labelTone: 'wait' }];
+    return t == null ? [] : [{ label: `Data from ${dataTime(t)}`, value: '', labelTone: 'wait' }];
   }
 
   private renderBadge(): HTMLElement {

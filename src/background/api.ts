@@ -15,7 +15,7 @@ import { RateQueue, type Priority } from './queue';
 // One queue per host — the only place API calls are spaced (SPEC §3). An HTTP 429
 // pauses that host's queue (Retry-After when longer); the request is then retried.
 export const queues = {
-  dex: new RateQueue('dexscreener', 210, 30_000), // 300/min
+  dex: new RateQueue('dexscreener', 210, 30_000, undefined, 4), // 300/min, up to 4 in flight (v0.8.6)
   gt: new RateQueue('geckoterminal', GT_GAP_SEC * 1000, 60_000), // ~10/min keyless
   // backup web app (Apps Script): one call at a time, paused 60 s on 429 — writes are already spaced by the
   // 30-second alarm and the daily one, so no extra gap
@@ -35,9 +35,9 @@ export const requestCounts = (): RequestCounts => ({ ...counts });
 type Kind = 'candles' | 'pairs' | 'tokens';
 
 /** queue → retry (5xx / network / timeout / 429, max 3) → validate. Failures are logged locally. */
-async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority, kind?: Kind, retry429 = true): Promise<T> {
+async function request<T>(q: RateQueue, source: string, url: string, schema: Schema<T>, priority: Priority, kind?: Kind, retry429 = true, key?: string): Promise<T> {
   try {
-    const json = await withRetry(() => q.run(() => { if (kind) counts[kind]++; return getJSON(url); }, priority), {
+    const json = await withRetry(() => q.run(() => { if (kind) counts[kind]++; return getJSON(url); }, priority, key), {
       retryable: (e) => isRetryable(e) && (retry429 || !is429(e)),
     });
     return parse(source, schema, json);
@@ -50,8 +50,9 @@ async function request<T>(q: RateQueue, source: string, url: string, schema: Sch
 const dexSchema = dexPairsResponse((path, msg) => void logError('Dexscreener', `ข้าม pair ที่รูปแบบผิด: ${path} ${msg}`));
 
 function dexGet(path: string, priority: Priority, kind: Kind): Promise<Fresh<DexPair[]>> {
+  queues.dex.raise(path, priority); // the same request may be waiting behind a scan
   return cache.get(`dex:${path}`, TTL.pair, () =>
-    request(queues.dex, 'Dexscreener', `${DEX}${path}`, dexSchema, priority, kind).then((j) => j.pairs ?? []),
+    request(queues.dex, 'Dexscreener', `${DEX}${path}`, dexSchema, priority, kind, true, path).then((j) => j.pairs ?? []),
   );
 }
 
@@ -77,6 +78,14 @@ export async function fetchPriceNow(chain: string, pair: string): Promise<number
   const r = await request(queues.dex, 'Dexscreener', `${DEX}/latest/dex/pairs/${enc(chain)}/${enc(pair)}`, dexSchema, 'high', 'pairs');
   const px = Number(r.pairs?.find((p) => p.pairAddress.toLowerCase() === pair.toLowerCase())?.priceUsd);
   return px > 0 && Number.isFinite(px) ? px : null;
+}
+
+/** the page's own pair, from the first Dexscreener answer (v0.8.6): liquidity over the token's other pools is not in it yet */
+export async function loadPair(ref: { chain: string; addr: string }, priority: Priority = 'high'): Promise<PoolContext> {
+  const r = await fetchPairs(ref.chain, [ref.addr], priority);
+  const ctx = pickPool(r.value, ref.addr);
+  if (!ctx) throw new Error('ไม่พบเหรียญนี้บน Dexscreener');
+  return { ...ctx, fetchedAt: r.at };
 }
 
 /** Resolve a page / CA to the pool to analyse plus aggregate liquidity over the token's pools. */

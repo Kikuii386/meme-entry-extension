@@ -1,4 +1,5 @@
 import type { FullResult, SafetyResult } from '../background/analyze';
+import type { StoredCard } from '../background/stored';
 import type { SavedBacktest } from './backtestView';
 import type { DiagInfo } from './diag';
 import type { ShareView } from './share';
@@ -49,8 +50,12 @@ export interface PairRef {
 /** content / popup → background */
 export type Request =
   | { type: 'analyze:safety'; ref: PairRef }
-  /** `quick`: what is known without candles (v0.8.4: the card shows it while they are on their way) */
-  | { type: 'analyze:full'; ref: PairRef; chart?: unknown; quick?: boolean }
+  /** `quick` (v0.8.4: the card shows it while the rest is on its way): true = without candles, 'pair' = after the first Dexscreener answer (v0.8.6) */
+  | { type: 'analyze:full'; ref: PairRef; chart?: unknown; quick?: boolean | 'pair' }
+  /** what is stored about a pair, no request made (v0.8.6) */
+  | { type: 'card:stored'; ref: PairRef }
+  /** a hidden tab: read the Dexscreener part ahead (v0.8.6) */
+  | { type: 'pair:preload'; ref: PairRef }
   | { type: 'wl:add'; ref: PairRef }
   | { type: 'wl:list' }
   | { type: 'pop:state' }
@@ -102,6 +107,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
   R extends 'pair:price' ? number | null :
+  R extends 'card:stored' ? StoredCard | null :
   R extends 'tg:get' | 'tg:save' | 'tg:test' | 'tg:samples' ? TelegramView :
   R extends 'backup:get' | 'backup:save' ? BackupView :
   R extends 'backup:now' ? BackupResult & { view: BackupView } :

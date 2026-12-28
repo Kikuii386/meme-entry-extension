@@ -5,6 +5,8 @@ export interface ChromeEnv {
   store: Record<string, unknown>;
   /** chrome.storage.sync (another Google-synced computer would see this) */
   sync: Record<string, unknown>;
+  /** chrome.storage.session (this browser run only) */
+  session: Record<string, unknown>;
   /** number of sync.set calls (chrome allows 120 / min) */
   syncWrites: number;
   /** return an Error to make the next sync.set throw it */
@@ -18,12 +20,13 @@ export interface ChromeEnv {
 export function installChromeMock(): ChromeEnv {
   const store: Record<string, unknown> = {};
   const sync: Record<string, unknown> = {};
+  const session: Record<string, unknown> = {};
   const listeners: Listener[] = [];
   const alarms = new Map<string, { name: string; periodInMinutes?: number }>();
   const notifications: { id: string; title: string; message: string }[] = [];
   const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
-  const env: ChromeEnv = { store, sync, syncWrites: 0, failSync: null, alarms, notifications, failSet: null };
-  const area = (data: Record<string, unknown>, name: 'local' | 'sync') => ({
+  const env: ChromeEnv = { store, sync, session, syncWrites: 0, failSync: null, alarms, notifications, failSet: null };
+  const area = (data: Record<string, unknown>, name: 'local' | 'sync' | 'session') => ({
     async get(keys?: string | string[] | null) {
       const ks = keys == null ? Object.keys(data) : Array.isArray(keys) ? keys : [keys];
       const out: Record<string, unknown> = {};
@@ -31,7 +34,7 @@ export function installChromeMock(): ChromeEnv {
       return out;
     },
     async set(obj: Record<string, unknown>) {
-      const err = name === 'local' ? env.failSet?.(obj) : env.failSync?.(obj);
+      const err = name === 'local' ? env.failSet?.(obj) : name === 'sync' ? env.failSync?.(obj) : null;
       if (err) throw err;
       if (name === 'sync') {
         env.syncWrites++;
@@ -57,6 +60,7 @@ export function installChromeMock(): ChromeEnv {
     storage: {
       local: area(store, 'local'),
       sync: area(sync, 'sync'),
+      session: area(session, 'session'),
       onChanged: { addListener: (l: Listener) => listeners.push(l) },
     },
     alarms: {

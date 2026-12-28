@@ -2,7 +2,7 @@ import { poolAgeHours } from '../core/chains';
 import { decide } from '../core/decide';
 import type { DisplayUnit } from '../core/format';
 import type { ParsedInput } from '../core/parse';
-import { safetyChecks } from '../core/safety';
+import { safetyChecks, type SafetyLevel } from '../core/safety';
 import { STRATEGY_TF, type Settings } from '../core/settings';
 import { candlesFromChart, detectScale, type ChartPayload, type ChartScale } from '../core/chartData';
 import { analyzeChart, type ChartAnalysis } from '../core/strategy';
@@ -11,9 +11,11 @@ import { exitStatus, liveWarmup, RSI_WARMUP_BARS, type ExitStatus } from '../cor
 import { rsiTraded } from '../core/indicators';
 import { toHeld, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { Candle, CheckItem, PoolContext, TfKey, Verdict } from '../core/types';
-import { fetchCandles, loadPoolContext } from './api';
+import { fetchCandles, loadPair, loadPoolContext } from './api';
 import { errMsg } from './http';
 import type { Priority } from './queue';
+import type { HoldState } from '../shared/messages';
+import type { WatchSig } from '../shared/watch';
 
 /** ms epoch when each source's data was fetched (shown in the expanded overlay as data age) */
 export interface AsOf {
@@ -56,14 +58,49 @@ export interface FullResult extends SafetyResult {
   closedHere: ClosedTrade[];
   /** a quick answer (v0.8.4): the candles are still on their way, nothing is judged yet */
   waiting?: boolean;
+  /** only the pair itself is known (v0.8.6): the token's other pools, and so the six filters, are on their way — never an Entry */
+  checking?: boolean;
+  /** put together from stored data, no request made (v0.8.6, stored.ts); an Entry in it is shown as "Checking" */
+  stored?: boolean;
+  /** stored data without an analysis: what the last scan found */
+  scan?: StoredScan;
   /** Watching holds 50 coins and this one is not among them (Closed asks before dropping it) */
   watchFull?: boolean;
 }
+
+/** what the last scan said about a held / watched coin (v0.8.6) */
+export interface StoredScan {
+  /** USD */
+  price: number | null;
+  sig: WatchSig;
+  buyBelow: number | null;
+  deep: boolean;
+  thin: boolean;
+  safe: SafetyLevel | null;
+  safeNote: string;
+  /** held trades: the due rule, or the forming bar's warning */
+  pending: HoldState['pending'];
+  warn: HoldState['warn'];
+}
+
+/**
+ * How much to wait for: `pair` = the first Dexscreener answer (plus the chart's own candles when given), `safety` = the
+ * six filters too, `full` = candles too. Only `full` ever asks GeckoTerminal.
+ */
+export type Stage = 'pair' | 'safety' | 'full';
 
 export async function runSafety(inp: ParsedInput, _settings: Settings, priority: Priority = 'high'): Promise<SafetyResult> {
   const ctx = await loadPoolContext(inp, priority);
   const ageH = poolAgeHours(ctx.pair.pairCreatedAt);
   return { ctx, ageH, safety: safetyChecks(ctx, ageH), asOf: { pair: ctx.fetchedAt } };
+}
+
+const CHECKING: CheckItem = { status: 'unknown', label: 'ความปลอดภัย', detail: 'กำลังเช็ค' };
+
+async function runPair(inp: ParsedInput, priority: Priority): Promise<SafetyResult> {
+  if (inp.type !== 'pair') throw new Error('pair');
+  const ctx = await loadPair(inp, priority);
+  return { ctx, ageH: poolAgeHours(ctx.pair.pairCreatedAt), safety: [], asOf: { pair: ctx.fetchedAt } };
 }
 
 /** Human-readable list of what is missing (SPEC: show which part of the data is absent). */
@@ -84,9 +121,10 @@ export async function runFull(
   priority: Priority = 'high',
   chartPayload?: ChartPayload,
   held: UserTrade | null = null,
-  quick = false,
+  stage: Stage = 'full',
 ): Promise<FullResult & { candles: Candle[] }> {
-  const base = await runSafety(inp, settings, priority);
+  const checking = stage === 'pair';
+  const base = checking ? await runPair(inp, priority) : await runSafety(inp, settings, priority);
   const { ctx, safety } = base;
   const tfKey = STRATEGY_TF;
   const lastBar = chartPayload?.bars[chartPayload.bars.length - 1];
@@ -100,7 +138,7 @@ export async function runFull(
   // Skip the scarce GeckoTerminal call when a filter already failed (the verdict is ❌ anyway) —
   // unless the user holds a trade here: its stop still has to be watched.
   const chartSkipped = safety.some((s) => s.status === 'fail') && !held;
-  if (!chartSkipped && !quick) {
+  if (!chartSkipped && (stage === 'full' || (checking && chartPayload))) {
     try {
       // on the coin page: the chart's own candles (what the trader sees); otherwise / if unusable: GeckoTerminal 15m
       const fromChart = chartPayload ? candlesFromChart(chartPayload, ctx.pair, tfKey) : null;
@@ -110,6 +148,7 @@ export async function runFull(
         candleSource = 'chart';
       } else {
         chartNote = fromChart?.error;
+        if (stage !== 'full') throw new Error('waiting');
         const r = await fetchCandles(ctx.pair.chainId, ctx.pair.pairAddress, tfKey, priority);
         candles = r.value;
         asOf.candles = r.at;
@@ -117,11 +156,12 @@ export async function runFull(
       }
       if (candles.length) chart = analyzeChart(candles, { dataAt: (asOf.candles ?? Date.now()) / 1000 });
     } catch (e) {
-      candleError = errMsg(e);
+      if (stage === 'full') candleError = errMsg(e);
     }
   }
-  const verdict = decide(safety, chart);
-  const missing = missingData({ safety, chart, candleError }, chartSkipped);
+  // filters not read yet: an unknown check, so the verdict can never be ✅
+  const verdict = decide(checking ? [CHECKING] : safety, chart);
+  const missing = missingData({ safety: checking ? [CHECKING] : safety, chart, candleError }, chartSkipped);
   const stopFrac = settings.stopPct / 100;
   let exit: ExitStatus | null = null;
   if (held && candles.length) {
@@ -134,6 +174,7 @@ export async function runFull(
   return {
     ...base, asOf, tfKey, stopFrac, chart, candleError, verdict, missing, candles, candleSource, chartNote, chartScale,
     trade: held, exit, watchId: null, closedHere: [], displayUnit: settings.displayUnit,
-    ...(quick && !chartSkipped ? { waiting: true } : {}),
+    ...(stage !== 'full' && !chartSkipped && !chart ? { waiting: true } : {}),
+    ...(checking ? { checking: true } : {}),
   };
 }
