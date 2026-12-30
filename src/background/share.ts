@@ -44,6 +44,12 @@ export async function noteShareMeta(v: unknown): Promise<void> {
   }
 }
 
+/** when this computer's result in sync was published; 0 = it has none there (none yet, or another computer's) */
+export async function publishedAt(): Promise<number> {
+  const m = parseShareMeta((await chrome.storage.sync.get(SHARE_META))[SHARE_META]);
+  return m && m.by === (await deviceId()) ? m.at : 0;
+}
+
 /** Write the results for the other computers. Never throws: a full or throttled sync only means they wait for the next one. */
 export async function publish(holds: Record<string, HoldState>, list: readonly WatchItem[], at = Date.now()): Promise<void> {
   try {

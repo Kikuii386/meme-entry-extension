@@ -10,6 +10,8 @@ import type { HoldState, PairRef, PopupState } from '../shared/messages';
 import { samePair } from '../shared/trades';
 import { MAX_WL, normalizeMeta, type WatchItem } from '../shared/watch';
 import { runFull, type FullResult, type StoredScan } from './analyze';
+import { fetchPairsNow } from './api';
+import { liveKey, type LivePrice } from '../shared/messages';
 import { logError } from './errlog';
 import { unsentSells } from './outbox';
 import { readShare, shareView } from './share';
@@ -81,6 +83,27 @@ export async function popupState(): Promise<PopupState> {
     list: list.map((w) => ({ ...w, ...shared.watch[w.id] })),
     lastScan: shared.meta.at,
   };
+}
+
+/**
+ * Live price and 24h change of the held and watched pairs (v0.8.9: a viewer's side panel, instead of waiting for the
+ * scanner and sync). One pairs call per chain; a chain that fails is left out, so the shared price stays.
+ */
+export async function livePrices(): Promise<Record<string, LivePrice>> {
+  const byChain = new Map<string, Set<string>>();
+  for (const r of [...(await openTrades()), ...(await getList())]) byChain.set(r.chain, (byChain.get(r.chain) ?? new Set<string>()).add(r.pair));
+  const out: Record<string, LivePrice> = {};
+  await Promise.all([...byChain].map(async ([chain, addrs]) => {
+    try {
+      for (const p of await fetchPairsNow(chain, [...addrs])) {
+        const price = Number(p.priceUsd);
+        if (price > 0 && Number.isFinite(price)) out[liveKey(chain, p.pairAddress)] = { price, ch24: p.priceChange?.h24 ?? null };
+      }
+    } catch {
+      /* logged by the API layer */
+    }
+  }));
+  return out;
 }
 
 const holdScan = (s: HoldState | null): StoredScan | null =>

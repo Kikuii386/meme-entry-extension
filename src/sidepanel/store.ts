@@ -6,7 +6,7 @@ import { parsePairPath } from '../core/parse';
 import { normalizeSettings, type Settings } from '../core/settings';
 import type { SavedBacktest } from '../shared/backtestView';
 import type { DiagInfo } from '../shared/diag';
-import { reportError, send, type BtProgress, type PairRef, type PopupState, type TelegramView } from '../shared/messages';
+import { reportError, send, type BtProgress, type LivePrice, type PairRef, type PopupState, type TelegramView } from '../shared/messages';
 import type { BackupView } from '../background/backup';
 
 export type Tab = 'holding' | 'watching' | 'backtest' | 'settings';
@@ -23,6 +23,8 @@ export const S = {
   tab: 'holding' as Tab,
   page: null as SubPage,
   state: null as PopupState | null,
+  /** a viewer's live prices (v0.8.9), laid over the state */
+  live: {} as Record<string, LivePrice>,
   settings: normalizeSettings(undefined),
   toggles: DEFAULT_TOGGLES as ArrowToggles,
   tg: null as TelegramView | null,

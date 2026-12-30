@@ -36,7 +36,7 @@ export interface Shell {
   update(): void;
 }
 
-export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell {
+export function buildShell(a: { pick(t: Tab): void; flipTheme(): void; scanNow?(): void }): Shell {
   const tgDot = h('span', { class: 'dot' });
   const tgText = h('span');
   const tabs = TABS.map((t) => h('button', { type: 'button', class: 'tab', attrs: { role: 'tab' }, on: { click: () => a.pick(t) } }));
@@ -55,6 +55,7 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
         update();
         setTimeout(() => update(), SCAN_NOW_PAUSE_MS);
         void send({ type: 'wl:scanNow' }).catch(() => undefined);
+        a.scanNow?.(); // a viewer: the live prices instead of a scan (v0.8.9)
       },
     },
   }, 'Scan now');

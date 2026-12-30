@@ -21,7 +21,7 @@ import { applyTrade, closedTrades, mergeRecentIntoHistory, persistTradeMerges, T
 import { noteShareMeta, readShare, release, shareView } from './share';
 import { netStats } from './netstats';
 import { clearSlow, noteSlow, slowLoads } from './slow';
-import { popupState, preload, remember, storedCard, withLastKnown } from './stored';
+import { livePrices, popupState, preload, remember, storedCard, withLastKnown } from './stored';
 import { SHARE_META } from '../shared/share';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
@@ -160,6 +160,8 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     }
     case 'pair:price':
       return fetchPriceNow(req.ref.chain, req.ref.pair);
+    case 'live:prices':
+      return livePrices();
     case 'pair:preload':
       return preload(req.ref);
     case 'pop:state':

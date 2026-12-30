@@ -6,7 +6,7 @@ import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { bkkClock, NEAR_BUY, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { capitalText, chainName, pairLink } from '../shared/alertText';
-import type { HoldState, PopupState } from '../shared/messages';
+import { liveKey, type HoldState, type LivePrice, type PopupState } from '../shared/messages';
 import { SHARE_STALE_MS, type ShareView } from '../shared/share';
 import type { BackupView } from '../background/backup';
 import { tradeResult } from '../shared/trades';
@@ -102,6 +102,25 @@ export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopF
     };
   });
   return { cards, up: cards.filter((c) => c.sign > 0).length, down: cards.filter((c) => c.sign < 0).length };
+}
+
+/**
+ * A viewer's live prices over the shared result (v0.8.9): price and % only. The due rule, the heads-up, the watched
+ * coin's signal and "Last scan" stay the scanner's; no price read → the shared one.
+ */
+export function withLive(s: PopupState, live: Record<string, LivePrice>): PopupState {
+  if (s.share?.role !== 'viewer') return s;
+  return {
+    ...s,
+    holdings: s.holdings.map((h) => {
+      const l = live[liveKey(h.trade.chain, h.trade.pair)];
+      return l ? { trade: h.trade, state: { ...(h.state ?? { pending: null, at: Date.now() }), price: l.price } } : h;
+    }),
+    list: s.list.map((w) => {
+      const l = live[liveKey(w.chain, w.pair)];
+      return l ? { ...w, last: l.price, ch24: l.ch24 ?? w.ch24 } : w;
+    }),
+  };
 }
 
 // ---------- Watching ----------

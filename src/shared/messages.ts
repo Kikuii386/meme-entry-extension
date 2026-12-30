@@ -44,6 +44,13 @@ export interface PopupState {
   share?: ShareView;
 }
 
+/** a price read now (v0.8.9), by liveKey */
+export interface LivePrice {
+  price: number;
+  ch24: number | null;
+}
+export const liveKey = (chain: string, pair: string) => `${chain}:${pair.toLowerCase()}`;
+
 export interface PairRef {
   chain: string;
   pair: string;
@@ -79,6 +86,8 @@ export type Request =
   | { type: 'wl:remove'; id: string }
   | { type: 'wl:clear' }
   | { type: 'wl:scanNow' }
+  /** a viewer's side panel: live price and 24h change of held and watched pairs (v0.8.9) */
+  | { type: 'live:prices' }
   | { type: 'backtest:run'; ref: PairRef; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }
@@ -111,6 +120,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
   R extends 'pair:price' ? number | null :
+  R extends 'live:prices' ? Record<string, LivePrice> :
   R extends 'card:stored' ? StoredCard | null :
   R extends 'tg:get' | 'tg:save' | 'tg:test' | 'tg:samples' ? TelegramView :
   R extends 'backup:get' | 'backup:save' ? BackupView :

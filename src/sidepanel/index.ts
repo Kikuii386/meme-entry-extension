@@ -8,6 +8,7 @@
 import type { ThemePref } from '../core/settings';
 import { reportError, send, type BtProgress } from '../shared/messages';
 import { buildShell, type Shell, type View } from './shell';
+import { startLive, type Live } from './live';
 import { activePair, loadAll, pairName, rememberTab, S, samePairRef, saveSettings, type Tab } from './store';
 import { applyTheme, bootTheme, currentSystemDark, flipTheme, followSystem, resolveTheme } from './theme';
 import { holdingView } from './pages/holding';
@@ -18,6 +19,7 @@ import { settingsView, subPageView } from './pages/settings';
 bootTheme();
 
 let shell: Shell;
+let live: Live | null = null;
 let view: View | null = null;
 
 const shownTheme = () => resolveTheme(S.settings.theme, currentSystemDark());
@@ -98,6 +100,7 @@ function onStorage(): void {
       applyTheme(shownTheme());
       if (S.page === 'diag') void send({ type: 'diag:get' }).then((d) => { S.diag = d; refresh(); }, () => undefined);
       refresh();
+      live?.now();
     }, (e) => reportError('side panel: reload', e));
   }, 120);
 }
@@ -105,6 +108,7 @@ function onStorage(): void {
 async function start(): Promise<void> {
   shell = buildShell({
     pick,
+    scanNow: () => live?.now(),
     flipTheme: () => {
       const t = flipTheme(shownTheme());
       applyTheme(t);
@@ -121,6 +125,10 @@ async function start(): Promise<void> {
   applyTheme(shownTheme());
   shell.update();
   mount();
+  live = startLive(() => S.state, () => send({ type: 'live:prices' }), (p) => {
+    S.live = p;
+    refresh();
+  });
   followSystem(() => S.settings.theme, (t) => applyTheme(t));
   chrome.storage.onChanged.addListener(onStorage);
   chrome.tabs.onActivated.addListener(() => void followPair());

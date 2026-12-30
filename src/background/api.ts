@@ -73,6 +73,16 @@ export async function fetchPairs(chain: string, pairAddrs: string[], priority: P
   return { value: out, at };
 }
 
+/** a chain's pairs read now, past the 30 s cache (v0.8.9: the side panel of a viewer, every 30 s); ≤ 30 per call */
+export async function fetchPairsNow(chain: string, pairAddrs: string[]): Promise<DexPair[]> {
+  const out: DexPair[] = [];
+  for (let s = 0; s < pairAddrs.length; s += 30) {
+    const chunk = pairAddrs.slice(s, s + 30).map(enc).join(',');
+    out.push(...((await request(queues.dex, 'Dexscreener', `${DEX}/latest/dex/pairs/${enc(chain)}/${chunk}`, dexSchema, 'high', 'pairs')).pairs ?? []));
+  }
+  return out;
+}
+
 /** a pair's USD price read now, past the 30 s cache (v0.8.5: a Sold / Closed press); null = no such pair or no price */
 export async function fetchPriceNow(chain: string, pair: string): Promise<number | null> {
   const r = await request(queues.dex, 'Dexscreener', `${DEX}/latest/dex/pairs/${enc(chain)}/${enc(pair)}`, dexSchema, 'high', 'pairs');

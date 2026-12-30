@@ -9,7 +9,9 @@ import type { WatchItem } from './watch';
 export const SHARE_PREFIX = 'sh:';
 export const SHARE_META = `${SHARE_PREFIX}meta`;
 /** a shared result older than this is not trusted: "Last scan" in red, "Not checked since" on the Holding cards */
-export const SHARE_STALE_MS = 6 * 60_000;
+export const SHARE_STALE_MS = 8 * 60_000;
+/** the scanner publishes this often when nothing changes (v0.8.9: Chromium refills 36 sync writes an hour) */
+export const PUBLISH_EVERY_MS = 4 * 60_000;
 /** bytes per item, with room under Chrome's 8192 (which counts the key too) */
 const CHUNK_BYTES = 7600;
 const NOTE_MAX = 80;
