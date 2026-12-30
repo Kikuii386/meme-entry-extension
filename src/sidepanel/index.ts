@@ -6,6 +6,7 @@
 // The scroll position of `main`, the paste box (text, focus, caret), the open Watching group and the
 // open sub-page all survive. A new view is built only when the user changes page.
 import type { ThemePref } from '../core/settings';
+import { onOld } from '../shared/build';
 import { reportError, send, type BtProgress } from '../shared/messages';
 import { buildShell, type Shell, type View } from './shell';
 import { startLive, type Live } from './live';
@@ -129,6 +130,7 @@ async function start(): Promise<void> {
     S.live = p;
     refresh();
   });
+  onOld(refresh);
   followSystem(() => S.settings.theme, (t) => applyTheme(t));
   chrome.storage.onChanged.addListener(onStorage);
   chrome.tabs.onActivated.addListener(() => void followPair());

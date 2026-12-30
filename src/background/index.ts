@@ -23,6 +23,7 @@ import { netStats } from './netstats';
 import { clearSlow, noteSlow, slowLoads } from './slow';
 import { livePrices, popupState, preload, remember, storedCard, withLastKnown } from './stored';
 import { SHARE_META } from '../shared/share';
+import { BUILD } from '../shared/build';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, quietOldAlerts } from './alerts';
@@ -96,6 +97,7 @@ async function diagnostics(): Promise<DiagInfo> {
   const { bulk, ...meta } = normalizeMeta(r[KEYS.wlMeta]);
   return {
     version: chrome.runtime.getManifest().version,
+    build: BUILD,
     schemaVersion: typeof r[KEYS.schema] === 'number' ? (r[KEYS.schema] as number) : null,
     userAgent: navigator.userAgent,
     settings: await loadSettings(),
@@ -239,11 +241,11 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
 
 chrome.runtime.onMessage.addListener((req: Request, sender, sendResponse: (r: Response<unknown>) => void) => {
   handle(req, sender).then(
-    (data) => sendResponse({ ok: true, data }),
+    (data) => sendResponse({ ok: true, data, build: BUILD }),
     (e) => {
       // diag:* failures are not logged: the popup re-reads the log on every change (would loop)
       if (!String(req?.type).startsWith('diag:')) void logError(`message ${req?.type}`, e);
-      sendResponse({ ok: false, error: errMsg(e) });
+      sendResponse({ ok: false, error: errMsg(e), build: BUILD });
     },
   );
   return true; // async response

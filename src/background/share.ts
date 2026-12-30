@@ -2,8 +2,9 @@
 // "The scanner" = the computer with "Send from this computer" on (chrome.storage.local, never synced).
 
 import type { HoldState } from '../shared/messages';
-import { decodeShare, encodeShare, parseShareMeta, SHARE_META, SHARE_PREFIX, SHARE_STALE_MS, type Shared, type ShareView } from '../shared/share';
+import { decodeShare, encodeShare, olderThan, parseShareMeta, SHARE_META, SHARE_PREFIX, SHARE_STALE_MS, type Shared, type ShareView } from '../shared/share';
 import type { WatchItem } from '../shared/watch';
+import { BUILD } from '../shared/build';
 import { logError } from './errlog';
 import { KEYS, safeSet, syncSet } from './storage';
 import { sendsFromHere } from './telegram';
@@ -77,5 +78,7 @@ export async function readShare(): Promise<Shared | null> {
 export async function shareView(shared: Shared | null, now = Date.now()): Promise<ShareView> {
   const scanner = await isScanner();
   const o = scanner ? await other() : null;
-  return { role: scanner ? 'scanner' : 'viewer', none: !scanner && (!shared || shared.meta.by === null), clash: !!o && now - o.at < SHARE_STALE_MS };
+  const none = !scanner && (!shared || shared.meta.by === null);
+  const behind = !scanner && !none && BUILD !== 'dev' && olderThan(shared!.meta.build, BUILD);
+  return { role: scanner ? 'scanner' : 'viewer', none, clash: !!o && now - o.at < SHARE_STALE_MS, ...(behind ? { oldScanner: shared!.meta.build ?? 'before 0.8.9' } : {}) };
 }

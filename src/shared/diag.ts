@@ -1,3 +1,4 @@
+import { BUILD } from './build';
 import type { ShareView } from './share';
 import type { CycleStats } from './watch';
 
@@ -37,6 +38,8 @@ export const slowText = (s: SlowLoad) => `${s.step} ${(s.ms / 1000).toFixed(1)} 
 
 export interface DiagInfo {
   version: string;
+  /** the background's build (v0.8.9) */
+  build?: string;
   schemaVersion: number | null;
   userAgent: string;
   settings: unknown;
@@ -85,10 +88,11 @@ export function netLine(n: NetStats | undefined): string {
 }
 
 /** Plain-text diagnostics the user can paste into a chat/issue. Contains no wallet or personal data. */
-export function diagText(d: DiagInfo, now = Date.now()): string {
+export function diagText(d: DiagInfo, now = Date.now(), panel = BUILD): string {
   const iso = (t: number) => new Date(t).toISOString();
   const lines = [
     `Dexie Entry ${d.version} · schema ${d.schemaVersion ?? '?'} · ${iso(now)}`,
+    `build: panel ${panel} · background ${d.build ?? '?'}`,
     `browser: ${browserName(d.userAgent)}`,
     `UA: ${d.userAgent}`,
     `settings: ${JSON.stringify(d.settings)}`,

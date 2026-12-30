@@ -3,6 +3,7 @@
 // (sync allows 8 KB per item, 100 KB in all): `sh:meta` says who and when, `sh:0`, `sh:1`… hold the rows. Display data
 // only — not in the backup, and no alert is ever made from it.
 
+import { BUILD } from './build';
 import type { HoldState } from './messages';
 import type { WatchItem } from './watch';
 
@@ -24,6 +25,8 @@ export interface ShareMeta {
   at: number;
   /** number of row items */
   n: number;
+  /** the scanner's version (v0.8.9); absent = before that */
+  build?: string;
 }
 
 /** what a viewer shows of a watched coin */
@@ -51,7 +54,7 @@ const watchRow = (w: WatchItem) => [
 ];
 
 /** the storage items of one publish */
-export function encodeShare(by: string, at: number, holds: Record<string, HoldState>, list: readonly WatchItem[]): Record<string, unknown> {
+export function encodeShare(by: string, at: number, holds: Record<string, HoldState>, list: readonly WatchItem[], build = BUILD): Record<string, unknown> {
   const chunks: { h: unknown[]; w: unknown[] }[] = [];
   let size = Infinity;
   const add = (k: 'h' | 'w', row: unknown[]) => {
@@ -65,7 +68,7 @@ export function encodeShare(by: string, at: number, holds: Record<string, HoldSt
   };
   for (const [id, s] of Object.entries(holds)) add('h', holdRow(id, s));
   for (const w of list) add('w', watchRow(w));
-  const meta: ShareMeta = { by, at, n: chunks.length };
+  const meta: ShareMeta = { by, at, n: chunks.length, ...(build === 'dev' ? {} : { build }) };
   return { ...Object.fromEntries(chunks.map((c, i) => [`${SHARE_PREFIX}${i}`, c])), [SHARE_META]: meta };
 }
 
@@ -75,7 +78,7 @@ export function parseShareMeta(x: unknown): ShareMeta | null {
   const r = x && typeof x === 'object' ? (x as Record<string, unknown>) : null;
   const at = num(r?.at);
   if (!r || at == null || !(typeof r.by === 'string' || r.by === null)) return null;
-  return { by: r.by, at, n: Math.min(64, Math.max(0, num(r.n) ?? 0)), ...(typeof r.from === 'string' ? { from: r.from } : {}) };
+  return { by: r.by, at, n: Math.min(64, Math.max(0, num(r.n) ?? 0)), ...(typeof r.from === 'string' ? { from: r.from } : {}), ...(typeof r.build === 'string' ? { build: r.build.slice(0, 20) } : {}) };
 }
 
 /** a snapshot of chrome.storage.sync → the shared result; null when there is none. Broken rows are skipped. */
@@ -123,6 +126,14 @@ export function sharedChange(changes: Record<string, { oldValue?: unknown; newVa
   return b != null && of('oldValue') !== b;
 }
 
+/** is version `a` older than `b`; unknown = older */
+export function olderThan(a: string | undefined, b: string): boolean {
+  if (!a) return true;
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return false;
+}
+
 /** how this computer stands: what the side panel and Diagnostics say about it */
 export interface ShareView {
   role: 'scanner' | 'viewer';
@@ -130,4 +141,6 @@ export interface ShareView {
   none: boolean;
   /** another computer publishes too */
   clash: boolean;
+  /** a viewer: the scanner's version when it is older than this one (v0.8.9) */
+  oldScanner?: string;
 }

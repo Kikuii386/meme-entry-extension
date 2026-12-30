@@ -2,6 +2,7 @@ import { normalizeSettings, type Settings } from '../core/settings';
 import { parsePairPath } from '../core/parse';
 import { supplyOf } from '../core/format';
 import type { FullResult } from '../background/analyze';
+import { onOld } from '../shared/build';
 import { reportError, send, type PairRef } from '../shared/messages';
 import { sharedChange } from '../shared/share';
 import { chartPriceNow, chartTf, DEX_SILENT, parseChartPayload, type ChartIssue } from '../core/chartData';
@@ -586,6 +587,7 @@ async function init(): Promise<void> {
   // overlays left by an earlier (now dead) copy of the extension, and the old floating panel
   for (const el of document.querySelectorAll(`${HOST_TAG}, meme-entry-panel`)) el.remove();
   syncSig = await readSync().catch(() => ''); // defaults
+  onOld(() => overlay.set({})); // the card says it, and stops saying it (v0.8.9)
   overlay.set({ opacity: settings.overlay.opacity, toggles });
   bridge.onChartChanged(() => {
     // symbol / interval changed on the chart: our drawings are already gone; analyse again once the

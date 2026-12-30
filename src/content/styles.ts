@@ -47,6 +47,7 @@ tr.head td.l { color: var(--text); }
 .acts input::placeholder { color: var(--muted); }
 .acts input.bad { border-bottom-color: var(--down); }
 .acts.note { overflow: hidden; text-overflow: ellipsis; }
+.old { padding: 4px 10px 6px; border-top: 1px solid var(--line); white-space: normal; }
 .acts > * { overflow: hidden; text-overflow: ellipsis; }
 button {
   all: unset; color: var(--muted); cursor: pointer; font: inherit; line-height: 20px;

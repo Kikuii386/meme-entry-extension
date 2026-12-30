@@ -1,3 +1,4 @@
+import { answeredBuild } from './build';
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { StoredCard } from '../background/stored';
 import type { SavedBacktest } from './backtestView';
@@ -107,7 +108,8 @@ export interface BtProgress {
   miss?: string;
 }
 
-export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
+/** `build`: the background's (v0.8.9) */
+export type Response<T> = ({ ok: true; data: T } | { ok: false; error: string }) & { build?: string };
 
 export type ResultOf<R extends Request['type']> =
   R extends 'analyze:safety' ? SafetyResult :
@@ -131,7 +133,14 @@ export type ResultOf<R extends Request['type']> =
   unknown;
 
 export async function send<R extends Request>(req: R): Promise<ResultOf<R['type']>> {
-  const res = (await chrome.runtime.sendMessage(req)) as Response<ResultOf<R['type']>> | undefined;
+  let res: Response<ResultOf<R['type']>> | undefined;
+  try {
+    res = (await chrome.runtime.sendMessage(req)) as Response<ResultOf<R['type']>> | undefined;
+  } catch (e) {
+    if (chrome.runtime?.id) answeredBuild(undefined); // a reloaded extension's own pages are torn down instead
+    throw e;
+  }
+  answeredBuild(res?.build);
   if (!res) throw new Error('ไม่มีการตอบกลับจาก background');
   if (!res.ok) throw new Error(res.error);
   return res.data;

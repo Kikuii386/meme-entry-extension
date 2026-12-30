@@ -16,9 +16,12 @@
 
 Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `key` ใน manifest — ไม่ขึ้นกับว่าแตกไฟล์ไว้โฟลเดอร์ไหน) · Every computer gets the same extension ID, so settings, Watching and trades sync through the same Google account.
 
-**อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
-- ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
-- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่ — ยกเว้นตอนอัปเดตเป็น 0.4.0 ที่ ID เปลี่ยนครั้งเดียว ดู CHANGELOG)
+**อัปเดตเป็นเวอร์ชันใหม่** — แทนที่ไฟล์ → กด Reload → กด F5 ที่ Dexscreener · **ห้ามกด Remove** (ข้อมูลที่ซิงค์จะถูกลบจากทุกเครื่อง):
+1. แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม
+2. กด ⟳ (Reload) ที่การ์ด Dexie Entry ใน `chrome://extensions` / `edge://extensions`
+3. กด F5 ที่หน้า Dexscreener
+
+ถ้า side panel หรือการ์ดขึ้น `Old version still running` = ยังไม่ได้กด Reload (v0.8.9)
 
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 

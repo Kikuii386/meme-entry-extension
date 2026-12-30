@@ -68,7 +68,7 @@ describe('zip for the team', () => {
     expect([...b.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const t = b.subarray(3).toString('utf8');
     expect(t).toContain('\r\n');
-    for (const s of ['chrome://extensions', 'Developer mode', 'Load unpacked', `เลือกโฟลเดอร์ ${EXT_FOLDER}`, 'ลบตัวเก่า', 'แทนที่ไฟล์ในโฟลเดอร์เดิม', '⟳', 'v1.2.3']) {
+    for (const s of ['chrome://extensions', 'Developer mode', 'Load unpacked', `เลือกโฟลเดอร์ ${EXT_FOLDER}`, 'ห้ามกด Remove', 'แทนที่ไฟล์ในโฟลเดอร์เดิม', '⟳', 'v1.2.3']) {
       expect(t).toContain(s);
     }
   });

@@ -3,6 +3,7 @@
 // It only places and renders; what it shows comes from model.ts.
 import type { FullResult } from '../background/analyze';
 import { h, replaceChildren, type Child } from '../shared/dom';
+import { isOld, OLD_TEXT } from '../shared/build';
 import { reportError } from '../shared/messages';
 import { LAYOUT } from './anchors';
 import { ACTION_LABEL, expandedActions, expandedRows, topActions, type Action, type ExpandedContext, type Row, type TableModel, type Tone } from './model';
@@ -279,7 +280,7 @@ export class Overlay {
       class: 'tbl' + (s.expanded ? ' expanded' : ''),
       style,
       on: { click: this.toggle, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(e); } } },
-    }, this.rowsTable([...s.model!.rows, ...this.dataFromRow()]), this.renderShortcut(), s.note ? h('div', { class: 'acts note muted' }, s.note) : null);
+    }, this.rowsTable([...s.model!.rows, ...this.dataFromRow()]), this.renderShortcut(), s.note ? h('div', { class: 'acts note muted' }, s.note) : null, isOld() ? h('div', { class: 'old down' }, OLD_TEXT) : null);
     box.tabIndex = 0;
     box.dataset.at = at;
     box.setAttribute('role', 'button');
@@ -397,7 +398,7 @@ export class Overlay {
 
   private renderBadge(): HTMLElement {
     const b = h('div', { class: 'badge', style: `right:${BADGE_INSET}px;bottom:${BADGE_INSET}px`, on: { click: this.toggle } },
-      [...this.state.model!.badge, ...this.dataFromRow().map((r) => ({ text: r.label, tone: r.labelTone }))].map((seg) => h('span', { class: 'seg' + cls(seg.tone) }, seg.text)));
+      [...this.state.model!.badge, ...this.dataFromRow().map((r) => ({ text: r.label, tone: r.labelTone })), ...(isOld() ? [{ text: OLD_TEXT, tone: 'down' as Tone }] : [])].map((seg) => h('span', { class: 'seg' + cls(seg.tone) }, seg.text)));
     b.tabIndex = 0;
     b.setAttribute('role', 'button');
     return b;

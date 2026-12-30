@@ -323,5 +323,6 @@ export const unsentNotice = (u: { n: number; reason: string } | null | undefined
 /** the line under the tabs: nobody scans, or two computers do */
 export function scanNotice(s: ShareView | undefined): string {
   if (s?.none) return 'No computer is scanning. Turn on Send from this computer';
-  return s?.clash ? 'Two computers are scanning. Turn off Send from this computer on one' : '';
+  if (s?.clash) return 'Two computers are scanning. Turn off Send from this computer on one';
+  return s?.oldScanner ? `The scanner runs an older version (${s.oldScanner}). Update that computer` : '';
 }
