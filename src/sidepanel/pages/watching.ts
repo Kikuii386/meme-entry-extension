@@ -9,7 +9,7 @@ import { h, setAttr } from '../../shared/dom';
 import { send } from '../../shared/messages';
 import { HELD_TEXT } from '../../shared/trades';
 import { MAX_WL } from '../../shared/watch';
-import { watchGroups, type WRow } from '../model';
+import { watchGroups, withLive, type WRow } from '../model';
 import type { View } from '../shell';
 import { errText, rememberGroup, S, type Group } from '../store';
 import { icon, ICON, syncList, text, titleRow } from '../ui';
@@ -114,7 +114,7 @@ export function watchingView(a: { refresh(): void }): View {
 
   const root = h('div', { class: 'page watching' }, titleRow('Watching', count), form, msg, groupBox, empty);
   const update = () => {
-    const list = S.state?.list ?? [];
+    const list = S.state ? withLive(S.state, S.live).list : [];
     text(count, `${list.length} of ${MAX_WL}`);
     add.disabled = list.length >= MAX_WL;
     text(msg, S.addMsg);

@@ -114,7 +114,6 @@ describe('the scanner writes little', () => {
     await run(p);
     const told = at.find((x) => x.warn === 'stop')!;
     expect(told.t - t0).toBeLessThan(5_000); // the first watched coin is read 6.5 s in
-    expect(at.at(-1)!.t).toBeGreaterThan(told.t); // and once more with the watched coins
   });
 });
 

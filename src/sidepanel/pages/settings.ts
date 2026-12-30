@@ -4,6 +4,7 @@
 import { TOGGLE_ROWS } from '../../content/overlay';
 import { costPct, STOP_PCT, type ThemePref } from '../../core/settings';
 import type { DisplayUnit } from '../../core/format';
+import { BUILD } from '../../shared/build';
 import { browserName, cycleLine, diagText, netLine, shareLine, slowText } from '../../shared/diag';
 import { h, setAttr, type Child } from '../../shared/dom';
 import { send } from '../../shared/messages';
@@ -315,7 +316,7 @@ export function subPageView(p: NonNullable<SubPage>, a: { back(): void; refresh(
     clear.disabled = !d?.errors.length && !d?.slow?.length;
     text(msg, S.diagMsg);
     info.replaceChildren(...[
-      h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}` : 'Loading'),
+      h('p', { class: 'note' }, d ? `${d.version}  schema ${d.schemaVersion ?? '?'}  watching ${d.watchlist.count}  panel ${BUILD}  background ${d.build ?? '?'}` : 'Loading'),
       d ? h('p', { class: 'note' }, `browser: ${browserName(d.userAgent)}`) : null,
       d ? h('p', { class: 'note' }, shareLine(d.share, Date.now())) : null,
       d ? h('p', { class: 'note' }, cycleLine(d.meta)) : null,

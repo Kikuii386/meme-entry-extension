@@ -6,7 +6,7 @@ import { fmtSignedPct, fmtValue, type DisplayUnit } from '../core/format';
 import { bkkClock, NEAR_BUY, THIN_TEXT, TOO_DEEP_TEXT } from '../core/strategy';
 import type { WatchItem } from '../shared/watch';
 import { capitalText, chainName, pairLink } from '../shared/alertText';
-import type { HoldState, PopupState } from '../shared/messages';
+import { liveKey, type HoldState, type LivePrice, type PopupState } from '../shared/messages';
 import { SHARE_STALE_MS, type ShareView } from '../shared/share';
 import type { BackupView } from '../background/backup';
 import { tradeResult } from '../shared/trades';
@@ -102,6 +102,25 @@ export function holdingCards(h: PopupState['holdings'], unit: DisplayUnit, stopF
     };
   });
   return { cards, up: cards.filter((c) => c.sign > 0).length, down: cards.filter((c) => c.sign < 0).length };
+}
+
+/**
+ * A viewer's live prices over the shared result (v0.8.9): price and % only. The due rule, the heads-up, the watched
+ * coin's signal and "Last scan" stay the scanner's; no price read → the shared one.
+ */
+export function withLive(s: PopupState, live: Record<string, LivePrice>): PopupState {
+  if (s.share?.role !== 'viewer') return s;
+  return {
+    ...s,
+    holdings: s.holdings.map((h) => {
+      const l = live[liveKey(h.trade.chain, h.trade.pair)];
+      return l ? { trade: h.trade, state: { ...(h.state ?? { pending: null, at: Date.now() }), price: l.price } } : h;
+    }),
+    list: s.list.map((w) => {
+      const l = live[liveKey(w.chain, w.pair)];
+      return l ? { ...w, last: l.price, ch24: l.ch24 ?? w.ch24 } : w;
+    }),
+  };
 }
 
 // ---------- Watching ----------
@@ -301,8 +320,14 @@ export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` :
 export const scanIsOld = (t: number | null | undefined, nowMs = Date.now()) => !!t && nowMs - t > SHARE_STALE_MS;
 /** "2 sell alerts not sent. Telegram not reachable" (v0.8.8) */
 export const unsentNotice = (u: { n: number; reason: string } | null | undefined): string => (u?.n ? `${u.n} sell alert${u.n > 1 ? 's' : ''} not sent. ${u.reason}` : '');
+/** a viewer may put the data back itself after this long (v0.8.9: the scanner does it within a minute) */
+export const PUT_BACK_AFTER_MS = 5 * 60_000;
+export const WIPED_TEXT = 'Synced data was deleted. Restoring';
+export const canPutBack = (s: PopupState | null, nowMs = Date.now()) => !!s?.wiped && s.share?.role === 'viewer' && nowMs - s.wiped.at >= PUT_BACK_AFTER_MS;
+
 /** the line under the tabs: nobody scans, or two computers do */
 export function scanNotice(s: ShareView | undefined): string {
   if (s?.none) return 'No computer is scanning. Turn on Send from this computer';
-  return s?.clash ? 'Two computers are scanning. Turn off Send from this computer on one' : '';
+  if (s?.clash) return 'Two computers are scanning. Turn off Send from this computer on one';
+  return s?.oldScanner ? `The scanner runs an older version (${s.oldScanner}). Update that computer` : '';
 }

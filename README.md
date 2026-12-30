@@ -16,9 +16,14 @@
 
 Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `key` ใน manifest — ไม่ขึ้นกับว่าแตกไฟล์ไว้โฟลเดอร์ไหน) · Every computer gets the same extension ID, so settings, Watching and trades sync through the same Google account.
 
-**อัปเดตเป็นเวอร์ชันใหม่** — เลือกอย่างใดอย่างหนึ่ง:
-- ลบตัวเก่าใน `chrome://extensions` แล้วติดตั้งตัวใหม่ตามขั้นบน (Watchlist และการตั้งค่าจะหาย)
-- แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม → กด ⟳ ที่การ์ด Dexie Entry → รีเฟรชหน้า Dexscreener (Watchlist และการตั้งค่ายังอยู่ — ยกเว้นตอนอัปเดตเป็น 0.4.0 ที่ ID เปลี่ยนครั้งเดียว ดู CHANGELOG)
+**อัปเดตเป็นเวอร์ชันใหม่** — แทนที่ไฟล์ → กด Reload → กด F5 ที่ Dexscreener · **ห้ามกด Remove** (ข้อมูลที่ซิงค์จะถูกลบจากทุกเครื่อง):
+1. แตก zip ตัวใหม่ แล้วเอาไฟล์ไปแทนที่ไฟล์ในโฟลเดอร์ `meme-entry-extension` เดิม
+2. กด ⟳ (Reload) ที่การ์ด Dexie Entry ใน `chrome://extensions` / `edge://extensions`
+3. กด F5 ที่หน้า Dexscreener
+
+ถ้า side panel หรือการ์ดขึ้น `Old version still running` = ยังไม่ได้กด Reload (v0.8.9)
+
+ถ้าเผลอกด Remove (v0.8.9): เครื่องสแกนเก็บสำเนาไว้และเขียนกลับให้ภายในราว 1 นาที (ส่งข้อความ `Synced data was deleted and put back`) · เครื่องอื่นกด `Put back` ได้หลัง 5 นาที
 
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 
@@ -143,7 +148,8 @@ macOS: ถ้าไม่เห็นแจ้งเตือน ให้เป
 ### 6. แจ้งเตือน (v0.3): Telegram
 
 - **สแกนเครื่องเดียว (v0.8.3)**: เฉพาะเครื่องที่เปิด `Send from this computer` สแกนและส่ง แล้วส่งผลผ่านซิงค์ เครื่องอื่นแสดงผลนั้นโดยไม่เรียก GeckoTerminal ตามรอบ
-  - ผลเก่ากว่า 6 นาที → `Last scan 13:02` เป็นสีแดง และการ์ด Holding ขึ้น `Not checked since 13:02` · ไม่มีเครื่องอื่นรับช่วงแทนเอง · `Scan now` = สแกนในเครื่องนั้นหนึ่งรอบ ไม้ที่ถือก่อน
+  - ผลเก่ากว่า 8 นาที (v0.8.9) → `Last scan 13:02` เป็นสีแดง และการ์ด Holding ขึ้น `Not checked since 13:02` · ไม่มีเครื่องอื่นรับช่วงแทนเอง · `Scan now` บนเครื่องที่ไม่ได้สแกน = อ่านราคาใหม่เท่านั้น (v0.8.9)
+  - ราคาและ % บนเครื่องที่ไม่ได้สแกนอ่านสดจาก Dexscreener ทุก 30 วินาทีขณะเปิด side panel (v0.8.9) · กฎที่ค้างและ `Last scan` มาจากเครื่องสแกน
   - ไม่มีเครื่องไหนเปิด → `No computer is scanning. Turn on Send from this computer` · เปิดสองเครื่อง → เตือนทั้งสองเครื่อง
   - ทุกรอบ: ราคาสดของทุกเหรียญจาก Dexscreener · แท่งเทียน GeckoTerminal อ่าน pool ละครั้งหลังแท่ง 15m ปิด (+2 นาที) ไม้ที่ถือ → Ready to buy → ที่เหลือ · ระหว่างแท่ง ถ้าราคาสดแตะ Stop / Floor / RSI 80 / Buy below → อ่าน GeckoTerminal ยืนยันหนึ่งครั้งก่อนเตือน
   - HTTP 429 → พัก แล้วทำต่อจาก pool ที่ค้าง ไม่มีแท่งปิดไหนถูกข้าม

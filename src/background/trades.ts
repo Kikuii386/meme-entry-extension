@@ -4,6 +4,7 @@
 // Two computers pressing at once: the last write wins (chrome.storage.sync).
 
 import { logError } from './errlog';
+import { frozenCopy } from './mirror';
 import {
   fromCompact, mergeHistory, mergeOpenTrades, normalizeClosed, normalizeTrade, pressClosed, pressEdit, pressEditSold, pressEntered, pressSold, pressUndo, RECENT_MAX,
   RECENT_PREFIX, samePair, toCompact, type ClosedTrade, type PressResult, type UserTrade,
@@ -21,8 +22,8 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function storedTrades(): Promise<UserTrade[]> {
-  const all = (await area().get(null)) as Record<string, unknown>;
+async function storedTrades(also: Record<string, unknown> | null = null): Promise<UserTrade[]> {
+  const all = { ...also, ...((await area().get(null)) as Record<string, unknown>) };
   const out: UserTrade[] = [];
   for (const [k, v] of Object.entries(all)) {
     if (!k.startsWith(TRADE_PREFIX)) continue;
@@ -34,7 +35,7 @@ async function storedTrades(): Promise<UserTrade[]> {
 
 /** the open trades, one per pair (two trades on one pair from two computers are shown merged — see mergeOpenTrades) */
 export async function openTrades(): Promise<UserTrade[]> {
-  return mergeOpenTrades(await storedTrades()).trades;
+  return mergeOpenTrades(await storedTrades(await frozenCopy())).trades; // while sync is wiped, the copy too (v0.8.9)
 }
 
 /**

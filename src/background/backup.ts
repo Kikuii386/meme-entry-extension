@@ -22,6 +22,7 @@ import { splitItem } from '../shared/watch';
 import { logError } from './errlog';
 import { errMsg, getJSON, postText, withRetry } from './http';
 import { queues } from './api';
+import { wipedAt } from './mirror';
 import { KEYS, safeSet, syncSet } from './storage';
 import { loadTelegram, normalizeTelegram, sendsFromHere } from './telegram';
 import { addToHistory, closedTrades, openTrades, recentClosed, TRADE_PREFIX, trimRecent } from './trades';
@@ -84,6 +85,7 @@ export async function runBackup(manual: boolean, now = Date.now(), opt: { confir
     return { outcome: 'not-set' };
   }
   if (!manual && !(await sendsFromHere())) return { outcome: 'not-sender' };
+  if (!manual && (await wipedAt())) return { outcome: 'skipped' }; // never write a wiped store over the sheet (v0.8.9)
   const backup = await currentBackup(now);
   const hash = backupHash(backup);
   const st = await backupStatus();

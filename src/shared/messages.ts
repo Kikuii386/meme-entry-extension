@@ -1,3 +1,4 @@
+import { answeredBuild } from './build';
 import type { FullResult, SafetyResult } from '../background/analyze';
 import type { StoredCard } from '../background/stored';
 import type { SavedBacktest } from './backtestView';
@@ -40,9 +41,18 @@ export interface PopupState {
   scanning?: boolean;
   /** sell alerts Telegram has not taken yet, and why (v0.8.8) */
   unsent?: { n: number; reason: string } | null;
+  /** v0.8.9: sync was wiped (since then), the copy is not back yet */
+  wiped?: { at: number } | null;
   /** v0.8.3: does this computer scan, does any, do two */
   share?: ShareView;
 }
+
+/** a price read now (v0.8.9), by liveKey */
+export interface LivePrice {
+  price: number;
+  ch24: number | null;
+}
+export const liveKey = (chain: string, pair: string) => `${chain}:${pair.toLowerCase()}`;
 
 export interface PairRef {
   chain: string;
@@ -79,6 +89,10 @@ export type Request =
   | { type: 'wl:remove'; id: string }
   | { type: 'wl:clear' }
   | { type: 'wl:scanNow' }
+  /** a viewer's side panel: live price and 24h change of held and watched pairs (v0.8.9) */
+  | { type: 'live:prices' }
+  /** a viewer: write this computer's copy of the synced data back (v0.8.9) */
+  | { type: 'wipe:putBack' }
   | { type: 'backtest:run'; ref: PairRef; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }
@@ -98,7 +112,8 @@ export interface BtProgress {
   miss?: string;
 }
 
-export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
+/** `build`: the background's (v0.8.9) */
+export type Response<T> = ({ ok: true; data: T } | { ok: false; error: string }) & { build?: string };
 
 export type ResultOf<R extends Request['type']> =
   R extends 'analyze:safety' ? SafetyResult :
@@ -111,6 +126,7 @@ export type ResultOf<R extends Request['type']> =
   R extends 'backtest:run' ? SavedBacktest :
   R extends 'trade:act' ? TradeOutcome :
   R extends 'pair:price' ? number | null :
+  R extends 'live:prices' ? Record<string, LivePrice> :
   R extends 'card:stored' ? StoredCard | null :
   R extends 'tg:get' | 'tg:save' | 'tg:test' | 'tg:samples' ? TelegramView :
   R extends 'backup:get' | 'backup:save' ? BackupView :
@@ -121,7 +137,14 @@ export type ResultOf<R extends Request['type']> =
   unknown;
 
 export async function send<R extends Request>(req: R): Promise<ResultOf<R['type']>> {
-  const res = (await chrome.runtime.sendMessage(req)) as Response<ResultOf<R['type']>> | undefined;
+  let res: Response<ResultOf<R['type']>> | undefined;
+  try {
+    res = (await chrome.runtime.sendMessage(req)) as Response<ResultOf<R['type']>> | undefined;
+  } catch (e) {
+    if (chrome.runtime?.id) answeredBuild(undefined); // a reloaded extension's own pages are torn down instead
+    throw e;
+  }
+  answeredBuild(res?.build);
   if (!res) throw new Error('ไม่มีการตอบกลับจาก background');
   if (!res.ok) throw new Error(res.error);
   return res.data;

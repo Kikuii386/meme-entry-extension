@@ -34,10 +34,12 @@ import {
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { lookupCanonical } from './address';
+import { frozenCopy } from './mirror';
 import { fetchCandles, fetchPairs, isWholeHistory, pruneStoredCandles, requestCounts, storedCandles } from './api';
 import type { Fresh } from './cache';
 import { runSafety } from './analyze';
-import { isScanner, publish } from './share';
+import { PUBLISH_EVERY_MS, SHARE_STALE_MS } from '../shared/share';
+import { isScanner, publish, publishedAt } from './share';
 import { flushNet } from './netstats';
 import { logError } from './errlog';
 import { errMsg, HttpError, isRetryable } from './http';
@@ -64,7 +66,7 @@ let laterHold: Record<string, HoldState> | null = null;
 
 /** the list: what the user chose (sync, one key per coin) joined with this computer's scan state */
 export async function getList(): Promise<WatchItem[]> {
-  const all = (await chrome.storage.sync.get(null)) as Record<string, unknown>;
+  const all = { ...(await frozenCopy()), ...((await chrome.storage.sync.get(null)) as Record<string, unknown>) };
   const defs = Object.entries(all).filter(([k]) => k.startsWith(WATCH_PREFIX)).map(([, v]) => v);
   const st = laterState ?? (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
   return joinItems(defs, st && typeof st === 'object' ? (st as Record<string, unknown>) : {});
@@ -566,9 +568,10 @@ async function livePairs(refs: readonly PairRef[]): Promise<Map<string, DexPair>
 
 /** a watched pool that keeps failing (not a 429) is asked at most this often per 15m close */
 const FAILS_PER_CLOSE = 2;
-/** publish at the start of a cycle too when the last one is this old (long interval, long cycles): viewers call 6 min stale */
-const PUBLISH_MAX_AGE_MS = 4 * 60_000;
-let lastPublish = 0;
+/** a cycle at most this long before the 4 min are up publishes: the alarm is not to the second */
+const PUBLISH_SLACK_MS = 30_000;
+/** publish at the start of a cycle too when the last one is this old (long interval, long cycles): viewers call 8 min stale */
+const PUBLISH_LATE_MS = SHARE_STALE_MS - 2 * 60_000;
 
 /**
  * One cycle (v0.8.3). Live prices first; then every pool is judged from its candles — read from GeckoTerminal once after
@@ -591,9 +594,10 @@ async function runScan(gen: number, force: boolean): Promise<void> {
     // the results for the other computers: once at the end of the cycle, and at once when a rule or a warning changed
     const share = async () => {
       if (!scanner || !mine()) return;
-      lastPublish = Date.now();
-      await publish(await holdStates(), await getList(), lastPublish);
+      await publish(await holdStates(), await getList(), Date.now());
     };
+    /** ms since this computer last published; Infinity = never (read from sync: a new worker knows too) */
+    const publishAge = async () => Date.now() - ((await publishedAt()) || -Infinity);
     if (Date.now() - lastRepair > REPAIR_EVERY_MS) {
       lastRepair = Date.now();
       await repairAddresses().catch((e) => void logError('scan', e, 'repair addresses'));
@@ -614,7 +618,8 @@ async function runScan(gen: number, force: boolean): Promise<void> {
         w.supply = supplyOf(p) ?? w.supply;
       }
     }, () => true);
-    if (lastPublish && Date.now() - lastPublish > PUBLISH_MAX_AGE_MS) await share();
+    const age = await publishAge();
+    if (age !== Infinity && age > PUBLISH_LATE_MS) await share();
 
     // 1) held trades, ahead of everything else
     const before = await holdStates();
@@ -679,7 +684,8 @@ async function runScan(gen: number, force: boolean): Promise<void> {
       if (changed) await share();
     }
     await writeCycle(mine() ? { ...(held || list.length ? { lastCycle: cycle(held, watched), lastScan: Date.now() } : {}), scanning: false, scanStatus: '' } : null);
-    await share();
+    // v0.8.9: a change was published the moment it happened; otherwise every 4 min
+    if ((await publishAge()) >= PUBLISH_EVERY_MS - PUBLISH_SLACK_MS) await share();
   } catch (e) {
     void logError('scan', e);
     await writeCycle(mine() ? { scanning: false, scanStatus: `สแกนผิดพลาด: ${errMsg(e)}` } : null).catch(() => undefined);
@@ -752,6 +758,7 @@ const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2
 export async function scanNow(): Promise<{ started: boolean }> {
   const settings = await loadSettings();
   await syncAlarm(undefined, settings);
+  if (!(await isScanner())) return { started: false }; // v0.8.9: a viewer reads live prices only (the panel does), no candles
   if (scanning) {
     if (Date.now() - scanStartedAt <= 3 * settings.scanIntervalMin * 60_000) return { started: false };
     void logError('scan', `scan stuck since ${hhmm(scanStartedAt)}`);

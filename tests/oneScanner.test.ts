@@ -199,7 +199,7 @@ describe('viewer and scanner (background)', () => {
     expect(env.store.deviceId).toBe(me);
   });
 
-  it('one publish per cycle; one more at once when a pending / warn state changes', async () => {
+  it('a publish on the first cycle, none while nothing changes, one at once when a pending / warn state changes', async () => {
     const { env, net } = boot({ scanner: true, held: 1, watched: 2 });
     const wl = await import('../src/background/watchlist');
     const at: number[] = [];
@@ -211,12 +211,12 @@ describe('viewer and scanner (background)', () => {
     expect(Object.keys(s.watch)).toHaveLength(2);
     vi.setSystemTime(Date.now() + 120_000);
     await run(wl.scan());
-    expect(at).toHaveLength(2);
+    expect(at).toHaveLength(1); // 2 min later, nothing changed
     net.price[addr(0)] = 0.4; // the stop (0.50) is reached
     net.forming[addr(0)] = { l: 0.4, c: 0.4 };
     vi.setSystemTime(Math.ceil(Date.now() / SLOT) * SLOT + CLOSE_GRACE_SEC * 1000 + 1000); // a close: the watched pairs are read after the held one
     await run(wl.scan());
-    expect(at).toHaveLength(4); // at once + the end of the cycle
+    expect(at).toHaveLength(2); // at once; the rest of the cycle waits for the 4 min
     expect(decodeShare(env.sync)!.holds.u0.warn?.kind).toBe('stop');
   });
 });
@@ -311,12 +311,12 @@ describe('GeckoTerminal calls on the scanner', () => {
     expect(net.tg.filter((m) => m.text.includes('Stop hit, sell now'))).toHaveLength(1);
   });
 
-  it('Scan now on a viewer: one local scan, held first, nothing published', async () => {
+  it('Scan now on a viewer: no candle scan (v0.8.9), nothing published', async () => {
     const { env, net } = boot({ scanner: false, held: 1, watched: 1 });
     const wl = await import('../src/background/watchlist');
-    await run(wl.scanNow());
+    expect(await run(wl.scanNow())).toEqual({ started: false });
     await run(wl.scanDone());
-    expect(net.gt.map(poolOf)).toEqual([addr(0), addr(100)]);
+    expect(net.gt).toEqual([]);
     expect(env.sync[SHARE_META]).toBeUndefined();
     expect(env.alarms.size).toBe(0);
   });
@@ -376,5 +376,23 @@ describe('Diagnostics', () => {
     vi.setSystemTime(Date.now() + 16 * 60_000);
     const later = (await bg.handleForTests({ type: 'diag:get' })) as import('../src/shared/diag').DiagInfo;
     expect(later.net?.last15).toEqual({});
+  });
+});
+
+// v0.8.9 A: Chromium refills 36 sync writes an hour; a publish per cycle was ~30
+describe('publishing', () => {
+  it('nothing changing: a publish every 4 min, not every cycle, also after the worker restarts', async () => {
+    const { env } = boot({ scanner: true, held: 1, watched: 1 });
+    const at: number[] = [];
+    chrome.storage.onChanged.addListener((c, area) => { if (area === 'sync' && c[SHARE_META]) at.push(Date.now()); });
+    for (let i = 0; i < 9; i++) {
+      vi.resetModules(); // a new worker each cycle
+      const wl = await import('../src/background/watchlist');
+      await run(wl.scan());
+      await vi.advanceTimersByTimeAsync(120_000 - ((Date.now() - NOW) % 120_000));
+    }
+    expect(env.sync[SHARE_META]).toBeTruthy();
+    expect(at.length).toBeGreaterThanOrEqual(4);
+    expect(at.length).toBeLessThanOrEqual(5); // 18 min
   });
 });

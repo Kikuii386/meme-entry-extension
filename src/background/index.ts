@@ -21,12 +21,14 @@ import { applyTrade, closedTrades, mergeRecentIntoHistory, persistTradeMerges, T
 import { noteShareMeta, readShare, release, shareView } from './share';
 import { netStats } from './netstats';
 import { clearSlow, noteSlow, slowLoads } from './slow';
-import { popupState, preload, remember, storedCard, withLastKnown } from './stored';
-import { SHARE_META } from '../shared/share';
+import { livePrices, popupState, preload, remember, storedCard, withLastKnown } from './stored';
+import { SHARE_META, SHARE_PREFIX } from '../shared/share';
+import { COPY_DELAY_MS, MIRROR_ALARM, reconcile, wipedAt } from './mirror';
+import { BUILD } from '../shared/build';
 import { MAX_WL, WATCH_PREFIX } from '../shared/watch';
 import { RECENT_PREFIX } from '../shared/trades';
 import { onStorageChange, quietOldAlerts } from './alerts';
-import { flush, OUTBOX_ALARM, setNotifier } from './outbox';
+import { emit, flush, OUTBOX_ALARM, setNotifier } from './outbox';
 import { loadTelegram, maskToken, normalizeTelegram, parseChatTarget, sendSamples, sendsFromHere, sendTelegram, telegramReady, telegramStatus } from './telegram';
 import { testCard } from '../shared/alertText';
 import { samePair } from '../shared/trades';
@@ -59,7 +61,31 @@ const ready: Promise<void> = (async () => {
   await migrateCostDefault().catch((e) => void logError('startup', e));
   await persistTradeMerges().catch((e) => void logError('startup', e));
   await ensureDailyBackup().catch((e) => void logError('startup', e));
+  // the local copy of what is synced; a wipe that happened while this computer was off is seen here (v0.8.9)
+  await guard().catch((e) => void logError('sync guard', e));
 })();
+
+/** bring the local copy and sync together; after a wipe, say once that everything is back */
+async function guard(o: { byHand?: boolean } = {}): Promise<void> {
+  const ended = await reconcile(o);
+  if (ended || (await wipedAt())) await syncAlarm(); // held trades of the copy keep the scan alarm on
+  if (!ended) return;
+  const n = ended.trades;
+  await emit({ key: `wipe|${ended.at}`, text: `Synced data was deleted and put back: ${n} trade${n === 1 ? '' : 's'}` });
+}
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+/** a removal is looked at at once (a wipe must be seen before anything reads); additions and edits after 5 s */
+function watchSync(changes: Record<string, chrome.storage.StorageChange>): void {
+  const keys = Object.keys(changes).filter((k) => !k.startsWith(SHARE_PREFIX));
+  if (!keys.length) return;
+  if (keys.some((k) => changes[k].newValue === undefined)) {
+    void ready.then(() => guard()).catch((e) => void logError('sync guard', e));
+    void ready.then(() => syncAlarm()); // held trades keep the scan alarm on while sync is wiped
+    return;
+  }
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => void ready.then(() => guard()).catch((e) => void logError('sync guard', e)), COPY_DELAY_MS);
+}
 
 // alerts the last worker could not send (v0.8.8)
 void ready.then(flush);
@@ -96,6 +122,7 @@ async function diagnostics(): Promise<DiagInfo> {
   const { bulk, ...meta } = normalizeMeta(r[KEYS.wlMeta]);
   return {
     version: chrome.runtime.getManifest().version,
+    build: BUILD,
     schemaVersion: typeof r[KEYS.schema] === 'number' ? (r[KEYS.schema] as number) : null,
     userAgent: navigator.userAgent,
     settings: await loadSettings(),
@@ -160,6 +187,10 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
     }
     case 'pair:price':
       return fetchPriceNow(req.ref.chain, req.ref.pair);
+    case 'wipe:putBack':
+      return guard({ byHand: true });
+    case 'live:prices':
+      return livePrices();
     case 'pair:preload':
       return preload(req.ref);
     case 'pop:state':
@@ -237,11 +268,11 @@ async function handle(req: Request, sender?: chrome.runtime.MessageSender): Prom
 
 chrome.runtime.onMessage.addListener((req: Request, sender, sendResponse: (r: Response<unknown>) => void) => {
   handle(req, sender).then(
-    (data) => sendResponse({ ok: true, data }),
+    (data) => sendResponse({ ok: true, data, build: BUILD }),
     (e) => {
       // diag:* failures are not logged: the popup re-reads the log on every change (would loop)
       if (!String(req?.type).startsWith('diag:')) void logError(`message ${req?.type}`, e);
-      sendResponse({ ok: false, error: errMsg(e) });
+      sendResponse({ ok: false, error: errMsg(e), build: BUILD });
     },
   );
   return true; // async response
@@ -254,6 +285,7 @@ function onAlarm(a: { name: string }): void {
     return;
   }
   if (a.name === OUTBOX_ALARM) return void ready.then(flush);
+  if (a.name === MIRROR_ALARM) return void ready.then(() => guard()).catch((e) => void logError('sync guard', e));
   if (a.name !== ALARM) return;
   void ready.then(() => {
     void processBulk(); // resumes a batch a killed worker left behind (no-op otherwise)
@@ -263,6 +295,7 @@ function onAlarm(a: { name: string }): void {
 chrome.alarms.onAlarm.addListener(onAlarm);
 chrome.notifications.onClicked.addListener(onNotificationClick);
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync') watchSync(changes); // first: what reads below see the wipe
   if (area === 'sync' && changes[KEYS.settings]) void ready.then(() => syncAlarm());
   // another computer publishing scan results: two scanners?
   if (area === 'sync' && changes[SHARE_META]) void noteShareMeta(changes[SHARE_META].newValue).catch((e) => void logError('share', e));

@@ -1,13 +1,19 @@
 // Bundles src/ into dist/ (one IIFE per entry point) and copies static/.
 import * as esbuild from 'esbuild';
-import { cp, rm, mkdir, copyFile } from 'node:fs/promises';
+import { cp, rm, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
 
 const watch = process.argv.includes('--watch');
-const outdir = 'dist';
+const outdir = process.env.OUTDIR ?? 'dist';
+// v0.8.9: the background is named per version, so a browser that still has the old manifest cannot run new files as old
+const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+const background = `background-${version}`;
 
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 await cp('static', outdir, { recursive: true });
+const manifest = JSON.parse(await readFile(`${outdir}/manifest.json`, 'utf8'));
+manifest.background.service_worker = `${background}.js`;
+await writeFile(`${outdir}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 
 // side panel fonts (side-panel spec §2): bundled from @fontsource, never loaded from Google — latin only
 const FONTS = { fraunces: ['400', '500'], 'dm-sans': ['400', '600'] };
@@ -20,7 +26,7 @@ for (const [family, weights] of Object.entries(FONTS)) {
 
 const options = {
   entryPoints: {
-    background: 'src/background/index.ts',
+    [background]: 'src/background/index.ts',
     content: 'src/content/index.ts',
     page: 'src/page/index.ts',
     sidepanel: 'src/sidepanel/index.ts',
@@ -34,6 +40,7 @@ const options = {
   minify: false,
   minifySyntax: !watch,
   logLevel: 'info',
+  define: { __BUILD__: JSON.stringify(version) },
   legalComments: 'none',
 };
 

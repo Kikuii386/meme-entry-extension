@@ -2,8 +2,9 @@
 // four tabs with counts, the scrolling `main`, and the footer (Last scan · Scan now · Stop n%). Built once;
 // update() only changes text and states.
 import { h, setAttr } from '../shared/dom';
+import { isOld, OLD_TEXT } from '../shared/build';
 import { send } from '../shared/messages';
-import { lastScanText, scanIsOld, scanNotice, unsentNotice } from './model';
+import { canPutBack, lastScanText, scanIsOld, scanNotice, unsentNotice, WIPED_TEXT } from './model';
 import { S, TABS, type Tab } from './store';
 import { icon, ICON, text } from './ui';
 
@@ -36,7 +37,7 @@ export interface Shell {
   update(): void;
 }
 
-export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell {
+export function buildShell(a: { pick(t: Tab): void; flipTheme(): void; scanNow?(): void }): Shell {
   const tgDot = h('span', { class: 'dot' });
   const tgText = h('span');
   const tabs = TABS.map((t) => h('button', { type: 'button', class: 'tab', attrs: { role: 'tab' }, on: { click: () => a.pick(t) } }));
@@ -44,6 +45,11 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
   const scan = h('span', { class: 'last' });
   const notice = h('p', { class: 'notice', attrs: { role: 'status' } });
   const unsent = h('p', { class: 'notice', attrs: { role: 'alert' } });
+  const stale = h('p', { class: 'notice', attrs: { role: 'alert' } });
+  const wiped = h('p', { class: 'notice', attrs: { role: 'alert' } });
+  const wipedText = h('span');
+  const putBack = h('button', { type: 'button', class: 'put-back', on: { click: () => void send({ type: 'wipe:putBack' }).catch(() => undefined) } }, 'Put back');
+  wiped.append(wipedText, putBack);
   let pausedUntil = 0;
   const scanNow = h('button', {
     type: 'button',
@@ -55,6 +61,7 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
         update();
         setTimeout(() => update(), SCAN_NOW_PAUSE_MS);
         void send({ type: 'wl:scanNow' }).catch(() => undefined);
+        a.scanNow?.(); // a viewer: the live prices instead of a scan (v0.8.9)
       },
     },
   }, 'Scan now');
@@ -68,6 +75,8 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
     h('nav', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Pages' } }, tabs),
     notice,
     unsent,
+    stale,
+    wiped,
     main,
     h('footer', null, h('span', { class: 'scan' }, scan, scanNow), stop));
   const update = () => {
@@ -82,10 +91,13 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void }): Shell 
     });
     text(scan, S.state?.scanning ? 'Scanning…' : lastScanText(S.state?.lastScan ?? null));
     scan.classList.toggle('clay', !S.state?.scanning && scanIsOld(S.state?.lastScan));
-    for (const [el, line] of [[unsent, unsentNotice(S.state?.unsent)], [notice, scanNotice(S.state?.share)]] as const) {
+    for (const [el, line] of [[stale, isOld() ? OLD_TEXT : ''], [unsent, unsentNotice(S.state?.unsent)], [notice, scanNotice(S.state?.share)]] as const) {
       text(el, line);
       el.hidden = !line;
     }
+    text(wipedText, S.state?.wiped ? WIPED_TEXT : '');
+    wiped.hidden = !S.state?.wiped;
+    putBack.hidden = !canPutBack(S.state);
     scanNow.disabled = Date.now() < pausedUntil;
     text(stop, `Stop ${S.settings.stopPct}%`);
   };
