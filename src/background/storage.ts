@@ -14,6 +14,7 @@ import { ERROR_LOG_MAX } from '../shared/diag';
 import { normalizeList, normalizeMeta, splitItem, WATCH_PREFIX } from '../shared/watch';
 import { normalizeTrade, soldAlertKey } from '../shared/trades';
 import { logError } from './errlog';
+import { frozenCopy } from './mirror';
 
 export const SCHEMA_VERSION = 3;
 
@@ -56,6 +57,8 @@ export const KEYS = {
   backup: 'backup',
   /** last backup result and the hash of what the sheet accepted (local) */
   backupStatus: 'backupStatus',
+  /** v0.8.9: the local copy of the synced keys (mirror.ts) — holds the bot token, never logged */
+  mirror: 'mirror',
 } as const;
 
 export const ALERT_LOG_MAX = 100;
@@ -161,7 +164,7 @@ export async function migrateCostDefault(): Promise<boolean> {
 
 export async function loadSettings(): Promise<Settings> {
   const r = await chrome.storage.sync.get(KEYS.settings);
-  return normalizeSettings(r[KEYS.settings]);
+  return normalizeSettings(r[KEYS.settings] ?? (await frozenCopy())?.[KEYS.settings]);
 }
 
 // ---------- migrations ----------

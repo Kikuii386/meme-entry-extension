@@ -6,6 +6,7 @@
 // The bot token is a secret: it is never written to the error log, the diagnostics or a report —
 // every error message is scrubbed of it before it is stored.
 
+import { frozenCopy } from './mirror';
 import { KEYS, safeSet } from './storage';
 import { errMsg, HttpError, NetworkError, postJSON, TimeoutError, withRetry } from './http';
 import { sampleCards, type Card } from '../shared/alertText';
@@ -63,7 +64,7 @@ export function scrub(text: string, token: string): string {
 }
 
 export async function loadTelegram(): Promise<TelegramConfig> {
-  return normalizeTelegram((await chrome.storage.sync.get(KEYS.telegram))[KEYS.telegram]);
+  return normalizeTelegram((await chrome.storage.sync.get(KEYS.telegram))[KEYS.telegram] ?? (await frozenCopy())?.[KEYS.telegram]);
 }
 
 export async function sendsFromHere(): Promise<boolean> {

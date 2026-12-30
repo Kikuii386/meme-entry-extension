@@ -34,6 +34,7 @@ import {
   type AlertLogEntry, type BulkProgress, type WatchDef, type WatchItem, type WlMeta,
 } from '../shared/watch';
 import { lookupCanonical } from './address';
+import { frozenCopy } from './mirror';
 import { fetchCandles, fetchPairs, isWholeHistory, pruneStoredCandles, requestCounts, storedCandles } from './api';
 import type { Fresh } from './cache';
 import { runSafety } from './analyze';
@@ -65,7 +66,7 @@ let laterHold: Record<string, HoldState> | null = null;
 
 /** the list: what the user chose (sync, one key per coin) joined with this computer's scan state */
 export async function getList(): Promise<WatchItem[]> {
-  const all = (await chrome.storage.sync.get(null)) as Record<string, unknown>;
+  const all = { ...(await frozenCopy()), ...((await chrome.storage.sync.get(null)) as Record<string, unknown>) };
   const defs = Object.entries(all).filter(([k]) => k.startsWith(WATCH_PREFIX)).map(([, v]) => v);
   const st = laterState ?? (await chrome.storage.local.get(KEYS.watchState))[KEYS.watchState];
   return joinItems(defs, st && typeof st === 'object' ? (st as Record<string, unknown>) : {});

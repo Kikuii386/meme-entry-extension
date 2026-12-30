@@ -320,6 +320,11 @@ export const lastScanText = (t: number | null) => (t ? `Last scan ${clock(t)}` :
 export const scanIsOld = (t: number | null | undefined, nowMs = Date.now()) => !!t && nowMs - t > SHARE_STALE_MS;
 /** "2 sell alerts not sent. Telegram not reachable" (v0.8.8) */
 export const unsentNotice = (u: { n: number; reason: string } | null | undefined): string => (u?.n ? `${u.n} sell alert${u.n > 1 ? 's' : ''} not sent. ${u.reason}` : '');
+/** a viewer may put the data back itself after this long (v0.8.9: the scanner does it within a minute) */
+export const PUT_BACK_AFTER_MS = 5 * 60_000;
+export const WIPED_TEXT = 'Synced data was deleted. Restoring';
+export const canPutBack = (s: PopupState | null, nowMs = Date.now()) => !!s?.wiped && s.share?.role === 'viewer' && nowMs - s.wiped.at >= PUT_BACK_AFTER_MS;
+
 /** the line under the tabs: nobody scans, or two computers do */
 export function scanNotice(s: ShareView | undefined): string {
   if (s?.none) return 'No computer is scanning. Turn on Send from this computer';

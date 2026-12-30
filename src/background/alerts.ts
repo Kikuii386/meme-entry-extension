@@ -8,6 +8,7 @@ import { salesOf } from '../core/exits';
 import type { DisplayUnit } from '../core/format';
 import { normalizeClosed, normalizeTrade, soldAlertKey, type ClosedTrade, type UserTrade } from '../shared/trades';
 import type { PairRef } from '../shared/messages';
+import { copiedTradeKeys } from './mirror';
 import { emit, flush } from './outbox';
 import { KEYS, loadSettings, safeSet } from './storage';
 import { TRADE_PREFIX } from './trades';
@@ -64,13 +65,14 @@ export async function quietBefore(): Promise<number | null> {
 type Change = { oldValue?: unknown; newValue?: unknown };
 
 /** Pure: the press alerts a set of storage changes stands for. */
-export function pressAlerts(changes: Record<string, Change>, stopFrac: number, unit: DisplayUnit = 'price'): Alert[] {
+/** `known`: trades the local copy already holds (v0.8.9: put back after a wipe, not entered again) */
+export function pressAlerts(changes: Record<string, Change>, stopFrac: number, unit: DisplayUnit = 'price', known: ReadonlySet<string> = new Set()): Alert[] {
   const out: Alert[] = [];
   for (const [k, ch] of Object.entries(changes)) {
     if (k.startsWith(TRADE_PREFIX)) {
       const before = normalizeTrade(ch.oldValue);
       const after = normalizeTrade(ch.newValue);
-      if (!after) continue;
+      if (!after || (!before && known.has(k))) continue;
       const ref = { chain: after.chain, pair: after.pair };
       const v = { name: after.symbol, chain: after.chain, supply: after.supply, unit };
       if (!before) out.push(cardAlert(`${after.pair}|${after.id}|entered`, enteredCard({ ...v, at: after.entryT, entry: after.entry, stopFrac }), ref, { silent: true }));
@@ -112,7 +114,7 @@ export async function onStorageChange(changes: Record<string, Change>): Promise<
   const relevant = Object.keys(changes).some((k) => k.startsWith(TRADE_PREFIX) || k === KEYS.history);
   if (!relevant) return;
   const { stopPct, displayUnit } = await loadSettings();
-  for (const a of pressAlerts(changes, stopPct / 100, displayUnit)) await emit(a);
+  for (const a of pressAlerts(changes, stopPct / 100, displayUnit, await copiedTradeKeys())) await emit(a);
   await flush(); // Sold / Closed: a sell card still waiting for Telegram is not needed any more (v0.8.8)
 }
 

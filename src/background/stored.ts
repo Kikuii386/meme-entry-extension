@@ -13,6 +13,7 @@ import { runFull, type FullResult, type StoredScan } from './analyze';
 import { fetchPairsNow } from './api';
 import { liveKey, type LivePrice } from '../shared/messages';
 import { logError } from './errlog';
+import { wipedAt } from './mirror';
 import { unsentSells } from './outbox';
 import { readShare, shareView } from './share';
 import { KEYS, loadSettings } from './storage';
@@ -75,7 +76,8 @@ export async function popupState(): Promise<PopupState> {
   const list = await getList();
   const shared = await readShare();
   const share = await shareView(shared);
-  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share, unsent: await unsentSells() };
+  const since = await wipedAt();
+  const local = { holdings, list, lastScan: meta.lastScan, scanning: meta.scanning, share, unsent: await unsentSells(), wiped: since ? { at: since } : null };
   if (share.role === 'scanner' || !shared || !shared.meta.at || (meta.lastScan ?? 0) > shared.meta.at) return local;
   return {
     ...local,

@@ -41,6 +41,8 @@ export interface PopupState {
   scanning?: boolean;
   /** sell alerts Telegram has not taken yet, and why (v0.8.8) */
   unsent?: { n: number; reason: string } | null;
+  /** v0.8.9: sync was wiped (since then), the copy is not back yet */
+  wiped?: { at: number } | null;
   /** v0.8.3: does this computer scan, does any, do two */
   share?: ShareView;
 }
@@ -89,6 +91,8 @@ export type Request =
   | { type: 'wl:scanNow' }
   /** a viewer's side panel: live price and 24h change of held and watched pairs (v0.8.9) */
   | { type: 'live:prices' }
+  /** a viewer: write this computer's copy of the synced data back (v0.8.9) */
+  | { type: 'wipe:putBack' }
   | { type: 'backtest:run'; ref: PairRef; save?: boolean }
   | { type: 'diag:get' }
   | { type: 'diag:clear' }

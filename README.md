@@ -23,6 +23,8 @@ Extension ID: **`bacdgddjfhdlbilbhchicfgdbipgappl`** (ตรึงด้วย `
 
 ถ้า side panel หรือการ์ดขึ้น `Old version still running` = ยังไม่ได้กด Reload (v0.8.9)
 
+ถ้าเผลอกด Remove (v0.8.9): เครื่องสแกนเก็บสำเนาไว้และเขียนกลับให้ภายในราว 1 นาที (ส่งข้อความ `Synced data was deleted and put back`) · เครื่องอื่นกด `Put back` ได้หลัง 5 นาที
+
 ในไฟล์ zip มี `วิธีติดตั้ง.txt` เขียนขั้นตอนเดียวกันนี้ไว้ · repo นี้เป็น private — ต้องได้รับเชิญเข้า repo ก่อนถึงจะเห็นหน้า Releases
 
 macOS: ถ้าไม่เห็นแจ้งเตือน ให้เปิดสิทธิ์แจ้งเตือนของ Google Chrome ใน System Settings → Notifications

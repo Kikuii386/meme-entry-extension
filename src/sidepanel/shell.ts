@@ -4,7 +4,7 @@
 import { h, setAttr } from '../shared/dom';
 import { isOld, OLD_TEXT } from '../shared/build';
 import { send } from '../shared/messages';
-import { lastScanText, scanIsOld, scanNotice, unsentNotice } from './model';
+import { canPutBack, lastScanText, scanIsOld, scanNotice, unsentNotice, WIPED_TEXT } from './model';
 import { S, TABS, type Tab } from './store';
 import { icon, ICON, text } from './ui';
 
@@ -46,6 +46,10 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void; scanNow?(
   const notice = h('p', { class: 'notice', attrs: { role: 'status' } });
   const unsent = h('p', { class: 'notice', attrs: { role: 'alert' } });
   const stale = h('p', { class: 'notice', attrs: { role: 'alert' } });
+  const wiped = h('p', { class: 'notice', attrs: { role: 'alert' } });
+  const wipedText = h('span');
+  const putBack = h('button', { type: 'button', class: 'put-back', on: { click: () => void send({ type: 'wipe:putBack' }).catch(() => undefined) } }, 'Put back');
+  wiped.append(wipedText, putBack);
   let pausedUntil = 0;
   const scanNow = h('button', {
     type: 'button',
@@ -72,6 +76,7 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void; scanNow?(
     notice,
     unsent,
     stale,
+    wiped,
     main,
     h('footer', null, h('span', { class: 'scan' }, scan, scanNow), stop));
   const update = () => {
@@ -90,6 +95,9 @@ export function buildShell(a: { pick(t: Tab): void; flipTheme(): void; scanNow?(
       text(el, line);
       el.hidden = !line;
     }
+    text(wipedText, S.state?.wiped ? WIPED_TEXT : '');
+    wiped.hidden = !S.state?.wiped;
+    putBack.hidden = !canPutBack(S.state);
     scanNow.disabled = Date.now() < pausedUntil;
     text(stop, `Stop ${S.settings.stopPct}%`);
   };
